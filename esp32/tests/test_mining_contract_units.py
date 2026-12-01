@@ -280,12 +280,13 @@ _DRIVER = textwrap.dedent(
 @pytest.fixture(scope="module")
 def c_reference(tmp_path_factory):
     """Compile the real ehash_relay.c and run it. Skip loudly when unavailable."""
-    src_root = os.environ.get("TOLLGATE_ESP32_SRC", "").strip()
+    src_root = _find_esp32_src()
     if not src_root:
         pytest.skip(
-            "TOLLGATE_ESP32_SRC not set, so the Python port could not be compared "
-            "with components/ehash_relay/src/ehash_relay.c. The port's own tests "
-            "ran; this comparison did not."
+            "TOLLGATE_ESP32_SRC not set and no tollgate-esp32 checkout was found "
+            "beside this repo or under ~/repos or ~/worktrees, so the Python port "
+            "could not be compared with components/ehash_relay/src/ehash_relay.c. "
+            "The port's own tests ran; this comparison did not."
         )
     root = Path(src_root)
     relay_c = root / "components/ehash_relay/src/ehash_relay.c"
@@ -352,13 +353,34 @@ _ESP32_SRC_HINT = (
 
 @pytest.fixture(scope="module")
 def esp32_src() -> Path:
-    root = os.environ.get("TOLLGATE_ESP32_SRC", "").strip()
+    root = _find_esp32_src()
     if not root:
-        pytest.skip(f"TOLLGATE_ESP32_SRC not set. {_ESP32_SRC_HINT}")
+        pytest.skip(f"TOLLGATE_ESP32_SRC not set and no checkout found. {_ESP32_SRC_HINT}")
     path = Path(root)
     if not (path / "main" / "tollgate_api.c").is_file():
         pytest.skip(f"{path} has no main/tollgate_api.c. {_ESP32_SRC_HINT}")
     return path
+
+
+def _find_esp32_src() -> str:
+    """The configured checkout, or one sitting in the usual places.
+
+    Probing matters because the source comparison is the only cross-implementation
+    check that needs no board, and a skip reading "not set" while the tree is right
+    there quietly costs that check.
+    """
+    explicit = os.environ.get("TOLLGATE_ESP32_SRC", "").strip()
+    if explicit:
+        return explicit
+    here = Path(__file__).resolve()
+    for cand in (
+        here.parents[3] / "tollgate-esp32",   # sibling of this repo
+        Path.home() / "repos/tollgate-esp32",
+        Path.home() / "worktrees/tollgate-esp32",
+    ):
+        if (cand / "main" / "tollgate_api.c").is_file():
+            return str(cand)
+    return ""
 
 
 def test_the_api_source_still_uses_the_error_strings_this_contract_pins(esp32_src):
