@@ -44,6 +44,22 @@ def test_parse_markers_and_semantic_mapping():
     assert by_label["reboot"]["output_ms"] is None
 
 
+def test_retime_narration_moves_lines_onto_the_edited_timeline():
+    segs = vp.build_plan([_iv(0, 8, "static"), _iv(8, 8.5, "minor")],
+                         static_speed=8.0, hold_seconds=2.5)
+    entries = [
+        {"start": 1000, "end": 2000, "say": "waiting"},
+        {"start": 8000, "end": 8400, "say": "paid"},
+        {"start": 60000, "end": 61000, "say": "outside"},
+    ]
+    out = vp.retime_narration(entries, segs)
+    assert out[0]["start"] == 125          # 1 s into an 8x static block
+    assert out[1]["start"] == 1000         # the minor block starts at 1 s out
+    assert out[1]["end"] - out[1]["start"] >= 2000, "a hold must fit the line"
+    assert out[2]["dropped"] is True
+    assert out[0]["source_start"] == 1000, "the source span is preserved"
+
+
 def test_map_markers_clips_marker_past_end():
     segs = vp.build_plan([_iv(0, 2, "static")], static_speed=4.0,
                          hold_seconds=2.0)

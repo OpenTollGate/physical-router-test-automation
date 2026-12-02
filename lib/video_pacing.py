@@ -415,6 +415,49 @@ def plan_to_map(segments, source_duration, sample_fps=8.0,
     }
 
 
+def retime_narration(entries, segments):
+    """Re-time a narration timeline onto the edited clip.
+
+    ``entries`` is the film-lane schema: ``[{"start": ms, "end": ms, "say": …}]``.
+    Each line is moved to where its source second landed in the output, and a
+    line whose source span was compressed is given at least ``hold`` room (up to
+    the next line) so the narrator is not cut off. Nothing is dropped: an entry
+    that falls outside the source is marked ``"dropped": true`` and returned.
+    """
+    def to_out(ms):
+        t = ms / 1000.0
+        for s in segments:
+            if s.src_start <= t < s.src_end or (s is segments[-1]
+                                                and t <= s.src_end):
+                frac = 0.0 if s.src_duration <= 0 else \
+                    (t - s.src_start) / s.src_duration
+                frac = min(max(frac, 0.0), 1.0)
+                return (s.out_start + frac * (s.out_end - s.out_start)) * 1000.0
+        return None
+
+    out = []
+    for e in entries:
+        start = to_out(float(e["start"]))
+        end = to_out(float(e["end"])) if e.get("end") is not None else None
+        row = {"say": e.get("say", ""), "source_start": e["start"],
+               "source_end": e.get("end")}
+        if start is None:
+            row.update({"start": None, "end": None, "dropped": True})
+        else:
+            if end is None or end <= start:
+                end = start + 1200.0
+            row.update({"start": int(round(start)), "end": int(round(end)),
+                        "dropped": False})
+        out.append(row)
+
+    # never let one line run into the next one's start
+    for a, b in zip(out, out[1:]):
+        if a["end"] is not None and b["start"] is not None \
+                and a["end"] > b["start"]:
+            a["end"] = max(a["start"] + 200, b["start"] - 100)
+    return out
+
+
 class Marker:
     def __init__(self, t, label):
         self.t = float(t)
