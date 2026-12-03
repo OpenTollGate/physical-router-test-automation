@@ -33,13 +33,39 @@ worktree; the implementation SHA is named in the PRTA PR body with this file.
 | 5 | Replay does not double-credit | PASS | `paid: 10 sat arrived (this token bought it before)`, same package id, still exactly one account, 0 bytes used; no second credit, no extension |
 | 6 | Over-value token refused before spending | PASS | 20 sat token vs 10 sat price → `too-much`; "The token is worth 20 sat after its mint's fee… The token was not touched" |
 | 7 | Exit down detected, token untouched | PASS | `exit-down`; "The token was not touched" |
-| 8 | Customer traffic through the paid path | **NOT RUN** | no mesh path to the exit: router `fips` has 0 peers, `fipsctl probe` fails at bloom ("no peer filter holds this address") |
+| 8 | Customer traffic through the paid path | **NOT RUN** | no mesh path to the exit: DUT `fips` is `degraded` with 0 peers; three transports fail to start (see below) |
 | 9 | Cutoff on exhausted entitlement | **NOT RUN** | blocked by 8 |
 | 10 | Crash/restart of payd mid-purchase | **NOT RUN** | not attempted on this bench |
 | 11 | TollGate purchase leg (`tollgate-module-basic-go` as buyer) | **NOT RUN** | the buyer here was `fips-exit-pay`, not the Go module |
 
 Rows 1–7 are hardware observation. Rows 8–11 are not inferred and not silently
 skipped; they do not count toward a release PASS.
+
+## Why row 8 is blocked: the DUT's `fips` is degraded
+
+`fipsctl show status` on the DUT reports `state: degraded`, `peer_count: 0`,
+`is_root: True`, `estimated_mesh_size: None`, and
+`transport_peer_counts: {ethernet: 0, udp: 0}`. Its own log names three
+transports that failed to start:
+
+```
+WARN Transport failed to start transport_type="ethernet" name=wan
+     error=interface not found: wan (No such device)
+WARN Transport failed to start transport_type="ethernet" name=wwan
+     error=interface not found: phy0-sta0 (No such device)
+WARN Transport failed to start transport_type="tcp"
+     error=bind failed: Address in use
+```
+
+So the node is a root with no working link. Adding a configured peer pointing
+at the host (`192.168.2.201:2121`) changed nothing — the peer driver retried
+and logged `no transport available for type: no operational transport for any
+of <npub>'s addresses`, because its own transports are down. The peer entry was
+reverted afterwards.
+
+This is a **bench configuration defect on the DUT**, not a defect in the paid
+exit path: buying and settling worked over the local mesh socket. It has to be
+fixed before rows 8 and 9 can run.
 
 ## Defect found: silent mint unreachability from clock skew
 
