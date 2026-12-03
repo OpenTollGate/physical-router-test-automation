@@ -4,6 +4,33 @@ Level 4 (release-acceptance) evidence for the fips paid-exit path.
 Verdicts use the policy vocabulary: PASS / FAIL / SKIP / NOT RUN / INFRA ERROR.
 
 
+## Row 15 — low-budget alarm does not block selling (PASS)
+
+With the alarm threshold set to 100000 sat and an empty wallet, on the bench
+router:
+
+    reserve alarm: warning below 100000 sat (advisory; selling is unaffected)
+    reserve: The local wallet is empty. Sales still work by forwarding the
+             customer's first token upstream; top up only if you want headroom.
+    uplink probe: path carrying (4097 bytes)
+
+A purchase attempt then returned HTTP 400 with
+
+    [["level","error"],["code","device-unresolved"]]
+
+That is the point of the row. The purchase **got past the sale gate** with an
+empty wallet and a standing critical alarm, and failed later on device
+identity. The alarm did not refuse it, the gate did not refuse it, and the
+only refusal in the log is `device-unresolved`.
+
+What this proves: an empty wallet and a low-budget alarm do not make a sale
+impossible, which is the roadmap's constraint that pre-funding must never be a
+prerequisite for the zero-float bootstrap.
+
+What it does NOT prove: a completed purchase under those conditions. This
+bench path stops at device resolution, so the sale is not carried through to
+settlement here.
+
 ## Row 14 — sale gate armed on the router (PASS)
 
 The gate from `tollgate-module-basic-go` PR #1284 was run on the bench router
