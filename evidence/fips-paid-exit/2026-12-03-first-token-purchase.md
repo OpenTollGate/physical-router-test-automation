@@ -3,6 +3,44 @@
 Level 4 (release-acceptance) evidence for the fips paid-exit path.
 Verdicts use the policy vocabulary: PASS / FAIL / SKIP / NOT RUN / INFRA ERROR.
 
+
+## Row 14 — sale gate armed on the router (PASS)
+
+The gate from `tollgate-module-basic-go` PR #1284 was run on the bench router
+against the bench mint, with `uplink_gate=enforce`.
+
+Both directions were observed on hardware, from `/tmp/gated.log`:
+
+    uplink sale gate: enforce - new sales are refused until a path probe reports carrying
+    uplink probe: path carrying (4097 bytes)
+
+and with the probe pointed at a closed port (`192.168.2.201:9999`, nothing
+listening):
+
+    uplink probe: not carrying (no-path): probe failed: https-payload
+
+Two denials logged 30s apart, i.e. the loop re-measures rather than trusting
+the first result.
+
+What this proves: the wiring reaches a live merchant on the router, the probe
+loop runs, a passing measurement allows, and a failing one refuses.
+
+What it does NOT prove: that a purchase is refused end to end. The gate sits
+at `PurchaseSession`, and every HTTP path on :2121 serves the same terms
+regardless of the gate, so a sale attempt cannot be distinguished by status
+code from the outside. The refusal is proven at `Merchant.SaleRefused()` in
+unit tests and by the logged `not carrying`, not by a charge attempt.
+
+### Bench changes made for this row
+
+- `tollgate-wrt` stopped and `tollgate.main.enabled=0`, to free :2121.
+- `/etc/tollgate/wallet.db` moved to `/tmp/wallet.db.bak`, because the wallet
+  file carried a persisted `mint.westernbtc.com` that could not be reached and
+  blocked initialisation entirely. Restore it before any other bench run.
+- `accepted_mints` reduced to the bench mint alone, for the same reason; one
+  unreachable public mint prevents the wallet from coming up.
+- Config migrated v0.0.10 -> v0.0.11 as a side effect.
+
 ## Identity
 
 | Field | Value |
