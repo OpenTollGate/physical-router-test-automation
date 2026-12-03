@@ -58,6 +58,22 @@ regardless of the gate, so a sale attempt cannot be distinguished by status
 code from the outside. The refusal is proven at `Merchant.SaleRefused()` in
 unit tests and by the logged `not carrying`, not by a charge attempt.
 
+### Bench state after rows 14-15 (disclosed)
+
+`tollgate-wrt` is re-enabled and running, but serves **503**: the wallet cannot
+initialise because `mint.westernbtc.com` (one of the six restored production
+mints) is unreachable from this bench. That is a property of the bench network,
+not of any change here — it is why the service was already down when this work
+started, and it is the reason the gated binary was run from `/tmp` instead.
+
+To get back to a working bench: remove or replace the unreachable mint in
+`accepted_mints`, or bring the bench onto a network that can reach it.
+
+`accepted_mints` was restored to the production list (bench mint removed),
+`wallet.db` restored from `/tmp/wallet.db.bak`, `uplink_gate` back to `off` and
+the reserve keys removed. `/tmp/tollgate-gated` (rows 14-15 build) is left in
+place for the next run.
+
 ### Bench changes made for this row
 
 - `tollgate-wrt` stopped and `tollgate.main.enabled=0`, to free :2121.
