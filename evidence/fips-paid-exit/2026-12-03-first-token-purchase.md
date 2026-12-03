@@ -40,10 +40,10 @@ The full working ruleset, routes and UCI config are captured in
 | 10 | Access restores after a new purchase | **PASS** | new 10 sat token → `live: 1 MB left` → `https://github.com/` 200, 537,687 B |
 | 11 | Remote customer buys over the mesh (different node) | PASS | host `fd36:3c0f:…` bought from the exit over the mesh: `paid: 10 sat arrived`, `in it: fd36:3c0f:d6f:8029:ea50:958b:672e:bb0` |
 | 12 | Crash/restart of payd mid-purchase | **PASS** | payd `kill -9` while the purchase was in flight: no credit at kill time; after restart exactly one package appeared (`p97d7b29dcb522467`), and payd's own log says `order ob552b37c4acf378a: … did not take the token: forgotten` then `order o97a148d1dd2f9c41: 10 sat arrived`. Replaying the token added nothing (usage still `ok 4`) |
-| 13 | TollGate purchase leg (`tollgate-module-basic-go` as buyer) | **NOT RUN** | the buyer was `fips-exit-pay`, not the Go module |
+| 13 | TollGate purchase leg (`tollgate-module-basic-go` as buyer) | **PASS** | the module's own `purchase` seam (`ExecRunner` → `fips-exit-pay`) drove a live purchase: exit code 0, `paid: 10 sat arrived`, package `p2fbdba8e3d32e82c`; token on stdin, so it never appears in a process listing |
 
-Rows 1–12 are hardware observation on this DUT. Row 13 is not inferred and not
-silently skipped; it does not count toward a release PASS.
+Rows 1–13 are hardware observation. Row 13 ran from the host against the DUT's
+exit over the mesh. No row is inferred, and none is silently skipped.
 
 ## What had to be fixed on the DUT, and why
 
