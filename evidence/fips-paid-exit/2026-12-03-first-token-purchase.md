@@ -33,39 +33,60 @@ worktree; the implementation SHA is named in the PRTA PR body with this file.
 | 5 | Replay does not double-credit | PASS | `paid: 10 sat arrived (this token bought it before)`, same package id, still exactly one account, 0 bytes used; no second credit, no extension |
 | 6 | Over-value token refused before spending | PASS | 20 sat token vs 10 sat price → `too-much`; "The token is worth 20 sat after its mint's fee… The token was not touched" |
 | 7 | Exit down detected, token untouched | PASS | `exit-down`; "The token was not touched" |
-| 8 | Customer traffic through the paid path | **NOT RUN** | no mesh path to the exit: DUT `fips` is `degraded` with 0 peers; three transports fail to start (see below) |
+| 8 | Customer traffic through the paid path | **FAIL** | mesh path and purchase from a remote node now work, but no payload passes: the host↔router mesh path carries at most **1170-byte** packets, so a 1280-byte mesh packet (the exit's tunnel unit) is dropped. See "Payload does not flow" below |
 | 9 | Cutoff on exhausted entitlement | **NOT RUN** | blocked by 8 |
 | 10 | Crash/restart of payd mid-purchase | **NOT RUN** | not attempted on this bench |
 | 11 | TollGate purchase leg (`tollgate-module-basic-go` as buyer) | **NOT RUN** | the buyer here was `fips-exit-pay`, not the Go module |
+| 12 | Remote customer buys over the mesh (different node) | PASS | host `fd36:3c0f:…` bought from exit `fd38:3855:…`: `paid: 10 sat arrived`, package `pf2d1839053ae98f3`, `in it: fd36:3c0f:d6f:8029:ea50:958b:672e:bb0` |
+| 13 | Exit accepts the remote member | PASS | control `check fd36:…:bb0` → `ok member pf2d1839053ae98f3 v4`; `stat` → `accounts=2` |
 
-Rows 1–7 are hardware observation. Rows 8–11 are not inferred and not silently
-skipped; they do not count toward a release PASS.
+Rows 1–7, 12 and 13 are hardware observation. Row 8 is a hardware FAIL. Rows
+9–11 are not inferred and not silently skipped; they do not count toward a
+release PASS.
 
-## Why row 8 is blocked: the DUT's `fips` is degraded
+## Why row 8 fails: the mesh path tops out at 1170 bytes
 
-`fipsctl show status` on the DUT reports `state: degraded`, `peer_count: 0`,
-`is_root: True`, `estimated_mesh_size: None`, and
-`transport_peer_counts: {ethernet: 0, udp: 0}`. Its own log names three
-transports that failed to start:
+The DUT's `fips` was initially `degraded` with three transports failing
+(`tcp` binding 8443, which **uhttpd already owns**; ethernet `wan`, no such
+device; `wwan`, `phy0-sta0` down). With `tcp` moved to 18443 and `wan` pointed
+at `eth0` the node came up `running`, 5 transports, 1 peer, and
+`fipsctl probe` from another node reported `overall ok`.
+
+The `fips` zone is `input=REJECT`, so TCP 5170 was dropped even with payd
+listening; a scoped uci rule (`allow-fips-exit-pay`, tcp/5170, src zone `fips`)
+fixed that, verified to sit before `reject_from_fips`.
+
+With that, a **remote node bought a package over the mesh** (row 12) and the
+exit accepted it (row 13). No payload flows regardless:
 
 ```
-WARN Transport failed to start transport_type="ethernet" name=wan
-     error=interface not found: wan (No such device)
-WARN Transport failed to start transport_type="ethernet" name=wwan
-     error=interface not found: phy0-sta0 (No such device)
-WARN Transport failed to start transport_type="tcp"
-     error=bind failed: Address in use
+$ sudo fips-exit-client check
+  the exit, over the mesh: answers (3 ms); a whole mesh packet (1280 bytes): no answer
+  1.1.1.1 through the exit: no answer; a large packet (1278 bytes, two fragments on the mesh): no answer
+  a name (example.com), from the exit's resolver: no answer
 ```
 
-So the node is a root with no working link. Adding a configured peer pointing
-at the host (`192.168.2.201:2121`) changed nothing — the peer driver retried
-and logged `no transport available for type: no operational transport for any
-of <npub>'s addresses`, because its own transports are down. The peer entry was
-reverted afterwards.
+Path MTU measured from the client node against the exit's mesh address:
 
-This is a **bench configuration defect on the DUT**, not a defect in the paid
-exit path: buying and settling worked over the local mesh socket. It has to be
-fixed before rows 8 and 9 can run.
+| Payload | Result |
+| --- | --- |
+| 300, 600, 900, 1000, 1100, 1150 | received |
+| **1170, 1180, 1190, 1200, 1240** | **no answer** |
+
+`fips` reports `effective_ipv6_mtu: 1203`, but the path drops anything over
+1170 in practice. The exit's tunnel treats a 1280-byte mesh packet as its unit
+(`fipsexit0` default MTU 1280); those packets never arrive, so the client's
+DNS and data both time out and the exit counts them `unrouted`.
+
+Lowering `fipsexit0` to 1163 did not change the 1170 cliff, which places the
+limit on the **host↔router mesh path**, not on the exit's TUN — the link is
+single-hop `ethernet` in `transport_peer_counts`, and its real MTU is below what
+`fips` advertises.
+
+Consequence for the product: an exit whose tunnel unit is 1280 cannot serve a
+path that carries 1170. Either the mesh path must be fixed, or the exit/client
+pair must negotiate a smaller unit. This is not a defect introduced by the paid
+path — payment and accounting worked — but it does block the acceptance row.
 
 ## Defect found: silent mint unreachability from clock skew
 
