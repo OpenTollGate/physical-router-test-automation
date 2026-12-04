@@ -257,6 +257,38 @@ def test_demo_controls_are_present_without_reset(dev: Device):
     assert "Experimental phone exit" in xml
 
 
+def test_vpn_service_start_stop_without_reset(dev: Device):
+    """Opt-in lifecycle only; requires prior VPN consent on demo emulator."""
+    if os.environ.get("PHONE_EXIT_ALLOW_CONNECT") != "1":
+        pytest.skip("set PHONE_EXIT_ALLOW_CONNECT=1 on the demo emulator")
+    service = "org.fips.android.FipsVpnService"
+    if service in dev.dumpsys("activity services", DEMO_PKG):
+        pytest.skip("do not disturb an existing VPN session")
+    dev.shell("input keyevent KEYCODE_WAKEUP")
+    dev.shell("wm dismiss-keyguard")
+    dev.shell(f"am start -n {DEMO_PKG}/org.fips.android.MainActivity")
+    time.sleep(2)
+    if not dev.node(dev.dump(), "connect_toggle"):
+        dev.tap("nav_overview")
+    try:
+        dev.tap("connect_toggle")
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            state = dev.dumpsys("activity services", DEMO_PKG)
+            if service in state and "isForeground=true" in state:
+                break
+            time.sleep(0.5)
+        else:
+            pytest.fail("VPN foreground service did not start; check consent")
+    finally:
+        if service in dev.dumpsys("activity services", DEMO_PKG):
+            dev.tap("connect_toggle")
+        deadline = time.monotonic() + 15
+        while service in dev.dumpsys("activity services", DEMO_PKG):
+            assert time.monotonic() < deadline, "VPN service failed graceful shutdown"
+            time.sleep(0.5)
+
+
 def test_installed_apk_matches_expected_sha256(dev: Device, tmp_path):
     """Pull installed bytes; a version label alone is not build provenance."""
     expected = os.environ.get("PHONE_EXIT_EXPECTED_APK_SHA256", "").lower()
