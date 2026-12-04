@@ -256,6 +256,19 @@ def test_demo_controls_are_present_without_reset(dev: Device):
     assert "Experimental phone exit" in xml
 
 
+def test_demo_switch_matches_persisted_policy_without_reset(dev: Device):
+    """The visible switch must reflect persisted policy, not just UI animation.
+
+    This is read-only; it does not claim default-off or forwarding enforcement.
+    """
+    dev.open_settings()
+    node = dev.node(dev.dump(), "phone_exit_enabled")
+    assert node is not None
+    stored = dev.pref(K_ENABLED)
+    assert stored in (None, "false", "true"), "invalid persisted enabled value"
+    assert node["checked"] == (stored == "true"), "switch disagrees with saved policy"
+
+
 def test_demo_is_off_by_default_after_a_clean_install(dev: Device):
     """Not claimed: 'the switch is OFF by default' as an observed property."""
     dev.clear_prefs()
