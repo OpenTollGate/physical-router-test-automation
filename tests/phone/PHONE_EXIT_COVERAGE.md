@@ -16,6 +16,20 @@ Five reset-dependent UI cases exist but are NOT VERIFIED. Do not opt in to
 `PHONE_EXIT_ALLOW_RESET=1` on a phone whose identity matters. Disconnect the VPN
 first. A dedicated disposable emulator is required for these cases.
 
+## Host encrypted-forwarding integration
+
+Source: phone-exit draft PR #2, commit `c91b03b`.
+Using `scripts/run-phone-exit-isolated.sh` on the rebuilt Rust test executable:
+full serial suite **150 passed, 0 failed, 3 ignored** (40.64 seconds).
+`phone_exit_mesh_test` exercises real FIPS nodes over loopback UDP:
+- Pinned buyer's nonce reaches a real UDP endpoint through PhoneExit; the reply
+  returns over the encrypted mesh and the host socket-protect callback runs.
+- An authenticated non-buyer spoofing the pinned inner IPv4 source is refused.
+- A disabled exit refuses forwarding despite live mesh packet delivery.
+All cases assert actual intact mesh delivery; negative results are not merely
+unexplained timeouts. This is host integration, not the APK, JNI protection,
+TCP forwarding, payment, or phone lifecycle verification.
+
 ## Required remaining acceptance tests
 
 - Install exact APK: record sha256 and signing certificate before installation;
