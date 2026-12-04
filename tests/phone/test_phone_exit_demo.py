@@ -13,6 +13,7 @@ Run without automatic retries:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -254,6 +255,23 @@ def test_demo_controls_are_present_without_reset(dev: Device):
     for control in ("phone_exit_peer", "phone_exit_save_peer", "phone_exit_enabled"):
         assert dev.node(xml, control) is not None, f"missing demo control: {control}"
     assert "Experimental phone exit" in xml
+
+
+def test_installed_apk_matches_expected_sha256(dev: Device, tmp_path):
+    """Pull installed bytes; a version label alone is not build provenance."""
+    expected = os.environ.get("PHONE_EXIT_EXPECTED_APK_SHA256", "").lower()
+    if not expected:
+        pytest.skip("set PHONE_EXIT_EXPECTED_APK_SHA256 to verify installed provenance")
+    assert re.fullmatch(r"[0-9a-f]{64}", expected), "invalid expected SHA-256"
+    result = dev.sh("shell", "pm", "path", DEMO_PKG)
+    assert result.returncode == 0, result.stderr
+    paths = [line.removeprefix("package:").strip() for line in result.stdout.splitlines()
+             if line.startswith("package:")]
+    assert len(paths) == 1, "expected one monolithic APK, not absent/split installation"
+    local = tmp_path / "installed.apk"
+    pulled = dev.sh("pull", paths[0], str(local), timeout=60)
+    assert pulled.returncode == 0, pulled.stderr
+    assert hashlib.sha256(local.read_bytes()).hexdigest() == expected
 
 
 def test_demo_switch_matches_persisted_policy_without_reset(dev: Device):
