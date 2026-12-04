@@ -169,7 +169,7 @@ set_in_section regtest rpcport "$PORT"
 echo "  config ensured at $CONF (rpc user: $RPC_USER)"
 echo "  effective settings:"
 grep -nE "^(regtest|server|txindex)=|^\[|^[[:space:]]*rpc(bind|allowip|port|user)=" "$CONF" \
-  | grep -vE "rpcpassword" | sed 's/^/    /' 
+  | grep -vE "rpcpassword" | sed 's/^/    /'
 
 # Start the daemon if it is not already serving.
 if "$CLI" -datadir="$REGTEST_DIR" -regtest -rpcport="$PORT" getblockcount >/dev/null 2>&1; then
