@@ -677,3 +677,16 @@ failure.
 A stable identity is necessary housekeeping for repeatability but it does not make the
 test reproducible. What remains unexplained is why the forwarder originates in one run and
 not the next.
+
+One further attempt, idling with the VPN down for 90 s so any lingering state could
+expire, produced `peers=2 sess=0 recv=0 orig=0` — shape 2 again, not even admitted.
+
+So the operating rule, as measured, is narrow and worth stating plainly:
+
+> **A phone-exit run works on the first attempt after an emulator restart, and not
+> afterwards, regardless of identity reuse, destination, app restart, or an idle period.**
+
+That is the actual reliability of this prototype on an emulator today. It is enough to
+demonstrate the capability and not enough to serve as an unattended regression test. The
+next measurement has to come from inside the node — specifically why `orig` is zero on
+every run but the first — and that is not observable from the host.
