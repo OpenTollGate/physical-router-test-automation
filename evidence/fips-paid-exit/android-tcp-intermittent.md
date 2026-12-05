@@ -501,5 +501,37 @@ What is not established: why the phone stops answering the session initiation. G
 past that needs instrumentation inside the fips session layer, which lives in fr34aky's
 repository and is not mine to modify unilaterally.
 
+## Two real causes found, and one of them was in my own instrument
+
+Running the phone against a **plain** `fips` node of the exact APK revision (0.6.0-dev
+`8b8433a`), started the way a user would start it rather than under the isolated runner,
+showed the ACL outright:
+
+```
+WARN fips::node::acl: Rejected peer by ACL npub=npub19qcdrc4nk... context=inbound_handshake
+     decision=denylist match
+```
+
+`/etc/fips/peers.deny` on this bench host contains `ALL`, and `peers.allow` is a strict
+fleet allowlist that does not contain the phone's npub. **Every inbound handshake from
+the phone was denied.** The isolated runner exists precisely to avoid this, and the
+harnesses do use it — but any node started outside it is a brick wall, which is what my
+own comparison node was.
+
+Run under the isolated runner, the same node accepts the phone and `peers` rises 2 → 3.
+`sessions` still stays 0, so the ACL is one real obstruction and not the whole story.
+
+So the failure had two contributions, both now identified:
+
+1. **ACL denial** — a node outside the isolated runner rejects the phone's handshake
+   outright (`decision=denylist match`). This is an artefact of the bench host, not of
+   the product.
+2. **Session establishment** — even when the peer is admitted, `Session initiation
+   started` goes unanswered and the link dies after 30 s.
+
+The earlier conclusion that "the harness's packets reach the phone and never come back"
+was measured through a node that was silently declining the handshake, so parts of that
+chain were describing the ACL rather than the session layer.
+
 No fix. The TCP pin control is evidenced as a capability and remains unproven as a
 repeatable regression test.
