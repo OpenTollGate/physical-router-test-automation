@@ -59,20 +59,51 @@ def _require(name: str) -> str:
 
 
 class Endpoint:
-    """A UDP echo that records whether the exit really forwards."""
+    """An echo that records whether the exit really forwards.
 
-    def __init__(self) -> None:
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    ``tcp=True`` accepts a connection and echoes the stream, which is the path a
+    browser takes; the default UDP echo keeps the original control cheap.
+    """
+
+    def __init__(self, tcp: bool = False) -> None:
+        self.tcp = tcp
+        kind = socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM
+        self.sock = socket.socket(socket.AF_INET, kind)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         # A bind failure here would silently invalidate a negative leg, so it
         # is fatal: no leg may run against a listener that is not listening.
         self.sock.bind(("127.0.0.1", ENDPOINT_PORT))
+        if tcp:
+            self.sock.listen(8)
         self.sock.settimeout(0.5)
         self.packets = 0
+        self.bytes_seen = 0
+        self.connections = 0
         self.first: str | None = None
+        # Armed explicitly rather than at construction: pinning and connecting the
+        # app can take over two minutes, and a window that starts counting before
+        # that can expire before the first forwarded packet arrives.
+        self.deadline = time.monotonic()
+        self._armed = False
+
+    def arm(self) -> None:
         self.deadline = time.monotonic() + FORWARDING_DEADLINE + ENDPOINT_GRACE
+        self._armed = True
 
     def serve(self) -> None:
+        # Wait for arm() with a bounded patience, so a test that fails before
+        # arming cannot leave this thread spinning forever.
+        patience = time.monotonic() + FORWARDING_DEADLINE
+        while not self._armed and time.monotonic() < patience:
+            time.sleep(0.1)
+        if not self._armed:
+            return
+        if self.tcp:
+            self._serve_tcp()
+        else:
+            self._serve_udp()
+
+    def _serve_udp(self) -> None:
         while time.monotonic() < self.deadline:
             try:
                 data, addr = self.sock.recvfrom(2048)
@@ -81,12 +112,41 @@ class Endpoint:
             except OSError:
                 break
             self.packets += 1
+            self.bytes_seen += len(data)
             if self.first is None:
                 self.first = data.decode(errors="replace")
             try:
                 self.sock.sendto(data, addr)
             except OSError:
                 pass
+
+    def _serve_tcp(self) -> None:
+        while time.monotonic() < self.deadline:
+            try:
+                conn, _ = self.sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            self.connections += 1
+            conn.settimeout(5.0)
+            try:
+                while time.monotonic() < self.deadline:
+                    data = conn.recv(4096)
+                    if not data:
+                        break
+                    self.packets += 1
+                    self.bytes_seen += len(data)
+                    if self.first is None:
+                        self.first = data.decode(errors="replace")
+                    conn.sendall(data)
+            except (socket.timeout, OSError):
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
 
     def close(self) -> None:
         try:
@@ -196,8 +256,9 @@ def _pin_enable_connect(dev: demo.Device, npub: str) -> None:
         "VPN did not come up"
 
 
-def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str) -> tuple[int, str, Endpoint, bool]:
-    endpoint = Endpoint()
+def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str,
+             tcp: bool = False) -> tuple[int, str, Endpoint, bool]:
+    endpoint = Endpoint(tcp=tcp)
     import threading
     server = threading.Thread(target=endpoint.serve, daemon=True)
     server.start()
@@ -223,19 +284,27 @@ def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str) ->
                 if st.get("session_count", 0) >= 1 and st.get("peer_count", 0) >= 1:
                     break
                 time.sleep(2)
+            # The measurement window and the endpoint's lifetime start together,
+            # only once the path is actually up.
+            endpoint.arm()
             leg.open_gate()
             # A zero in the negative leg only means something if a session was
             # actually live, so observe it while the harness is still sending
             # rather than after it has stopped.
             session_seen = False
+            samples: list[str] = []
             while leg.proc and leg.proc.poll() is None:
                 try:
                     st = _status(dev)
                 except Exception:  # noqa: BLE001 — a transient read is not a verdict
                     st = {}
-                if st.get("session_count", 0) >= 1 and st.get("peer_count", 0) >= 1:
-                    session_seen = True
+                if st:
+                    samples.append(f"peers {st.get('peer_count')} sess {st.get('session_count')}")
+                    if st.get("session_count", 0) >= 1 and st.get("peer_count", 0) >= 1:
+                        session_seen = True
                 time.sleep(5)
+            if samples:
+                print("SESSION_SAMPLES " + " | ".join(samples[-12:]))
             rc, text = leg.wait()
         finally:
             if leg.proc and leg.proc.poll() is None:
@@ -319,3 +388,48 @@ def _restore(dev: demo.Device) -> None:
             gate = f"/tmp/phone-exit-pin-{mode}.gate"
             if os.path.exists(gate):
                 os.unlink(gate)
+
+
+@pytest.mark.timeout(900)
+def test_tcp_pin_control_forwards_only_to_the_pinned_peer(dev: demo.Device):
+    """Same control over a real IPv4 TCP handshake, the path a browser uses.
+
+    Separate from the UDP test rather than parameterised over it because the two
+    harnesses are separate binaries with different port usage, and a failure should
+    name which transport broke.
+    """
+    if os.environ.get("PHONE_EXIT_ALLOW_CONNECT") != "1":
+        pytest.skip("set PHONE_EXIT_ALLOW_CONNECT=1 on a disposable device")
+    harness = _require("PHONE_EXIT_PIN_HARNESS_TCP")
+    phone = _require("PHONE_EXIT_PHONE_ADDR")
+    other = _require("PHONE_EXIT_OTHER_NPUB")
+    assert os.access(harness, os.X_OK), f"harness not executable: {harness}"
+    assert re.fullmatch(r"npub1[a-z0-9]{20,}", other), "PHONE_EXIT_OTHER_NPUB is not an npub"
+    if "FipsVpnService" in dev.dumpsys("activity services", demo.DEMO_PKG):
+        pytest.skip("a VPN session is already up; this test starts and stops its own")
+
+    try:
+        rc, text, endpoint, _ = _run_leg(dev, "positive", pin="", harness=harness,
+                                        phone=phone, tcp=True)
+    finally:
+        _restore(dev)
+
+    node = re.search(r"NODE_NPUB=(npub\w+)", text)
+    assert node, f"TCP control leg never reported an identity:\n{text}"
+    assert rc == 0, f"TCP control leg failed (rc={rc}) — it did not forward:\n{text}"
+    assert endpoint.connections >= 1, (
+        "the pinned peer never completed a TCP connection\nharness:\n" + text)
+    assert endpoint.bytes_seen > 0, "the endpoint accepted a connection but read nothing"
+
+    try:
+        rc2, text2, endpoint2, session_seen = _run_leg(
+            dev, "negative", pin=other, harness=harness, phone=phone, tcp=True)
+    finally:
+        _restore(dev)
+
+    assert session_seen, (
+        "TCP negative leg never showed a live mesh session, so its zero is vacuous\n"
+        + text2)
+    assert rc2 == 0, f"TCP negative leg did not finish cleanly (rc={rc2}):\n{text2}"
+    assert endpoint2.connections == 0, (
+        f"non-pinned peer opened {endpoint2.connections} TCP connections\nharness:\n{text2}")
