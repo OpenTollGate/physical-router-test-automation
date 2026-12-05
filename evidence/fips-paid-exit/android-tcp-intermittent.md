@@ -318,6 +318,27 @@ the pin policy under test, and it is where the next attempt must start.
 - The app under test: the phone side reports a healthy session and receives the
   harness's packets.
 
+## The sampling was not lying: peers stays at 2
+
+Earlier samples were suspect because the control socket only exists while the VPN runs,
+so an unreadable status looked identical to an idle mesh. Re-run with that distinction
+recorded, the samples are unambiguous:
+
+```
+SESSION_SAMPLES peers 2 sess 0 | peers 2 sess 0 | ...   (12 samples, all identical)
+```
+
+Status was read successfully every time, and `peers 2` is the phone's baseline without
+the harness. It never rises, so **the harness node is never admitted as a peer at all**
+in these runs.
+
+That means the intermittency has two distinct shapes, which earlier notes conflated:
+
+- `peers` rises to 3 and `sess` stays 0 — peer admitted, session never formed;
+- `peers` stays at 2 — the harness never appears as a peer.
+
+Any explanation has to account for both. Nothing measured so far does.
+
 ## Not claimed
 
 No fix. The TCP pin control is evidenced as a capability and remains unproven as a
