@@ -207,7 +207,28 @@ endpoint: ENDPOINT_LISTENING   (zero connections)
 ```
 
 So the harness sends nine inner packets, the phone never answers, and the endpoint
-never sees a connection. The reply side remains unexplained.
+never sees a connection.
+
+## The phone's forwarder never receives them
+
+Polling the phone's own counters while the harness was sending settles the direction:
+
+```
+t5..t65  peers=3 sess=0 recv=0 deliv=0 orig=0 noroute=0 decerr=0
+```
+
+`recv=0` throughout. The phone's exit received **no** inner packet at all, so this is
+not "the phone dropped my packet after admitting it" and not a forwarder policy
+decision — the packets never reach the exit's input. `noroute=0` and `decerr=0` rule
+out a routing or decode failure on that side too: there was nothing to route or decode.
+
+Combined with the harness's `SENT=9`, the fault is on the **send** side after `out.send`
+returns: the wrapped packet is handed to the embedded node and never leaves for the
+phone, or leaves addressed to a peer whose session never establishes (`sess=0` in the
+same samples).
+
+That is a materially narrower statement than "the reply side fails", and it points at
+the harness's embedded-node send path rather than at the phone or the pin policy.
 
 The remaining question is why this side's session setup does not complete when the
 phone's does.
