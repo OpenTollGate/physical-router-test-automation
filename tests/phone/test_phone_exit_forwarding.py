@@ -231,6 +231,31 @@ def _control(dev: demo.Device, cmd: dict) -> str:
     return r.stdout.strip()
 
 
+def _await_node_ready(dev: demo.Device, timeout_s: float = 120) -> dict:
+    """Wait until the phone's node reports it can carry a session.
+
+    A device that has been through several start/stop cycles answers the control
+    socket and shows a live VPN while its node will not complete a session, and every
+    leg run against it then fails as `OpeningFailed`. Asserting readiness here is what
+    separates a real refusal from an unready device.
+    """
+    deadline = time.monotonic() + timeout_s
+    last: dict = {}
+    while time.monotonic() < deadline:
+        try:
+            st = _status(dev)
+        except Exception:  # noqa: BLE001 — unreadable is not ready
+            st = {}
+        if st:
+            last = st
+            # link_count > 0 means the node has at least one mesh link up, which is
+            # the precondition for completing a session with the harness.
+            if st.get("link_count", 0) >= 1 and st.get("state") in (None, "running"):
+                return st
+        time.sleep(3)
+    raise AssertionError(f"phone node never became ready: {last}")
+
+
 def _dial(dev: demo.Device, npub: str) -> None:
     got = _control(dev, {"command": "connect",
                          "params": {"npub": npub, "address": f"10.0.2.2:{SOCKET_PORT}",
@@ -310,6 +335,7 @@ def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str,
         pinned = node if mode == "positive" else pin
         try:
             _pin_enable_connect(dev, pinned)
+            _await_node_ready(dev)
             _dial(dev, node)
             # Wait for the mesh session to be genuinely live before the window
             # opens. Opening it right after the dial measures a socket that has
