@@ -30,17 +30,18 @@ not measured is listed as not measured.
 
 ## Verified by pin control
 
-- PASS — **UDP pin policy, unattended.** `tests/phone/test_phone_exit_forwarding.py`,
-  `1 passed in 609.22 s`. Control leg forwards (`FLOW_UP`, `REPLIES=1`), then the same
-  binary with a different pin returns `REPLIES=0` while a live session is observed.
-  Endpoint bind is verified before anything starts, so a zero cannot be a dead listener
-  (`android-pin-control.md`).
-- PASS (capability, by hand) — **TCP pin policy.** Positive completes a 71-byte
-  roundtrip; negative returns `BYTES=0` with 8 live-session samples
-  (`android-pin-control-tcp.md`).
-- **NOT ESTABLISHED — TCP pin policy as a regression test.** The automated TCP test is
-  intermittent: the same binary passes and fails on identical code. Root cause not
-  found; see `android-tcp-intermittent.md` for what has been excluded by measurement.
+- **NOT ESTABLISHED — UDP pin policy as a regression test.** An earlier run passed
+  (`1 passed in 609.22 s`, `android-pin-control.md`), but that run predates the
+  session-sampling guard, so it may have passed with no live session. Re-runs after the
+  guard was added fail, most recently in the **control** leg (`REPLIES=0`, exit 101),
+  which means the failure is not specific to the negative case.
+- **NOT ESTABLISHED — TCP pin policy as a regression test.** Same intermittency: the
+  same binary completes a 71-byte roundtrip in some runs and forwards nothing in
+  others. Root cause not found; `android-tcp-intermittent.md` records what measurement
+  has excluded.
+- The pin-policy *capability* is still evidenced — a 71-byte TCP roundtrip through the
+  APK, and 11 forwarded nonce replies before a live revocation. What is missing is a
+  repeatable test that demonstrates refusal against a live session.
 
 ## Verified on the host
 
@@ -72,4 +73,5 @@ not measured is listed as not measured.
   The tests dismiss known dialogs by label before tapping.
 
 No placeholder test is counted as coverage. A skipped test is not a pass, and a single
-green run of an intermittent test is not a proof.
+green run of an intermittent test is not a proof — the UDP result above was reported as
+a pass on exactly that basis and has since been withdrawn.
