@@ -175,12 +175,17 @@ class Leg:
 
     def start(self) -> str:
         out = open(self.log, "wb")
+        # The gate goes in as an argument because `sudo -n unshare` in the isolated
+        # runner strips the environment; an env-only gate silently disappears and
+        # the measurement window opens before the app is even pinned.
+        extra = [self.gate] if self.mode in ("positive", "negative") else []
         # The bench host carries a deny-all FIPS ACL in /etc/fips. A harness run
         # directly inherits it and cannot establish a mesh session, which looks
         # exactly like a forwarding failure. The isolated runner bind-mounts a
         # private copy in a mount namespace so the test sees stock config.
         runner = os.environ.get("PHONE_EXIT_ISOLATED_RUNNER", "").strip()
-        cmd = [runner, self.harness, self.phone, self.mode] if runner else [self.harness, self.phone, self.mode]
+        base = [self.harness, self.phone, self.mode, *extra]
+        cmd = [runner, *base] if runner else base
         self.proc = subprocess.Popen(
             cmd, stdout=out, stderr=subprocess.STDOUT,
             env={**os.environ, "PIN_GATE": self.gate},
@@ -228,6 +233,29 @@ def _dial(dev: demo.Device, npub: str) -> None:
     assert '"status":"ok"' in got, f"phone refused to dial the harness: {got[:200]}"
 
 
+# Dialogs that steal focus from the taps below. Each one silently swallowed a pin
+# write in earlier runs and made the control leg fail as if forwarding were broken.
+_DISMISS_BUTTONS = ("Allow", "Not now", "OK", "Wait", "Got it")
+
+
+def _dismiss_dialogs(dev: demo.Device) -> None:
+    """Click through any modal that is covering the app, by label."""
+    for _ in range(3):
+        xml = dev.shell("uiautomator dump /sdcard/_dismiss.xml >/dev/null 2>&1; "
+                        "cat /sdcard/_dismiss.xml")
+        hit = None
+        for label in _DISMISS_BUTTONS:
+            m = re.search(rf'text="{label}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+            if m:
+                x1, y1, x2, y2 = map(int, m.groups())
+                hit = ((x1 + x2) // 2, (y1 + y2) // 2)
+                break
+        if hit is None:
+            return
+        dev.shell(f"input tap {hit[0]} {hit[1]}")
+        time.sleep(1)
+
+
 def _pin_enable_connect(dev: demo.Device, npub: str) -> None:
     """Pin npub, enable the exit, and bring the VPN up. Order matters: saving a
     pin disconnects the mesh, so the dial must come after this returns."""
@@ -235,6 +263,7 @@ def _pin_enable_connect(dev: demo.Device, npub: str) -> None:
     dev.shell("wm dismiss-keyguard")
     dev.shell(f"am start -n {demo.DEMO_PKG}/org.fips.android.MainActivity")
     time.sleep(2)
+    _dismiss_dialogs(dev)
     dev.tap("nav_overview")
     if "FipsVpnService" in dev.dumpsys("activity services", demo.DEMO_PKG):
         dev.tap("connect_toggle")
