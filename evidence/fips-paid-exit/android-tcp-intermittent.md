@@ -420,9 +420,50 @@ answered, and the phone at that moment has a control socket and a live VPN but d
 complete the session. That is consistent with a phone-side node that is not fully ready,
 not with a harness defect — the same harness works on a fresh device.
 
-**Practical consequence:** a reliable regression test needs a fresh device (or a
-guaranteed-ready node) before each leg, and must assert readiness rather than assume it.
-Without that, both pass and fail are artefacts of prior device state.
+**Practical consequence, as first written:** a reliable regression test needs a fresh
+device (or a guaranteed-ready node) before each leg. **That was tested and did not
+hold** — a readiness assertion was added and the very next run still failed. See below.
+
+## The decisive difference: the phone stops being heard
+
+Comparing the successful run with a failing one, both promote the peer and both start a
+session. What differs is what the harness hears afterwards.
+
+Successful:
+
+```
+20:15:20 Session initiation started dest=npub19qcd...0gl4
+20:15:23 Received FilterAnnounce from=npub19qcd...0gl4 ... overlap=0.200
+20:15:24 Coordinate hint not paid for peer=... over link peer's hint budget
+```
+
+Failing:
+
+```
+20:20:36 Session initiation started dest=npub19qcd...0gl4
+20:20:41 Received FilterAnnounce ... overlap=0.400
+20:20:46 Received FilterAnnounce ...
+20:20:56 Received FilterAnnounce ...
+(no session reply)
+20:22:01 MMP link metrics ... tx_pkts=128 rx_pkts=33
+20:22:01 Removing peer: link dead timeout ... basis_age_ms=30312
+```
+
+In the failure the phone keeps announcing — its control channel works — but the harness
+records `rx_pkts=33` against `tx_pkts=128` and declares the link dead after 30 s of not
+receiving. So the session initiation goes out and nothing usable comes back, even though
+the phone is alive and sending announcements.
+
+Two things this settles:
+
+- The failure is **not** device readiness in the coarse sense: the phone is up, has a
+  control socket, sends announcements, and both runs are identical up to
+  `Session initiation started`.
+- The asymmetry is in what the phone sends back to this particular peer. Announcing is
+  one code path; completing a session with an inbound peer is another.
+
+Still not established: why that reply stops. The `overlap` value differs between runs
+(0.200 vs 0.400), but that is observation, not cause.
 
 No fix. The TCP pin control is evidenced as a capability and remains unproven as a
 repeatable regression test.
