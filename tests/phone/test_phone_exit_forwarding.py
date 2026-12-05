@@ -223,6 +223,10 @@ def dev() -> "demo.Device":
     return demo.Device(serial)
 
 
+# The exit needs roughly two minutes to begin forwarding a fresh flow, so both
+# legs together exceed the suite's global 60 s cap by design. Without this the
+# run dies in the control leg and reads like a product failure.
+@pytest.mark.timeout(900)
 def test_pin_control_forwards_only_to_the_pinned_peer(dev: demo.Device):
     if os.environ.get("PHONE_EXIT_ALLOW_CONNECT") != "1":
         pytest.skip("set PHONE_EXIT_ALLOW_CONNECT=1 on a disposable device")
