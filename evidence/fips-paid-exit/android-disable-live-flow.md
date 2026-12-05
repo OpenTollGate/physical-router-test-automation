@@ -22,6 +22,12 @@ PASS disable stops an active forwarded flow
 Independent endpoint saw the same nonce:
 `ENDPOINT_FIRST ctl-npub1ejftpk9eq2mfg5m4fhlkc2k345gtxlhqj6ag485gmml75cltwdjqev5u72`.
 
+The endpoint is the stronger witness, because it kept listening for 200 s — long
+after the disable — and its final count is `ENDPOINT_TOTAL 11`, exactly the 11
+replies the buyer received. Neither side observed a 12th packet after the toggle,
+so the stop is visible on the exit's egress side and not merely in the buyer's
+receive path.
+
 Persisted `phone_exit_enabled` read back false immediately after the toggle and
 remained false.
 
