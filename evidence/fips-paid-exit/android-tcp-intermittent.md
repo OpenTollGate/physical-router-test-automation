@@ -76,13 +76,18 @@ harness: HARNESS peers=1 sessions=0
          FIRST_BYTES=None BYTES=0
 ```
 
-`(peers, sessions)` on the phone; `peers=1 sessions=0` on the harness. The phone
-believes a session is established for at least 56 s, and the harness never agrees.
+`(peers, sessions)` on the phone; `peers=1 sessions=0` on the harness.
+
+**Caveat, found later:** the harness figures are printed after
+`run_rx_loop_with_shutdown` returns, so they describe the state after teardown. They
+cannot show whether a session existed *during* the window, and the fact that nine
+inner packets were decrypted suggests it did. The "two ends disagree" reading below is
+therefore not supported by these counters and is superseded.
 
 So the defect is not a lost path and not a policy refusal. Note that the phone's view
 and the harness's view disagree, and each run's outcome follows whichever side wins.
 
-## Packets arrive but do not decrypt
+## Packets do decrypt — the filter rejects them
 
 A further instrumented run counted packets read from the node's inner channel, and
 whether any of them unwrapped into an inner IP packet:
@@ -93,14 +98,20 @@ harness: INNER_PACKETS=9 BYTES=0
          HARNESS peers=1 sessions=0
 ```
 
-Nine packets reached the harness's inner input channel while the phone held a live
-session, and **not one unwrapped**. `exit::unwrap` rejected all nine, so nothing was
-ever handed to the TCP stack — which is exactly why `BYTES=0`.
+**Correction to an earlier version of this note:** nine packets reaching that channel
+means the harness's node *did* decrypt them — the channel carries post-decryption
+inner packets. An earlier draft said "nothing decrypts", which was wrong.
 
-That narrows the fault to the receive path of the harness's own embedded node: this
-side never establishes the matching session, so payloads from the phone arrive as
-undecryptable. The intermittency follows: a run only forwards when this side happens
-to complete its session setup in the same window.
+What fails is `exit::unwrap`, which requires an IPIP header whose embedded exit
+address equals `phone.octets()`. All nine were rejected there, so nothing reached the
+smoltcp stack, hence `BYTES=0`. The `HARNESS peers=0 sessions=0` line is also weaker
+than it looks: it is printed after `run_rx_loop_with_shutdown` returns, so it reports
+the state *after* teardown, not during the window.
+
+So the harness's session works well enough to decrypt, and the defect is in how the
+harness recognises the wrapped payload — either the packets are not IPIP for this
+address (control/keepalive traffic) or the address it compares against is wrong. That
+is a harness defect, not a pin-policy defect.
 
 The remaining question is why this side's session setup does not complete when the
 phone's does.
