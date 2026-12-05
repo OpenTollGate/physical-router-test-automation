@@ -521,6 +521,16 @@ own comparison node was.
 Run under the isolated runner, the same node accepts the phone and `peers` rises 2 → 3.
 `sessions` still stays 0, so the ACL is one real obstruction and not the whole story.
 
+One more line from the isolated run narrows the second cause: the tree layer accepts the
+phone as a parent within 14 s of the dial.
+
+```
+20:37:18 INFO fips::node::tree: Parent switched, ... new_parent=npub19qcd...0gl4 depth=4
+```
+
+So link promotion, tree participation and ACL admission all succeed. What still does not
+happen is the end-to-end session, which is the layer that carries the exit's traffic.
+
 So the failure had two contributions, both now identified:
 
 1. **ACL denial** — a node outside the isolated runner rejects the phone's handshake
