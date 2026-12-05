@@ -465,5 +465,41 @@ Two things this settles:
 Still not established: why that reply stops. The `overlap` value differs between runs
 (0.200 vs 0.400), but that is observation, not cause.
 
+## The app dies mid-run
+
+Attempting recovery by re-dialling exposed the thing underneath several of these
+failures: the control socket stops answering partway through a run.
+
+```
+redial 1 {"status":"ok", ...}
+  a0 t0  (3, 0, 0, 0)
+  a0 t5  (3, 0, 0, 0)
+  a0 t10 (3, 0, 0, 0)
+  a0 t15  -> JSONDecodeError: Expecting value   (empty response)
+```
+
+`(peers, sessions, recv, deliv)`. Three reads fine, then the socket returns nothing.
+The same happened earlier as `profileInstalled` with no `control.sock` at all, and as
+the emulator disappearing entirely three times.
+
+So a large share of the "intermittent" failures are not session-handshake failures at
+all: the app or the device goes away during the leg, and whatever the test was measuring
+stops being meaningful. Some runs show the real `OpeningFailed` handshake fault; others
+show the app simply gone, and the two have been conflated in this investigation.
+
+## Where this has to stop
+
+What is established, by measurement:
+
+- The capability works: a completed session forwards and delivers (91/91 packets).
+- A real handshake fault exists: `Session initiation started` with no answer, then
+  `OpeningFailed`, with the phone alive and announcing.
+- The instrument is unreliable: the app and the emulator die under this workload, so a
+  single leg's result cannot be attributed without checking the device before and after.
+
+What is not established: why the phone stops answering the session initiation. Getting
+past that needs instrumentation inside the fips session layer, which lives in fr34aky's
+repository and is not mine to modify unilaterally.
+
 No fix. The TCP pin control is evidenced as a capability and remains unproven as a
 repeatable regression test.
