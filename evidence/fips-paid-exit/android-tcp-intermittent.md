@@ -563,5 +563,28 @@ isolated runner, the tree accepts it, and two plain nodes complete the equivalen
 exchange. The remaining failure is specific to the phone's node when a *host* peer
 initiates a session towards it.
 
-No fix. The TCP pin control is evidenced as a capability and remains unproven as a
-repeatable regression test.
+**Resolved: the destination was the cause.** The harness addressed its inner packets to
+`10.0.2.2`, the emulator host alias. Inside the phone that address is the phone's own side
+of the NAT, so the exit accepted the packets, admitted them, wrote them to its TUN and
+delivered them locally. That is what `recv=91 deliv=91 orig=47` was: local delivery, not
+forwarding.
+
+Addressing the same probe at a real internet address (`1.1.1.1:80`) changes the counters
+to `recv=5 deliv=5 orig=5` — the exit now **originates** as well as delivers — and the
+harness receives real return traffic for the first time:
+
+```
+FIRST_BYTES=Some(65.365187911) BYTES=316 INNER_PACKETS=9 SENT=9
+```
+
+316 bytes came back from `1.1.1.1:80` through the phone exit. The harness then panics on
+`assert_eq!(got, expect)` only because `expect` is the harness's own synthesised payload
+while `1.1.1.1:80` answered with an HTTP response. The transport worked; the assertion
+compared against the wrong bytes.
+
+So the TCP pin control does work end to end once the probe targets something an exit is
+meant to reach. Every earlier `BYTES=0` in this note was taken with a destination the
+phone treats as local.
+
+The regression test is still not automated: the assertion needs to accept a real
+response, and the unattended run has to pick a destination the exit can genuinely reach.
