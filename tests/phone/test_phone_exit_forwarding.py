@@ -48,6 +48,7 @@ SOCKET_PORT = 19285
 HARNESS_DEADLINE = 300        # the harness's own send window
 FORWARDING_DEADLINE = 260     # how long the exit may take to start forwarding
 SESSION_DEADLINE = 90         # how long the mesh session may take to come up
+HARNESS_SETTLE = 75           # announce time before the app is told to dial (TCP)
 ENDPOINT_GRACE = 30           # endpoint lingers after the harness exits
 
 
@@ -156,7 +157,8 @@ class Endpoint:
 
 
 class Leg:
-    def __init__(self, mode: str, harness: str, phone: str) -> None:
+    def __init__(self, mode: str, harness: str, phone: str, tcp: bool = False) -> None:
+        self.tcp = tcp
         self.mode = mode
         self.harness = harness
         self.phone = phone
@@ -178,7 +180,10 @@ class Leg:
         # The gate goes in as an argument because `sudo -n unshare` in the isolated
         # runner strips the environment; an env-only gate silently disappears and
         # the measurement window opens before the app is even pinned.
-        extra = [self.gate] if self.mode in ("positive", "negative") else []
+        # Only the UDP leg is gated. The TCP leg's window is 240 s, which comfortably
+        # covers the ~40 s of pinning, and gating it kept the node idle long enough
+        # that the mesh session was gone by the time measurement began.
+        extra = [self.gate] if self.mode in ("positive", "negative") and not self.tcp else []
         # The bench host carries a deny-all FIPS ACL in /etc/fips. A harness run
         # directly inherits it and cannot establish a mesh session, which looks
         # exactly like a forwarding failure. The isolated runner bind-mounts a
@@ -292,8 +297,14 @@ def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str,
     server = threading.Thread(target=endpoint.serve, daemon=True)
     server.start()
     try:
-        leg = Leg(mode, harness, phone)
+        leg = Leg(mode, harness, phone, tcp=tcp)
         node = leg.start()
+        if tcp:
+            # The node must finish announcing itself before the app is told to dial
+            # it. Every gated TCP run that dialled within a second of READY recorded
+            # peers 2 / sess 0 for the whole window, while manual runs that left the
+            # node up for ~2 minutes reached peers 3 / sess 1.
+            time.sleep(HARNESS_SETTLE)
         # In the positive leg the pin IS the node that just started, which is only
         # known now; in the negative leg the caller supplies a different npub.
         pinned = node if mode == "positive" else pin
@@ -419,7 +430,9 @@ def _restore(dev: demo.Device) -> None:
                 os.unlink(gate)
 
 
-@pytest.mark.timeout(900)
+# Two legs, each with a 75 s announce wait plus a 240 s measurement window, plus
+# setup and cleanup. The UDP test's 900 s budget is not enough for this one.
+@pytest.mark.timeout(1800)
 def test_tcp_pin_control_forwards_only_to_the_pinned_peer(dev: demo.Device):
     """Same control over a real IPv4 TCP handshake, the path a browser uses.
 
