@@ -640,5 +640,40 @@ identity every run.
 
 **Consequence for the test suite:** a pin-control run must either reuse a stable harness
 identity across runs, or wait for the stale entries to be reaped, or start from a cleared
-table. Reusing a stable identity is the cheapest of the three and does not require
-touching the node.
+table.
+
+**That was implemented and tested, and it is not sufficient.** The harness now accepts a
+fixed `nsec` and reuses one identity across runs. On a freshly restarted emulator the
+first run passes:
+
+```
+READY destination=1.1.1.1:80 source_port=40127 mode=positive
+FIRST_BYTES=Some(187.419549326) BYTES=316 INNER_PACKETS=10 SENT=11
+PASS pinned peer completes a TCP roundtrip
+```
+
+The immediate second run, same identity, same command:
+
+```
+NODE_NPUB=npub10lx34hv78nas2udpktvyl7xh2uwd02552807h36zpwkfwevpflnq894s8l
+FIRST_BYTES=None BYTES=0 INNER_PACKETS=9 SENT=9
+```
+
+And the phone in that second run did promote the *right* node and did establish a
+session with it:
+
+```
+Peer promoted to active peer=npub10lx3...
+Session established (responder, XK) src=npub10lx3...4s8l
+```
+
+So stale peer entries are a real effect but not the whole cause. With the identity held
+constant and the session reported established on both sides, the run still returns no
+bytes. The variable that differs between the passing and failing run is therefore neither
+identity, nor destination, nor session state — it is whether the forwarder actually
+originates, which the counters show directly: `orig=5` on the pass, `orig=0` on the
+failure.
+
+A stable identity is necessary housekeeping for repeatability but it does not make the
+test reproducible. What remains unexplained is why the forwarder originates in one run and
+not the next.
