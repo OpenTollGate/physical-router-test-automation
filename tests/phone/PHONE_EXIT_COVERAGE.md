@@ -35,13 +35,21 @@ not measured is listed as not measured.
   session-sampling guard, so it may have passed with no live session. Re-runs after the
   guard was added fail, most recently in the **control** leg (`REPLIES=0`, exit 101),
   which means the failure is not specific to the negative case.
-- **NOT ESTABLISHED — TCP pin policy as a regression test.** Same intermittency: the
-  same binary completes a 71-byte roundtrip in some runs and forwards nothing in
-  others. Root cause not found; `android-tcp-intermittent.md` records what measurement
-  has excluded.
-- The pin-policy *capability* is still evidenced — a 71-byte TCP roundtrip through the
-  APK, and 11 forwarded nonce replies before a live revocation. What is missing is a
-  repeatable test that demonstrates refusal against a live session.
+- **NOT ESTABLISHED — TCP pin policy as a regression test.** The destination was the
+  first real cause and is fixed: the harness used `10.0.2.2`, the emulator host alias,
+  which inside the phone is its own side of the NAT, so the exit delivered locally and
+  nothing returned. Aimed at a public address instead, one run passed end to end:
+  `BYTES=316`, `PASS pinned peer completes a TCP roundtrip`.
+- It is still not repeatable. Three layers have each been seen to fail independently on
+  reruns: peer promotion without a session, a session without forwarding, and forwarding
+  with `orig=0` so nothing comes back. Neither a stable harness identity nor a fresh
+  emulator restart makes it reliable; an app restart and an idle period do not either.
+  `android-tcp-intermittent.md` records each of these and the measurements that
+  excluded the alternatives.
+- The pin-policy *capability* is evidenced — a 316-byte return through the exit, a
+  71-byte roundtrip against a local endpoint, and 11 forwarded nonce replies before a
+  live revocation. What is missing is a repeatable test that demonstrates refusal
+  against a live session.
 
 ## Verified on the host
 
