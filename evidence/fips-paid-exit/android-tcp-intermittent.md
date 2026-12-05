@@ -102,7 +102,35 @@ undecryptable. The intermittency follows: a run only forwards when this side hap
 to complete its session setup in the same window.
 
 The remaining question is why this side's session setup does not complete when the
-phone's does — it is not established, and no fix is claimed.
+phone's does.
+
+## The most likely cause, read from the passing test
+
+The harness that passes on the host (`shim/src/phone_exit_tcp_test.rs`) makes the two
+ends peers **statically**, before either node starts:
+
+```rust
+let mut bc = node_config(&phone, hb.local_addr().unwrap().port());
+bc.peers.push(fips::config::PeerConfig::new(
+    buyer.npub(),
+    "udp",
+    ha.local_addr().unwrap().to_string(),
+));
+```
+
+The Android harness (`android_exit_pin_control_tcp.rs`) has no `peers` entry at all —
+it starts a node with an identity, binds a UDP port, and waits for the app to dial it.
+It therefore never seeds the phone as a peer and depends entirely on the inbound
+handshake completing from one side.
+
+That matches every observation: handshake packets arrive in both directions, and the
+harness's own session never forms. A node that only ever receives a handshake and has
+no configured peer can end up in exactly the state measured here — `peers=1`,
+`sessions=0`, packets in, none decryptable.
+
+This is a strong reading of the code and consistent with all the packet evidence, but
+it has **not** been proven by a run with the peer entry added. Until that run exists,
+the static-peer difference is the leading explanation, not a confirmed cause.
 
 ## What this rules out
 
