@@ -136,9 +136,33 @@ FIRST_BYTES=None BYTES=0 INNER_PACKETS=6 SENT=9
 ```
 
 So the harness now transmits nine inner packets, receives six, and still forwards
-nothing — because this run's session never established (`phone: sess 0` throughout),
-leaving only keepalives to decode. Two separate harness defects were fixed here, and
-the session-establishment race remains.
+nothing, because this run's session never established (`phone: sess 0` throughout).
+
+## The incoming packets are transit traffic, not replies
+
+Across three instrumented runs the rejected packets carry a **different** embedded
+address each time:
+
+```
+run A  emb=[fd,a4,3c,6f,...]
+run B  emb=[fd,bb,27,0a,...]
+run C  emb=[fd,dd,6a,fa,...]
+every run: want=[fd,cf,80,5f,73,68,...]   (the phone)
+```
+
+A fixed peer would produce a fixed address. Three different addresses means these are
+other mesh nodes' transit traffic passing through the harness's node, not the phone.
+The phone never sends a single IPIP packet back, in any of the three runs, even though
+the harness now sends nine.
+
+That is a cleaner statement of the fault than anything earlier in this note: **the
+harness's packets reach the phone's node, and the phone's exit never answers.** Two
+harness defects were fixed along the way (dead send path, unlogged rejections), and
+the remaining fault is on the reply side of the exchange.
+
+Whether that reply-side failure is the phone's forwarder refusing an inner packet, the
+harness's source address not matching what the forwarder expects, or the session never
+completing, is **not established**. Each is testable; none is proven.
 
 The remaining question is why this side's session setup does not complete when the
 phone's does.
