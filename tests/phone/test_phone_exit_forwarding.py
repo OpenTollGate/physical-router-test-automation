@@ -96,13 +96,23 @@ class Leg:
         self.harness = harness
         self.phone = phone
         self.log = f"/tmp/phone-exit-pin-{mode}.log"
+        # The harness holds its measurement window closed until this file exists.
+        # Without it, the ~40 s of UI automation needed to pin and connect the app
+        # is spent out of the window that is supposed to measure forwarding.
+        self.gate = f"/tmp/phone-exit-pin-{mode}.gate"
         self.proc: subprocess.Popen | None = None
+        if os.path.exists(self.gate):
+            os.unlink(self.gate)
+
+    def open_gate(self) -> None:
+        with open(self.gate, "w") as fh:
+            fh.write("open")
 
     def start(self) -> str:
         out = open(self.log, "wb")
         self.proc = subprocess.Popen(
             [self.harness, self.phone, self.mode], stdout=out, stderr=subprocess.STDOUT,
-            env={**os.environ},
+            env={**os.environ, "PIN_GATE": self.gate},
         )
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
@@ -189,6 +199,8 @@ def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str) ->
         try:
             _pin_enable_connect(dev, pinned)
             _dial(dev, node)
+            # Only now does the harness start measuring.
+            leg.open_gate()
             # A zero in the negative leg only means something if a session was
             # actually live, so observe it while the harness is still sending
             # rather than after it has stopped.
@@ -278,3 +290,9 @@ def _restore(dev: demo.Device) -> None:
             time.sleep(5)
     except Exception:  # noqa: BLE001 — cleanup must not mask the assertion
         pass
+    finally:
+        # A gate left behind would block the next run for ten minutes.
+        for mode in ("positive", "negative"):
+            gate = f"/tmp/phone-exit-pin-{mode}.gate"
+            if os.path.exists(gate):
+                os.unlink(gate)
