@@ -79,14 +79,39 @@ harness: HARNESS peers=1 sessions=0
 `(peers, sessions)` on the phone; `peers=1 sessions=0` on the harness. The phone
 believes a session is established for at least 56 s, and the harness never agrees.
 
-So the defect is a **one-sided session establishment**, not a lost path and not a
-policy refusal: the two ends do not converge on session state. That also explains the
-intermittency — whichever end wins the race determines the outcome, and a run "passes"
-only when the harness side happens to complete its own setup in time.
+So the defect is not a lost path and not a policy refusal.
 
-This makes the earlier candidates concrete: the disagreement is in session setup
-between promotion and the noise handshake completing on both sides. It is still not
-established which side is authoritative or why they diverge, and no fix is claimed.
+## Packets arrive but do not decrypt
+
+A further instrumented run counted packets read from the node's inner channel, and
+whether any of them unwrapped into an inner IP packet:
+
+```
+phone:   t16 (3,1) ... t104 (3,1)      session held for the whole window
+harness: INNER_PACKETS=9 BYTES=0
+         HARNESS peers=1 sessions=0
+```
+
+Nine packets reached the harness's inner input channel while the phone held a live
+session, and **not one unwrapped**. `exit::unwrap` rejected all nine, so nothing was
+ever handed to the TCP stack — which is exactly why `BYTES=0`.
+
+That narrows the fault to the receive path of the harness's own embedded node: this
+side never establishes the matching session, so payloads from the phone arrive as
+undecryptable. The intermittency follows: a run only forwards when this side happens
+to complete its session setup in the same window.
+
+The remaining question is why this side's session setup does not complete when the
+phone's does — it is not established, and no fix is claimed.
+
+## What this rules out
+
+- Discovery, routing, firewall and port mismatch: the handshake and payload packets are
+  on the wire in both directions.
+- Inbound pin policy: the failure happens before any policy decision, since nothing is
+  decrypted.
+- The app under test: the phone side reports a healthy session and receives the
+  harness's packets.
 
 ## Not claimed
 
