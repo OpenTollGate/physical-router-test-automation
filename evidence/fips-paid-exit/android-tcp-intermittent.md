@@ -603,3 +603,16 @@ same invocation, minutes later, returns nothing. Two forwarder instances (`mtu=1
 What is now established: the exit admits, forwards and returns real traffic when the
 probe targets an address it can reach. What is not established: why an identical rerun
 produces no return traffic despite a completed session.
+
+Two more reruns narrowed the shape of that, and neither explains it:
+
+- The failure after a success is not a returned-empty case. It degrades further, to
+  `peers=2 sess=0 recv=0`: the phone never promotes the harness to a peer at all. That is
+  the same shape as the very first failures, before any of the destination work.
+- Restarting the app process (`am force-stop` then `am start`, control socket back,
+  `profileInstalled` intact) does **not** clear it. The next run still shows `peers=2`.
+  Only restarting the whole emulator has restored a working run.
+
+So the state that makes the difference lives below the app process — in the node or the
+emulated network stack — and survives an app restart. It is not the app's own state and
+it is not the destination. This is where host-side measurement runs out.
