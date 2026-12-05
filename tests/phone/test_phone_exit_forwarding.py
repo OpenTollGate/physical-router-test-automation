@@ -321,8 +321,12 @@ def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str,
             while time.monotonic() < session_deadline:
                 try:
                     st = _status(dev)
-                except Exception:  # noqa: BLE001 — transient read is not a verdict
+                except Exception as exc:  # noqa: BLE001 — transient reads are not verdicts
+                    # The control socket only exists while the VPN service runs, so an
+                    # unreadable status usually means the tunnel is down rather than the
+                    # mesh being idle. Record it instead of silently treating it as empty.
                     st = {}
+                    samples.append(f"pre unreadable ({type(exc).__name__})")
                 if st:
                     samples.append(f"pre peers {st.get('peer_count')} sess {st.get('session_count')}")
                     if st.get("session_count", 0) >= 1 and st.get("peer_count", 0) >= 1:
@@ -338,8 +342,9 @@ def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str,
             while leg.proc and leg.proc.poll() is None:
                 try:
                     st = _status(dev)
-                except Exception:  # noqa: BLE001 — a transient read is not a verdict
+                except Exception as exc:  # noqa: BLE001 — transient reads are not verdicts
                     st = {}
+                    samples.append(f"unreadable ({type(exc).__name__})")
                 if st:
                     samples.append(f"peers {st.get('peer_count')} sess {st.get('session_count')}")
                     if st.get("session_count", 0) >= 1 and st.get("peer_count", 0) >= 1:
