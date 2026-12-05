@@ -11,6 +11,10 @@ Requires:
   * ``PHONE_EXIT_PIN_HARNESS=/path/to/android_exit_pin_control`` built from
     felixfelix-bot/fips-phone-exit's ``shim`` crate, and the phone's IPv6 in
     ``PHONE_EXIT_PHONE_ADDR``
+  * ``PHONE_EXIT_ISOLATED_RUNNER=scripts/run-phone-exit-isolated.sh`` on any host
+    carrying a deny-all FIPS ACL. Without it the harness inherits that ACL, never
+    forms a mesh session, and the control leg fails in a way that looks like a
+    forwarding defect.
   * ``PHONE_EXIT_OTHER_NPUB`` — any other well-formed npub, used as the
     non-pinned peer in the negative leg
 
@@ -43,6 +47,7 @@ ENDPOINT_PORT = 19284
 SOCKET_PORT = 19285
 HARNESS_DEADLINE = 300        # the harness's own send window
 FORWARDING_DEADLINE = 260     # how long the exit may take to start forwarding
+SESSION_DEADLINE = 90         # how long the mesh session may take to come up
 ENDPOINT_GRACE = 30           # endpoint lingers after the harness exits
 
 
@@ -110,8 +115,14 @@ class Leg:
 
     def start(self) -> str:
         out = open(self.log, "wb")
+        # The bench host carries a deny-all FIPS ACL in /etc/fips. A harness run
+        # directly inherits it and cannot establish a mesh session, which looks
+        # exactly like a forwarding failure. The isolated runner bind-mounts a
+        # private copy in a mount namespace so the test sees stock config.
+        runner = os.environ.get("PHONE_EXIT_ISOLATED_RUNNER", "").strip()
+        cmd = [runner, self.harness, self.phone, self.mode] if runner else [self.harness, self.phone, self.mode]
         self.proc = subprocess.Popen(
-            [self.harness, self.phone, self.mode], stdout=out, stderr=subprocess.STDOUT,
+            cmd, stdout=out, stderr=subprocess.STDOUT,
             env={**os.environ, "PIN_GATE": self.gate},
         )
         deadline = time.monotonic() + 60
@@ -199,7 +210,19 @@ def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str) ->
         try:
             _pin_enable_connect(dev, pinned)
             _dial(dev, node)
-            # Only now does the harness start measuring.
+            # Wait for the mesh session to be genuinely live before the window
+            # opens. Opening it right after the dial measures a socket that has
+            # not come up yet, which is how an earlier run recorded a false zero
+            # in the control leg.
+            session_deadline = time.monotonic() + SESSION_DEADLINE
+            while time.monotonic() < session_deadline:
+                try:
+                    st = _status(dev)
+                except Exception:  # noqa: BLE001 — transient read is not a verdict
+                    st = {}
+                if st.get("session_count", 0) >= 1 and st.get("peer_count", 0) >= 1:
+                    break
+                time.sleep(2)
             leg.open_gate()
             # A zero in the negative leg only means something if a session was
             # actually live, so observe it while the harness is still sending
