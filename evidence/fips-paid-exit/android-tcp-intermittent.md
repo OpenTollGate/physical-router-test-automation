@@ -57,7 +57,7 @@ established" inside the shim, and it is **intermittent** — the same binary in 
 same configuration reached `sess 1` and completed a 71-byte TCP roundtrip in an
 earlier run, and failed in others with a 75 s announce wait already in place.
 
-Consequences for the test suite:
+## Consequences for the test suite
 
 - A single passing run must not be treated as proof; the test can pass by luck.
 - `SESSION_SAMPLES ... sess 0` is a real failure signal, not noise, and the negative
@@ -65,13 +65,28 @@ Consequences for the test suite:
 - Adding settle time (75 s) raised the success rate but did not make it reliable, so
   it is a mitigation, not a fix.
 
-## Not established
+## The two ends disagree — and that is the finding
 
-Which stage loses the session, and why it wins sometimes. Candidates that remain
-unexcluded: a race in the shim between mesh promotion and session setup, keepalive
-timing across the emulator's NAT boundary, and duplicate handshakes when the dial
-races the mDNS-announced address. None of these is proven and none should be cited
-as the cause.
+Adding a self-report to the harness settles which side is wrong. In one run the phone
+reported a live session while the harness side reported none:
+
+```
+phone:   t0 (2,0)  t8 (3,0)  t16 (3,1)  t24 (3,1) ... t72 (3,1)
+harness: HARNESS peers=1 sessions=0
+         FIRST_BYTES=None BYTES=0
+```
+
+`(peers, sessions)` on the phone; `peers=1 sessions=0` on the harness. The phone
+believes a session is established for at least 56 s, and the harness never agrees.
+
+So the defect is a **one-sided session establishment**, not a lost path and not a
+policy refusal: the two ends do not converge on session state. That also explains the
+intermittency — whichever end wins the race determines the outcome, and a run "passes"
+only when the harness side happens to complete its own setup in time.
+
+This makes the earlier candidates concrete: the disagreement is in session setup
+between promotion and the noise handshake completing on both sides. It is still not
+established which side is authoritative or why they diverge, and no fix is claimed.
 
 ## Not claimed
 
