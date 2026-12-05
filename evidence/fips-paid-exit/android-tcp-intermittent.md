@@ -543,5 +543,25 @@ The earlier conclusion that "the harness's packets reach the phone and never com
 was measured through a node that was silently declining the handshake, so parts of that
 chain were describing the ACL rather than the session layer.
 
+## Two plain nodes talk to each other fine
+
+To separate "fips sessions are broken on this host" from "the phone will not complete a
+session", two ordinary nodes of the same revision were run under the isolated runner
+with each other as static peers:
+
+```
+A: Peer promoted to active peer=npub1hpp0...pe0k
+B: Parent switched ... new_parent=npub1she5...ewcx depth=1
+```
+
+They promote and form a tree within ~35 s. So the session layer itself works on this
+host, under this isolation, between two nodes that are configured the same way.
+
+That leaves the phone as the only differing element. Everything the host side can
+prove is now proven: the harness promotes the phone, the ACL is satisfied under the
+isolated runner, the tree accepts it, and two plain nodes complete the equivalent
+exchange. The remaining failure is specific to the phone's node when a *host* peer
+initiates a session towards it.
+
 No fix. The TCP pin control is evidenced as a capability and remains unproven as a
 repeatable regression test.
