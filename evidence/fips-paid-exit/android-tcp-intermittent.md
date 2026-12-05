@@ -339,6 +339,25 @@ That means the intermittency has two distinct shapes, which earlier notes confla
 
 Any explanation has to account for both. Nothing measured so far does.
 
+## The host alias path itself is viable
+
+Before blaming the dial, the transport was tested directly rather than through the
+harness. A socket bound to `127.0.0.1:19285` on the host, and a datagram sent from
+inside the emulator to `10.0.2.2:19285`, arrives:
+
+```
+bound 127.0.0.1:19285
+GOT 9 from ('127.0.0.1', 58861)      # the 9-byte probe
+```
+
+So the emulator's `10.0.2.2` alias does reach a loopback bind, and the dial's address is
+not wrong. That removes the last cheap explanation for `peers` never rising, and leaves
+the fault inside the handshake exchange rather than in addressing.
+
+Note also that in the failing TCP runs the phone *did* send to the harness (the capture
+showed 260-byte datagrams in both directions), so the harness learns the phone's address
+and replies — yet `peers` stays at 2. The exchange happens and promotion does not.
+
 ## Not claimed
 
 No fix. The TCP pin control is evidenced as a capability and remains unproven as a
