@@ -79,7 +79,8 @@ harness: HARNESS peers=1 sessions=0
 `(peers, sessions)` on the phone; `peers=1 sessions=0` on the harness. The phone
 believes a session is established for at least 56 s, and the harness never agrees.
 
-So the defect is not a lost path and not a policy refusal.
+So the defect is not a lost path and not a policy refusal. Note that the phone's view
+and the harness's view disagree, and each run's outcome follows whichever side wins.
 
 ## Packets arrive but do not decrypt
 
@@ -128,9 +129,32 @@ harness's own session never forms. A node that only ever receives a handshake an
 no configured peer can end up in exactly the state measured here — `peers=1`,
 `sessions=0`, packets in, none decryptable.
 
-This is a strong reading of the code and consistent with all the packet evidence, but
-it has **not** been proven by a run with the peer entry added. Until that run exists,
-the static-peer difference is the leading explanation, not a confirmed cause.
+**Tested, and refuted.** With the phone's npub seeded as a static `PeerConfig`, the run
+got worse, not better:
+
+```
+phone:   t48 (2,0) ... t104 (2,0)     node never appears as a peer at all
+harness: INNER_PACKETS=9 HARNESS peers=0 sessions=0
+```
+
+`peers` went from 1 to **0**, and the phone dropped from 3 peers to 2 — seeding a peer
+on the receiving side actively prevented discovery rather than fixing the session. So
+the static-peer difference is not the cause, and this explanation is withdrawn.
+
+## Where that leaves it
+
+Excluded by measurement, not argument:
+
+- **Path, discovery, firewall, ports** — handshake and payload packets traverse both
+  directions (`tcpdump`, 115 packets, 114/69 and 264/168 pairs, then 1071-byte payloads).
+- **Inbound pin policy** — nothing is ever decrypted, so no policy decision is reached.
+- **The app under test** — it reports a live session and receives the harness's packets.
+- **Static peer seeding** — tried, made it worse, refuted.
+
+What remains unexplained is why the harness's own embedded node completes `peers` but
+never `sessions` while the phone does the opposite, with nine undecryptable packets
+arriving. That is a defect in the harness's node setup or in how it is driven, not in
+the pin policy under test, and it is where the next attempt must start.
 
 ## What this rules out
 
