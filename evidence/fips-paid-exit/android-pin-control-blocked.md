@@ -35,6 +35,34 @@ One separate probe did reach a live session (`peers 3 sessions 1`, link
 far where the control failed **with** a session rather than without one, so the
 failure is not simply "no session".
 
+## One negative leg did run with a live session
+
+Worth recording precisely, because it is the most informative data point so far
+and it is still not a pass.
+
+During an earlier probe the app's pin was a *different* npub than the harness node
+(`npub12elt…`, pin then `npub1yvl…`), so that run was a **negative** leg. The phone
+reported a live, packet-carrying session to that node:
+
+```
+peers 3 sessions 1
+13  10.0.2.2:19285  connected  outbound  packets_recv 76
+```
+
+and the harness still measured:
+
+```
+REPLIES=0 FIRST_REPLY=none
+--- endpoint
+ENDPOINT_TOTAL 0
+```
+
+So a non-pinned authenticated peer with a live session and 76 packets received got
+no forwarding, and the endpoint observed nothing. That is consistent with the
+intended refusal — but the positive control has not been demonstrated in the same
+configuration, so it does not yet exclude "the flow would not have forwarded for
+any reason". It is recorded as a supporting observation, not as the pass.
+
 ## Hypothesis refuted by reading the code
 
 The app's log line `mesh apps: none selected; capturing only
