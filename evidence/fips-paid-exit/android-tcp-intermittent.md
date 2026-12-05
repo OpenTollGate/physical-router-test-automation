@@ -162,7 +162,52 @@ the remaining fault is on the reply side of the exchange.
 
 Whether that reply-side failure is the phone's forwarder refusing an inner packet, the
 harness's source address not matching what the forwarder expects, or the session never
-completing, is **not established**. Each is testable; none is proven.
+completing, is **not established**.
+
+## One concrete mismatch worth checking next
+
+The phone's own log shows the tunnel it advertises:
+
+```
+Vpn: LinkAddresses: [ fdcf:805f:7368:424a:742a:c7ee:863a:df4a/128, 100.79.128.95/32 ]
+     Routes: [ fd00::/8 -> :: tun0 ]
+fips_android::forward: clearnet forwarder started mtu=1240
+fips_android::forward: clearnet forwarder started mtu=1280
+```
+
+Two forwarders start, at MTU 1240 and 1280. The harness wraps a 92-byte payload, so
+MTU is not the binding constraint here, and the inner IPv4 source it emits is derived
+from its own key rather than from `100.79.128.95`. If the phone's forwarder admits only
+inner packets belonging to the address it advertises on `tun0`, every packet the
+harness sends would be dropped on arrival — which would produce exactly the observed
+asymmetry: harness packets out, nothing back, and only unrelated transit traffic
+arriving.
+
+That is a hypothesis with a specific mechanical shape, not a finding.
+
+## The address derivation is consistent, so that hypothesis is weakened
+
+`exit::inner_ipv4` derives the inner address from the fips key:
+
+```rust
+let bits = (addr[1] << 16 | addr[2] << 8 | addr[3]) & 0x003f_ffff;
+Ipv4Addr::from(0x6440_0000 | bits)          // 100.64.0.0/10
+```
+
+Applied to the address the phone publishes on `tun0` (`100.79.128.95`), the derivation
+reproduces exactly that address, so the scheme the harness uses is the same scheme the
+phone uses. There is no base-address mismatch to explain the asymmetry.
+
+Re-run with a TCP endpoint actually listening confirmed the failure is unchanged and not
+an artefact of measuring without a listener:
+
+```
+FIRST_BYTES=None BYTES=0 INNER_PACKETS=6 SENT=9
+endpoint: ENDPOINT_LISTENING   (zero connections)
+```
+
+So the harness sends nine inner packets, the phone never answers, and the endpoint
+never sees a connection. The reply side remains unexplained.
 
 The remaining question is why this side's session setup does not complete when the
 phone's does.
