@@ -222,13 +222,38 @@ not "the phone dropped my packet after admitting it" and not a forwarder policy
 decision — the packets never reach the exit's input. `noroute=0` and `decerr=0` rule
 out a routing or decode failure on that side too: there was nothing to route or decode.
 
-Combined with the harness's `SENT=9`, the fault is on the **send** side after `out.send`
-returns: the wrapped packet is handed to the embedded node and never leaves for the
-phone, or leaves addressed to a peer whose session never establishes (`sess=0` in the
-same samples).
+Combined with the harness's `SENT=9`, that pointed at the harness's send path. **A
+capture on loopback refutes that too.**
 
-That is a materially narrower statement than "the reply side fails", and it points at
-the harness's embedded-node send path rather than at the phone or the pin policy.
+## The packets do leave, and the phone receives them
+
+```
+127.0.0.1.19285 > 127.0.0.1.51758: UDP, length 260      (nine times)
+```
+
+Nine 260-byte datagrams leave the harness's port towards the phone's port, matching
+`SENT=9`, with the encrypted 92-byte payload inside. So the harness does send, and the
+packets reach the phone's socket.
+
+The phone reports `recv=0` anyway:
+
+```
+t105..t115  peers=2 sess=0 recv=0 deliv=0 orig=0 noroute=0 decerr=0
+```
+
+So the whole chain is measured end to end, and the break is here: **packets arrive at
+the phone and its exit never accounts for them.** Neither `noroute` nor `decerr`
+increments, so they are not being admitted-then-dropped by the forwarder — they are not
+reaching the counter at all.
+
+The remaining possibility is the one the packet sizes support: every datagram is 260
+bytes with `sess=0` reported throughout, so these are being handled as handshake-class
+traffic and never becoming payload. That is consistent with a session that does not
+complete, and it is **not** consistent with a harness send defect.
+
+What is still not established is why the session does not complete when packets flow
+both ways, the peer is promoted to active in the phone's log, and the same binary has
+completed the exchange in other runs.
 
 The remaining question is why this side's session setup does not complete when the
 phone's does.
