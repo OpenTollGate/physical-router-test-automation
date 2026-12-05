@@ -586,5 +586,20 @@ So the TCP pin control does work end to end once the probe targets something an 
 meant to reach. Every earlier `BYTES=0` in this note was taken with a destination the
 phone treats as local.
 
-The regression test is still not automated: the assertion needs to accept a real
-response, and the unattended run has to pick a destination the exit can genuinely reach.
+The regression test is still not automated, and one repeat attempt shows why. A rerun
+with the identical command produced:
+
+```
+READY destination=1.1.1.1:80 source_port=40127 mode=positive
+phone log: Session established (responder, XK) src=npub15xhn...etvy
+harness:   FIRST_BYTES=None BYTES=0 INNER_PACKETS=9 SENT=9
+```
+
+The session established and the probe was sent, but no bytes returned. So the 316-byte
+result above is a real, observed end-to-end pass, and it is **not yet reproducible**: the
+same invocation, minutes later, returns nothing. Two forwarder instances (`mtu=1280` and
+`mtu=1240`) are normal — one per address family — and are not the cause.
+
+What is now established: the exit admits, forwards and returns real traffic when the
+probe targets an address it can reach. What is not established: why an identical rerun
+produces no return traffic despite a completed session.
