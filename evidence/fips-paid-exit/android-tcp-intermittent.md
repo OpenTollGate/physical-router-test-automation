@@ -397,7 +397,32 @@ Two consequences for anyone continuing:
 
 This is why some earlier runs produced no samples at all rather than `peers 2 sess 0`.
 
-## Not claimed
+## A run that worked, and what it says about the failures
+
+Immediately after a fresh emulator boot the same binary and configuration succeeded:
+
+```
+phone:   t110 peers=3 sess=1 recv=91 deliv=91 orig=45 noroute=0 decerr=0
+capture: 259 packets to the phone, 122 from it
+harness: SEND inner=1..9 wrapped_len=92
+```
+
+`sess=1` with 91 packets received **and** 91 delivered on the phone side, and 45
+originated. So the pin, the wrapping, the address derivation and the forwarding path all
+work when the session completes.
+
+The difference from failing runs is the state of the phone, not the code: the failures
+cluster after the app has been through several start/stop cycles and emulator restarts,
+and this success was the first leg on a freshly booted device.
+
+That reframes the `OpeningFailed` evidence: the harness asks for a session and is not
+answered, and the phone at that moment has a control socket and a live VPN but does not
+complete the session. That is consistent with a phone-side node that is not fully ready,
+not with a harness defect — the same harness works on a fresh device.
+
+**Practical consequence:** a reliable regression test needs a fresh device (or a
+guaranteed-ready node) before each leg, and must assert readiness rather than assume it.
+Without that, both pass and fail are artefacts of prior device state.
 
 No fix. The TCP pin control is evidenced as a capability and remains unproven as a
 repeatable regression test.
