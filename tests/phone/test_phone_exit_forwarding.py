@@ -189,7 +189,21 @@ class Leg:
         # exactly like a forwarding failure. The isolated runner bind-mounts a
         # private copy in a mount namespace so the test sees stock config.
         runner = os.environ.get("PHONE_EXIT_ISOLATED_RUNNER", "").strip()
+        # The TCP leg must send the probe somewhere an exit is meant to reach. 10.0.2.2
+        # is the emulator host alias and, inside the phone, resolves to its own side of
+        # the NAT: the exit delivers locally and nothing comes back. A public address
+        # makes the exit originate, which is the behaviour under test.
         base = [self.harness, self.phone, self.mode, *extra]
+        if self.tcp:
+            public = os.environ.get("PHONE_EXIT_PUBLIC_DST", "1.1.1.1").strip()
+            base += ["80", public]
+            nsec = ""
+            if self.mode == "positive":
+                nsec = os.environ.get("PHONE_EXIT_HARNESS_NSEC", "").strip()
+            if nsec:
+                # A stable identity keeps the phone's peer table from filling with
+                # promoted entries for harness nodes that no longer exist.
+                base.append(nsec)
         cmd = [runner, *base] if runner else base
         self.proc = subprocess.Popen(
             cmd, stdout=out, stderr=subprocess.STDOUT,
@@ -493,9 +507,22 @@ def test_tcp_pin_control_forwards_only_to_the_pinned_peer(dev: demo.Device):
     node = re.search(r"NODE_NPUB=(npub\w+)", text)
     assert node, f"TCP control leg never reported an identity:\n{text}"
     assert rc == 0, f"TCP control leg failed (rc={rc}) — it did not forward:\n{text}"
-    assert endpoint.connections >= 1, (
-        "the pinned peer never completed a TCP connection\nharness:\n" + text)
-    assert endpoint.bytes_seen > 0, "the endpoint accepted a connection but read nothing"
+
+    # With a public destination the local endpoint is not the peer, so the witness is
+    # the harness's own byte count: bytes that travelled out through the exit and came
+    # back. A local endpoint only applies when the probe is aimed at it.
+    public = os.environ.get("PHONE_EXIT_PUBLIC_DST", "1.1.1.1").strip()
+    if public:
+        m = re.search(r"BYTES=(\d+)", text)
+        assert m, f"TCP control leg never reported a byte count:\n{text}"
+        received = int(m.group(1))
+        assert received > 0, (
+            "the session came up but no bytes returned through the exit\nharness:\n" + text)
+        print(f"TCP_PIN_BYTES={received} destination={public}")
+    else:
+        assert endpoint.connections >= 1, (
+            "the pinned peer never completed a TCP connection\nharness:\n" + text)
+        assert endpoint.bytes_seen > 0, "the endpoint accepted a connection but read nothing"
 
     try:
         rc2, text2, endpoint2, session_seen, _ = _run_leg(
@@ -506,6 +533,17 @@ def test_tcp_pin_control_forwards_only_to_the_pinned_peer(dev: demo.Device):
     assert session_seen, (
         "TCP negative leg never showed a live mesh session, so its zero is vacuous\n"
         + text2)
-    assert rc2 == 0, f"TCP negative leg did not finish cleanly (rc={rc2}):\n{text2}"
-    assert endpoint2.connections == 0, (
-        f"non-pinned peer opened {endpoint2.connections} TCP connections\nharness:\n{text2}")
+    if public:
+        # The local endpoint is not the destination in a public-destination run, so the
+        # zero to assert on is the harness's own byte count: a live session existed and
+        # still nothing came back through the exit.
+        m2 = re.search(r"BYTES=(\d+)", text2)
+        assert m2, f"TCP negative leg never reported a byte count:\n{text2}"
+        assert int(m2.group(1)) == 0, (
+            f"non-pinned peer received {m2.group(1)} bytes through the exit\nharness:\n{text2}")
+        assert rc2 != 0, (
+            "the negative harness exited cleanly, so it is not reporting a refusal:\n" + text2)
+    else:
+        assert rc2 == 0, f"TCP negative leg did not finish cleanly (rc={rc2}):\n{text2}"
+        assert endpoint2.connections == 0, (
+            f"non-pinned peer opened {endpoint2.connections} TCP connections\nharness:\n{text2}")
