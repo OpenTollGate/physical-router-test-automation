@@ -614,5 +614,31 @@ Two more reruns narrowed the shape of that, and neither explains it:
   Only restarting the whole emulator has restored a working run.
 
 So the state that makes the difference lives below the app process — in the node or the
-emulated network stack — and survives an app restart. It is not the app's own state and
-it is not the destination. This is where host-side measurement runs out.
+emulated network stack — and survives an app restart.
+
+**And it is the peer table.** After several runs the phone's log shows it promoting the
+*previous* harness nodes, not the current one:
+
+```
+Peer promoted to active peer=npub1260n...
+Peer promoted to active peer=npub1u0z2...
+Peer promoted to active peer=npub14xch...   <- a node that no longer exists
+```
+
+Each run leaves a promoted entry for a node that is gone, and the phone keeps `peers=2`
+while the live harness is never admitted. That is exactly the `peers=2 sess=0 recv=0`
+shape: two slots held by dead peers from earlier runs.
+
+This also explains why only an emulator restart restores service — it is the only thing
+that clears the table — while `am force-stop` does not, because the node outlives the app
+process.
+
+The limits themselves are not the cause: `max_peers=128`, `max_links=256`,
+`max_pending_inbound=1000`, and the table holds 2. Expiry is what is missing: promoted
+entries for vanished peers are not reaped promptly enough for a test that dials a fresh
+identity every run.
+
+**Consequence for the test suite:** a pin-control run must either reuse a stable harness
+identity across runs, or wait for the stale entries to be reaped, or start from a cleared
+table. Reusing a stable identity is the cheapest of the three and does not require
+touching the node.
