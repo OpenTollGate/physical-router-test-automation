@@ -118,11 +118,12 @@ class Device:
         x, y = n["xy"]
         self.shell(f"input tap {x} {y}")
         time.sleep(0.4)
-        self.shell("input keyevent KEYCODE_MOVE_END")
-        for _ in range(80):
-            self.shell("input keyevent KEYCODE_DEL")
+        # One adb call for the whole clear: 80 round trips over a loaded host
+        # can each exceed the 30 s subprocess timeout.
+        self.shell("input keyevent KEYCODE_MOVE_END", timeout=60)
+        self.shell("input keyevent " + " ".join(["KEYCODE_DEL"] * 80), timeout=120)
         if value:
-            self.shell(f"input text '{value}'")
+            self.shell(f"input text '{value}'", timeout=60)
         time.sleep(0.4)
 
     def open_settings(self) -> None:
