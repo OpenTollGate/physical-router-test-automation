@@ -1,0 +1,79 @@
+# Why the TCP pin control is intermittent — diagnosis, not a fix
+
+Status: **open.** The capability is proven (see `android-pin-control-tcp.md`); the
+regression test is not reproducible. This records what the packets and logs actually
+show, so the next attempt starts from facts.
+
+## The measurement that matters
+
+A single gated TCP run, with `tcpdump` on the host watching both ports:
+
+```
+node=npub1yww3ngfw9epj6ytksamya9xkxgg46k2tpxuxx6nvkyu8yrs30s8szxrcw5
+vpn True
+dial {"status":"ok","data":{"address":"10.0.2.2:19285",...}}
+t0  (2, 0)      t32 (3, 0)      t72  (3, 0)
+t8  (3, 0)      t40 (3, 0)      t80  (3, 0)
+t16 (3, 0)      t48 (3, 0)      t88  (3, 0)
+t24 (3, 0)      t56 (3, 0)      t96  (2, 0)
+                t64 (3, 0)      t104 (2, 0)
+```
+
+`(peers, sessions)`. The node **is** discovered and kept — peers rises 2 → 3 and
+holds for ~90 s — but `sessions` never leaves 0.
+
+## The handshake is not being dropped on the wire
+
+`tcpdump -i any '(udp port 19285 or udp port 19284)'` captured 115 packets, and the
+bidirectional exchange is present and correct:
+
+```
+127.0.0.1.57910 > 127.0.0.1.19285: UDP, length 114
+127.0.0.1.19285 > 127.0.0.1.57910: UDP, length 69
+127.0.0.1.57910 > 127.0.0.1.19285: UDP, length 264
+127.0.0.1.19285 > 127.0.0.1.57910: UDP, length 168
+127.0.0.1.19285 > 127.0.0.1.57910: UDP, length 1071
+```
+
+Handshake-shaped sizes (114/69, 264/168) are exchanged in both directions, followed
+by 1071-byte packets — so this is not a discovery failure, a routing failure, a
+firewall drop, or a wrong port. Both ends are talking.
+
+## What the phone says
+
+```
+INFO fips::node::lifecycle: API connect initiated npub=npub1yww3...rcw5 address=10.0.2.2:19285 transport=udp
+INFO fips::node::handlers::handshake: Peer promoted to active peer=npub1yww3...rcw5
+```
+
+The dial is accepted and the peer reaches `active`. There is no error, no timeout and
+no rejection logged between promotion and the missing session.
+
+## So the fault is in the handshake's later stages, not the path
+
+Taken together: packets flow both ways, the peer is promoted to active, and the app's
+session counter stays at zero. The gap is between "peer active" and "noise session
+established" inside the shim, and it is **intermittent** — the same binary in the
+same configuration reached `sess 1` and completed a 71-byte TCP roundtrip in an
+earlier run, and failed in others with a 75 s announce wait already in place.
+
+Consequences for the test suite:
+
+- A single passing run must not be treated as proof; the test can pass by luck.
+- `SESSION_SAMPLES ... sess 0` is a real failure signal, not noise, and the negative
+  leg's guard is right to reject a zero recorded while it is 0.
+- Adding settle time (75 s) raised the success rate but did not make it reliable, so
+  it is a mitigation, not a fix.
+
+## Not established
+
+Which stage loses the session, and why it wins sometimes. Candidates that remain
+unexcluded: a race in the shim between mesh promotion and session setup, keepalive
+timing across the emulator's NAT boundary, and duplicate handshakes when the dial
+races the mDNS-announced address. None of these is proven and none should be cited
+as the cause.
+
+## Not claimed
+
+No fix. The TCP pin control is evidenced as a capability and remains unproven as a
+repeatable regression test.
