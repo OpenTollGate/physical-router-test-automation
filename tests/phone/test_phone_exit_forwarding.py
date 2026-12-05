@@ -291,7 +291,7 @@ def _pin_enable_connect(dev: demo.Device, npub: str) -> None:
 
 
 def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str,
-             tcp: bool = False) -> tuple[int, str, Endpoint, bool]:
+             tcp: bool = False) -> tuple[int, str, Endpoint, bool, list[str]]:
     endpoint = Endpoint(tcp=tcp)
     import threading
     server = threading.Thread(target=endpoint.serve, daemon=True)
@@ -316,23 +316,25 @@ def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str,
             # not come up yet, which is how an earlier run recorded a false zero
             # in the control leg.
             session_deadline = time.monotonic() + SESSION_DEADLINE
+            session_seen = False
+            samples: list[str] = []
             while time.monotonic() < session_deadline:
                 try:
                     st = _status(dev)
                 except Exception:  # noqa: BLE001 — transient read is not a verdict
                     st = {}
-                if st.get("session_count", 0) >= 1 and st.get("peer_count", 0) >= 1:
-                    break
+                if st:
+                    samples.append(f"pre peers {st.get('peer_count')} sess {st.get('session_count')}")
+                    if st.get("session_count", 0) >= 1 and st.get("peer_count", 0) >= 1:
+                        session_seen = True
+                        break
                 time.sleep(2)
             # The measurement window and the endpoint's lifetime start together,
             # only once the path is actually up.
             endpoint.arm()
             leg.open_gate()
             # A zero in the negative leg only means something if a session was
-            # actually live, so observe it while the harness is still sending
-            # rather than after it has stopped.
-            session_seen = False
-            samples: list[str] = []
+            # actually live, so keep observing while the harness is still sending.
             while leg.proc and leg.proc.poll() is None:
                 try:
                     st = _status(dev)
@@ -350,7 +352,7 @@ def _run_leg(dev: demo.Device, mode: str, pin: str, harness: str, phone: str,
             if leg.proc and leg.proc.poll() is None:
                 leg.proc.terminate()
         server.join(timeout=FORWARDING_DEADLINE + ENDPOINT_GRACE + 10)
-        return rc, text, endpoint, session_seen
+        return rc, text, endpoint, session_seen, samples
     finally:
         endpoint.close()
 
@@ -385,7 +387,7 @@ def test_pin_control_forwards_only_to_the_pinned_peer(dev: demo.Device):
     try:
         # Positive first: it is the control, and a zero in the negative leg means
         # nothing unless this one forwards.
-        rc, text, endpoint, _ = _run_leg(dev, "positive", pin="", harness=harness, phone=phone)
+        rc, text, endpoint, _, _ = _run_leg(dev, "positive", pin="", harness=harness, phone=phone)
     finally:
         _restore(dev)
 
@@ -398,13 +400,14 @@ def test_pin_control_forwards_only_to_the_pinned_peer(dev: demo.Device):
         "the endpoint saw a different payload than the harness sent")
 
     try:
-        rc2, text2, endpoint2, session_seen = _run_leg(
+        rc2, text2, endpoint2, session_seen, samples2 = _run_leg(
             dev, "negative", pin=other, harness=harness, phone=phone)
     finally:
         _restore(dev)
 
     assert session_seen, (
-        "negative leg never showed a live mesh session, so its zero is vacuous\n" + text2)
+        "negative leg never showed a live mesh session, so its zero is vacuous\n"
+        f"samples: {' | '.join(samples2) if samples2 else 'none recorded'}\n" + text2)
     assert rc2 == 0, f"negative leg did not finish cleanly (rc={rc2}):\n{text2}"
     assert endpoint2.packets == 0, (
         f"non-pinned peer got {endpoint2.packets} forwarded packets\nharness:\n{text2}")
@@ -451,7 +454,7 @@ def test_tcp_pin_control_forwards_only_to_the_pinned_peer(dev: demo.Device):
         pytest.skip("a VPN session is already up; this test starts and stops its own")
 
     try:
-        rc, text, endpoint, _ = _run_leg(dev, "positive", pin="", harness=harness,
+        rc, text, endpoint, _, _ = _run_leg(dev, "positive", pin="", harness=harness,
                                         phone=phone, tcp=True)
     finally:
         _restore(dev)
@@ -464,7 +467,7 @@ def test_tcp_pin_control_forwards_only_to_the_pinned_peer(dev: demo.Device):
     assert endpoint.bytes_seen > 0, "the endpoint accepted a connection but read nothing"
 
     try:
-        rc2, text2, endpoint2, session_seen = _run_leg(
+        rc2, text2, endpoint2, session_seen, _ = _run_leg(
             dev, "negative", pin=other, harness=harness, phone=phone, tcp=True)
     finally:
         _restore(dev)
