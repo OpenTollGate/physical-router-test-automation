@@ -383,6 +383,20 @@ pin policy, not addressing. The phone's exit side is not answering the harness's
 initiation, or the harness's initiation is malformed/undeliverable in a way the phone
 drops silently.
 
+## Environment note: the emulator dies under this workload
+
+Three times during this investigation `emulator-5554` disappeared mid-run
+(`adb: device 'emulator-5554' not found`), each time during or just after a pin-control
+leg. On restart the demo app comes back without its control socket until the VPN is
+started again, so a post-crash run fails for a reason unrelated to the pin policy.
+
+Two consequences for anyone continuing:
+
+- Check the device is present before interpreting a zero, and re-check after a failure.
+- The `sess 0` / `peers` figures gathered just after a crash are worthless.
+
+This is why some earlier runs produced no samples at all rather than `peers 2 sess 0`.
+
 ## Not claimed
 
 No fix. The TCP pin control is evidenced as a capability and remains unproven as a
