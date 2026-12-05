@@ -1,54 +1,75 @@
-# Phone-exit acceptance coverage — partial
+# Phone-exit acceptance coverage
 
-Target: felixfelix-bot/fips-phone-exit draft PR #2, source 6fa0bc04.
-Installed package observed: org.fips.android.phoneexitdemo, versionCode 43.
-An installed version number alone does not establish APK hash/source provenance.
+Target: felixfelix-bot/fips-phone-exit draft PR #2.
+Installed package: org.fips.android.phoneexitdemo, versionCode 43.
+APK sha256 `2fc8f440a9eecd5c1f38500f9388f365d9a6db415688c8d2aa5035aa5944f769`,
+source `b22da23`. Emulator: Android 14 x86_64, `emulator-5554`.
 
-## Observed on emulator-5554
+This is a coverage ledger. Every PASS below cites the run that produced it; anything
+not measured is listed as not measured.
 
-- PASS: installed demo package and distinct FileProvider authority.
-- PASS: buyer field, save-pin button and enable switch visible in Settings.
-- Command: `PHONE_SERIAL=emulator-5554 PATH=$HOME/android-sdk/platform-tools:$PATH .venv/bin/python -m pytest tests/phone/test_phone_exit_demo.py -k 'installed or present_without_reset' -p no:rerunfailures`
-- Result: 2 passed, 5 deselected, 1 warning, 7.07 seconds. The warning is the
-  repo's automatic flaky marker without the deliberately disabled retry plugin.
+## Verified on the APK
 
-Five reset-dependent UI cases exist but are NOT VERIFIED. Do not opt in to
-`PHONE_EXIT_ALLOW_RESET=1` on a phone whose identity matters. Disconnect the VPN
-first. A dedicated disposable emulator is required for these cases.
+- PASS — install and launch; distinct FileProvider authority. Visible buyer field,
+  save-pin button and enable switch.
+- PASS — **UDP forwarding through the real APK.** Nonce sent via the encrypted mesh,
+  `PhoneExit` forwards to a host UDP endpoint, endpoint echoes, buyer receives the
+  matching nonce.
+- PASS — **TCP forwarding through the real APK.** Real IPv4 handshake over encrypted
+  FIPS, 71 bytes delivered to an independently listening endpoint which recorded the
+  same bytes (`android-tcp-roundtrip.md`).
+- PASS — **socket protection is fail-closed.** A false callback refuses egress before
+  connect/send; an *absent* callback is replaced by a refusing one inside `PhoneExit`.
+  Proven by mutation (`&& false` made the test fail) and by a leak test that showed the
+  payload reaching the destination before the fix (`android-protect-gap.md`).
+- PASS — **live-flow revocation.** 11 nonce replies, then zero for 20 s after disabling
+  the exit, with the peer link still up. The endpoint's own egress count
+  (`ENDPOINT_TOTAL 11`) is the independent witness (`android-disable-live-flow.md`).
+- PASS — **VPN service start/stop** without clearing app data (opt-in
+  `PHONE_EXIT_ALLOW_CONNECT=1`).
 
-## Host encrypted-forwarding integration
+## Verified by pin control
 
-Source: phone-exit draft PR #2, commit `c91b03b`.
-Using `scripts/run-phone-exit-isolated.sh` on the rebuilt Rust test executable:
-full serial suite **150 passed, 0 failed, 3 ignored** (40.64 seconds).
-`phone_exit_mesh_test` exercises real FIPS nodes over loopback UDP:
-- Pinned buyer's nonce reaches a real UDP endpoint through PhoneExit; the reply
-  returns over the encrypted mesh and the host socket-protect callback runs.
-- An authenticated non-buyer spoofing the pinned inner IPv4 source is refused.
-- A disabled exit refuses forwarding despite live mesh packet delivery.
-All cases assert actual intact mesh delivery; negative results are not merely
-unexplained timeouts. This is host integration, not the APK, JNI protection,
-TCP forwarding, payment, or phone lifecycle verification.
+- PASS — **UDP pin policy, unattended.** `tests/phone/test_phone_exit_forwarding.py`,
+  `1 passed in 609.22 s`. Control leg forwards (`FLOW_UP`, `REPLIES=1`), then the same
+  binary with a different pin returns `REPLIES=0` while a live session is observed.
+  Endpoint bind is verified before anything starts, so a zero cannot be a dead listener
+  (`android-pin-control.md`).
+- PASS (capability, by hand) — **TCP pin policy.** Positive completes a 71-byte
+  roundtrip; negative returns `BYTES=0` with 8 live-session samples
+  (`android-pin-control-tcp.md`).
+- **NOT ESTABLISHED — TCP pin policy as a regression test.** The automated TCP test is
+  intermittent: the same binary passes and fails on identical code. Root cause not
+  found; see `android-tcp-intermittent.md` for what has been excluded by measurement.
 
-## Required remaining acceptance tests
+## Verified on the host
 
-- Install exact APK: record sha256 and signing certificate before installation;
-  verify package/version, native library loading and launch without a crash.
-- Android socket protection: instrument actual `VpnService.protect` success
-  for the forwarded flow. A host callback invocation is not this evidence.
-- Encrypted two-node path: use isolated identities and configurations; prove
-  an authenticated mesh session between buyer and phone before forwarding.
-- Real buyer payload: destination receives a fresh nonce and buyer receives
-  its matching reply through the phone. Record both endpoints and selected path.
-- Negative controls: wrong authenticated peer and spoofed inner source cannot
-  deliver that nonce. Timeout alone without a working positive control is weak.
-- Disable/re-pin: an active flow stops; a new pin cannot retain old authorization.
-- Restart and uplink loss: no unintended forwarding before explicit enabling;
-  recovery and socket protection must be rechecked after handover.
-- Physical device only: screen-off, Doze, foreground-service termination,
-  Wi-Fi/cellular handover, thermal and energy measurements.
+- PASS — full serial suite **154 passed, 0 failed, 3 ignored** under
+  `scripts/run-phone-exit-isolated.sh` (private mount namespace, so the bench host's
+  deny-all FIPS ACL is not inherited).
+- PASS — `phone_exit_mesh_test`: real FIPS nodes over loopback UDP; a pinned buyer's
+  nonce reaches a UDP endpoint and the reply returns over the encrypted mesh.
+- PASS — host IPv4 TCP over encrypted FIPS through `PhoneExit`.
 
-No placeholder E2E test is counted as coverage. The earlier unconditional-skip
-traffic function was removed, as was an invalid assertion equating permission
-absence with the updater being disabled. This document is a coverage ledger,
-not evidence that the remaining cases passed.
+## Not measured — needs hardware or a spec decision
+
+- Physical ARM device. Everything above ran on an x86_64 emulator.
+- Screen-off, Doze, foreground-service termination by the system.
+- Wi-Fi/cellular handover and uplink loss recovery.
+- Thermal and energy measurement.
+- Payment: the phone exit does not charge for access in this build.
+- The exit's DNS resolver never starts on the bench router (`:53` held by dnsmasq).
+
+## Harness caveats worth keeping
+
+- Changing the pin disconnects the mesh, so pin, enable, connect and dial must precede
+  measurement.
+- The harness must run under the isolated runner; a direct run inherits the host ACL
+  and fails in a way indistinguishable from a forwarding bug.
+- `sudo -n unshare` strips the environment, so gate and peer values must be passed as
+  arguments, not env vars.
+- A modal dialog ("Keep the mesh alive in the background") silently swallows adb taps.
+  The tests dismiss known dialogs by label before tapping.
+
+No placeholder test is counted as coverage. A skipped test is not a pass, and a single
+green run of an intermittent test is not a proof.
