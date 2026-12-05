@@ -683,10 +683,20 @@ expire, produced `peers=2 sess=0 recv=0 orig=0` — shape 2 again, not even admi
 
 So the operating rule, as measured, is narrow and worth stating plainly:
 
-> **A phone-exit run works on the first attempt after an emulator restart, and not
-> afterwards, regardless of identity reuse, destination, app restart, or an idle period.**
+That rule was then tested against a fresh emulator restart and **did not hold**: the first
+run after a restart also failed, with `BYTES=0` and, on the phone, a promoted peer but
+zero `Session established`. So "first run after restart" is not a reliable precondition
+either — it merely described the runs seen so far.
 
-That is the actual reliability of this prototype on an emulator today. It is enough to
+The only defensible statement left is the one about which layer fails, because each layer
+has been observed to fail independently:
+
+- peer promotion without a session,
+- a session without forwarding,
+- forwarding with `orig=0` so nothing returns.
+
+Any of the three can happen. No single precondition has been found that makes all three
+succeed, and one full end-to-end pass (`BYTES=316`) has been recorded. It is enough to
 demonstrate the capability and not enough to serve as an unattended regression test. The
 next measurement has to come from inside the node — specifically why `orig` is zero on
 every run but the first — and that is not observable from the host.
