@@ -358,6 +358,31 @@ Note also that in the failing TCP runs the phone *did* send to the harness (the 
 showed 260-byte datagrams in both directions), so the harness learns the phone's address
 and replies — yet `peers` stays at 2. The exchange happens and promotion does not.
 
+## Root cause: the harness's node promotes the peer but never answers the session handshake
+
+With a tracing subscriber initialised in the harness — previously absent, which is why
+every handshake decision was silently discarded — the failure explains itself:
+
+```
+DEBUG handshake: Connection promoted to active peer peer=npub19qcd...0gl4
+                 direction=inbound remote_addr=127.0.0.1:57889
+DEBUG session:   Session initiation started dest=npub19qcd...0gl4
+DEBUG rekey:     Session setup got no answer within the handshake timeout peer=npub19qcd...0gl4
+INFO  rekey:     Session handshake timed out, removing dest=... why=OpeningFailed
+```
+
+…repeating every 30 s for the life of the run.
+
+So the sequence is: the inbound connection **is** promoted to an active peer on the
+harness side, the harness then opens a session towards the phone, and the session
+initiation is never answered. `OpeningFailed` after every attempt. `peers=0 sessions=0`
+in the harness summary is consistent with the peer being removed on teardown.
+
+This is the concrete fault, and it is on the **session** layer, not discovery, not the
+pin policy, not addressing. The phone's exit side is not answering the harness's session
+initiation, or the harness's initiation is malformed/undeliverable in a way the phone
+drops silently.
+
 ## Not claimed
 
 No fix. The TCP pin control is evidenced as a capability and remains unproven as a
