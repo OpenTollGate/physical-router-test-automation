@@ -108,10 +108,37 @@ smoltcp stack, hence `BYTES=0`. The `HARNESS peers=0 sessions=0` line is also we
 than it looks: it is printed after `run_rx_loop_with_shutdown` returns, so it reports
 the state *after* teardown, not during the window.
 
-So the harness's session works well enough to decrypt, and the defect is in how the
-harness recognises the wrapped payload — either the packets are not IPIP for this
-address (control/keepalive traffic) or the address it compares against is wrong. That
-is a harness defect, not a pin-policy defect.
+So the harness's session works well enough to decrypt, and the rejections are not
+pin-related.
+
+## What the rejected packets actually are
+
+Logging the first bytes of each rejected packet settled it:
+
+```
+UNWRAP_REJECT n=1 len=140 ipver=6 proto=58
+  emb=[fd,a4,3c,6f,6a,60,f3,c9,...]  want=[fd,cf,80,5f,73,68,42,4a,...]
+```
+
+`proto=58` is **ICMPv6** and the embedded address is a different node's — these are
+mesh keepalive/probe packets addressed to the harness, not IPIP payload for this
+phone. `exit::unwrap` is right to reject them.
+
+Which raised the real question: had the harness ever sent an IPIP packet of its own?
+It had not. The send path existed but nothing was reaching it. With the send path
+instrumented, it now emits wrapped packets:
+
+```
+SEND inner=1 wrapped_len=92
+SEND inner=2 wrapped_len=92
+...
+FIRST_BYTES=None BYTES=0 INNER_PACKETS=6 SENT=9
+```
+
+So the harness now transmits nine inner packets, receives six, and still forwards
+nothing — because this run's session never established (`phone: sess 0` throughout),
+leaving only keepalives to decode. Two separate harness defects were fixed here, and
+the session-establishment race remains.
 
 The remaining question is why this side's session setup does not complete when the
 phone's does.
