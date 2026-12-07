@@ -780,3 +780,28 @@ implicated either. It is a null result caused by the instrument.
 measured on both ends during a real session. **What does not stand:** any claim that the
 cause has been demonstrated. The slirp explanation remains a hypothesis consistent with
 the data, and the TCP run that would have tested it has not yet been executed validly.
+
+## The TCP-transport experiment is closed by the app's design, not by the instrument
+
+Running the mesh over fips TCP was the one path that could carry it without the emulator's
+user-mode NAT, since `adb reverse` is TCP-only. It cannot be done with this app build, and
+the reason is in its source rather than in anything I got wrong:
+
+`ConfigStore.RETIRED_KEYS` deletes `tcp_bind` on first run, deliberately. The comment says
+why — the app no longer exposes transports in Settings, uses fips's built-in defaults, and
+deletes stale keys "because a stale value would otherwise keep taking effect with no UI
+left to change it". `peer_transport` is still live, but it only selects the transport used
+to *dial the configured peer*; it does not make the node bind a TCP listener. `config.rs`
+unconditionally sets a UDP transport (`config.transports.udp = ...`) and adds TCP only when
+`tcp_bind` is non-empty, which the app guarantees it never is.
+
+Confirmed empirically: with `tcp_bind` written into the prefs, the app came up logging
+`UDP transport started` and nothing on TCP; the key was then gone from the pref file.
+
+So this line of enquiry ends here. It is not an outstanding measurement, and no amount of
+retrying will produce one: the phone offers UDP transport only, and the emulator's NAT is
+therefore always in the path. A valid TCP-transport leg would need a build that does not
+retire `tcp_bind` — our fork, not the demo APK.
+
+**What this does not change:** the UDP counters stand, the phone is still correctly
+diagnosing a dead link, and the cause of the host->guest loss remains a hypothesis.

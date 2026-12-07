@@ -197,6 +197,10 @@ class Leg:
         if self.tcp:
             public = os.environ.get("PHONE_EXIT_PUBLIC_DST", "1.1.1.1").strip()
             base += ["80", public]
+            if os.environ.get("PHONE_EXIT_MESH_TCP") == "1":
+                # Run the mesh itself over fips TCP, reached through `adb reverse`.
+                # The emulator's user-mode NAT is not in that path.
+                base += ["tcp"]
             nsec = ""
             if self.mode == "positive":
                 nsec = os.environ.get("PHONE_EXIT_HARNESS_NSEC", "").strip()
