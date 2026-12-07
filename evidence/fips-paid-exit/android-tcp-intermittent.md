@@ -754,3 +754,29 @@ user-mode NAT sits in the path; or move the test peer onto fips's TCP transport,
 **Consequence for the test suite:** this leg cannot be made reliable on the emulator as
 configured, and no amount of harness or identity tuning will change that. The regression
 test needs a real device or a non-slirp path, not more retries.
+
+## Correction: the TCP-transport test did not test anything
+
+The note above infers slirp from the counters. A TCP-transport run was built to prove it,
+on the reasoning that `adb reverse` is TCP-only and would remove the user-mode NAT from
+the path entirely. **That run was vacuous and proves nothing.**
+
+What happened: the harness was switched to fips's TCP transport (`FIPS_TRANSPORT=tcp`,
+later a positional `tcp` argument because `sudo -n unshare` strips the environment) and
+bound `127.0.0.1:19289`. `adb reverse tcp:19289 tcp:19289` was established, and the phone
+demonstrably reaches it (`toybox nc -w 3 127.0.0.1 19289` exits 0, while a dead port gives
+"Connection refused").
+
+But the phone never ran a node during the window. The harness logged `peers=0 sessions=0`
+for the full 240 s, and the phone's own logcat buffer ends at **12:34:55** while the run
+was **12:46-12:50** — there is not one phone-side line from the entire test. The app had
+been killed by the harness cleanup loop (`pkill -f android_exit_pin_control`), so nothing
+was ever pinned and no tunnel was ever established.
+
+So this is not evidence that TCP transport fails, and not evidence that slirp is
+implicated either. It is a null result caused by the instrument.
+
+**What still stands:** the UDP counters — phone tx=34/rx=34 clean, harness tx=131/rx=7 —
+measured on both ends during a real session. **What does not stand:** any claim that the
+cause has been demonstrated. The slirp explanation remains a hypothesis consistent with
+the data, and the TCP run that would have tested it has not yet been executed validly.
