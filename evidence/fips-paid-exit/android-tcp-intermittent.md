@@ -700,3 +700,57 @@ succeed, and one full end-to-end pass (`BYTES=316`) has been recorded. It is eno
 demonstrate the capability and not enough to serve as an unattended regression test. The
 next measurement has to come from inside the node — specifically why `orig` is zero on
 every run but the first — and that is not observable from the host.
+
+## Superseded: it is one transport defect, not three failures
+
+With the app's log level raised to `debug` (the selector lives at
+**Settings -> Advanced -> Logging -> Log level**; it must be changed while the app is
+force-stopped, or the app rewrites its own prefs on start and the change is lost), the
+phone stopped being a black box. It is not refusing anything. It is starved, and it says
+so:
+
+```
+Removing peer: link dead timeout peer=npub10lx3...4s8l
+  timeout_secs=60 basis=last_recv basis_age_ms=62470
+  link_addr=10.0.2.2:19285
+```
+
+The two ends' MMP counters, read across the same window, show a clean one-way collapse:
+
+```
+PHONE   11:28:25  tx=3    rx=7
+        11:29:00  tx=21   rx=7      <- sent 18 more over 35 s, received 0
+
+HARNESS 11:28:53  tx=49   rx=17
+        11:29:23  tx=88   rx=32
+        11:29:54  tx=128  rx=34
+```
+
+Phone to harness is clean: the phone transmits 34 and the harness receives 34, every
+packet. Harness to phone collapses: the harness transmits 131 and the phone receives 7.
+
+So the "three independently failing layers" described above are not three defects. They
+are one transport defect observed at different points in a session's life. The phone
+promotes the peer, the session forms while replies still cross, and the link then dies of
+starvation once inbound replies stop arriving. The single `BYTES=316` pass is the same
+mechanism seen early, before the inbound path decays.
+
+The failure is host-to-guest packet loss on the emulator's user-mode NAT, not a defect in
+the exit, the session layer, or the harness.
+
+**Confidence and its limits.** The direction and the magnitude are measured, on both ends,
+from the nodes' own counters. The *cause* being slirp's UDP mapping remains inference:
+attempts to prove it directly were confounded. `toybox nc` on the device is one-shot and
+block-buffers to a file, so datagram counts through it are meaningless, and a host-side
+`tcpdump` on port 19285 returned zero packets (captured outside an active run, so that
+result is uninformative rather than negative). A slirp UDP redirect (`emu redir add
+udp:PORT:PORT`) did let traffic through, which is consistent with the mapping hypothesis
+but was not quantified.
+
+**What would settle it**, in order of cost: run the same leg on a real device, where no
+user-mode NAT sits in the path; or move the test peer onto fips's TCP transport, since
+`adb forward` is TCP and bypasses slirp entirely.
+
+**Consequence for the test suite:** this leg cannot be made reliable on the emulator as
+configured, and no amount of harness or identity tuning will change that. The regression
+test needs a real device or a non-slirp path, not more retries.

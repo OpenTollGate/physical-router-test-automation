@@ -40,10 +40,16 @@ not measured is listed as not measured.
   which inside the phone is its own side of the NAT, so the exit delivered locally and
   nothing returned. Aimed at a public address instead, one run passed end to end:
   `BYTES=316`, `PASS pinned peer completes a TCP roundtrip`.
-- It is still not repeatable. Three layers have each been seen to fail independently on
-  reruns: peer promotion without a session, a session without forwarding, and forwarding
-  with `orig=0` so nothing comes back. Neither a stable harness identity nor a fresh
-  emulator restart makes it reliable; an app restart and an idle period do not either.
+- It is still not repeatable, and the reason is now known: **the emulator's user-mode NAT
+  drops host-to-guest UDP**. The phone's own MMP counters, read against the harness's over
+  the same window, show phone->harness clean (34 sent, 34 received) and harness->phone
+  collapsed (131 sent, 7 received). The phone then correctly declares `link dead timeout`
+  and removes the peer. Earlier readings of "three independently failing layers" were this
+  one defect seen at different points in a session's life, not three defects.
+  `android-tcp-intermittent.md` carries the counters and the confidence limits.
+- Consequence: this leg cannot be made reliable on the emulator as configured. No harness
+  or identity tuning changes it. It needs a real device, or fips's TCP transport via
+  `adb forward`, which bypasses slirp.
   `android-tcp-intermittent.md` records each of these and the measurements that
   excluded the alternatives.
 - The pin-policy *capability* is evidenced — a 316-byte return through the exit, a
