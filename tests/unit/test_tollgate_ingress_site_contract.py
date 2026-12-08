@@ -101,7 +101,7 @@ def test_render_produces_the_deployment_contract(ingress, tmp_path):
 
     scrape = yaml.safe_load(files["scrape"].read_text())
     jobs = {job["job_name"]: job for job in scrape["scrape_configs"]}
-    assert set(jobs) == {"mt6000", "vps", "node"}
+    assert set(jobs) == {"mt6000", "vps", "node", "ingress"}
     assert jobs["mt6000"]["static_configs"][0]["targets"] == ["127.0.0.1:19101"]
     assert jobs["vps"]["static_configs"][0]["targets"] == ["127.0.0.1:19100"]
 
@@ -124,9 +124,15 @@ def test_dashboard_contract(ingress):
     dashboard = json.loads((root / "dashboards/mt6000-bond.json").read_text())
     assert dashboard["uid"] == "mt6000-bond"
     assert dashboard["title"] == "MT6000 Multi-WAN Bond"
-    assert len(dashboard["panels"]) == 23
+    assert len(dashboard["panels"]) == 29
     titles = {panel["title"] for panel in dashboard["panels"]}
-    for title in ("MT6000 CPU", "VPS CPU", "Client headroom", "Network topology"):
+    for title in (
+        "MT6000 CPU",
+        "VPS CPU",
+        "Client headroom",
+        "Network topology",
+        "Ingress leases",
+    ):
         assert title in titles
     for panel in dashboard["panels"]:
         assert panel["datasource"]["uid"] == "victoriametrics"
