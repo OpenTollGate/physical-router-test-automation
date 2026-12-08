@@ -108,7 +108,7 @@ def test_render_produces_the_deployment_contract(ingress, tmp_path):
     caddy = files["caddy"].read_text()
     assert "bond.orangesync.tech {" in caddy
     assert "Strict-Transport-Security" in caddy
-    assert "reverse_proxy 127.0.0.1:13000" in caddy
+    assert "reverse_proxy 127.0.0.1:3000" in caddy
     assert "/login" in caddy
     assert "respond 404" in caddy
 
