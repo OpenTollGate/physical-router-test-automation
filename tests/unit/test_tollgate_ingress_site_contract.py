@@ -106,7 +106,8 @@ def test_render_produces_the_deployment_contract(ingress, tmp_path):
     assert jobs["vps"]["static_configs"][0]["targets"] == ["127.0.0.1:19100"]
 
     caddy = files["caddy"].read_text()
-    assert "http://bond.orangesync.tech" in caddy
+    assert "bond.orangesync.tech {" in caddy
+    assert "Strict-Transport-Security" in caddy
     assert "reverse_proxy 127.0.0.1:13000" in caddy
     assert "/login" in caddy
     assert "respond 404" in caddy
@@ -124,7 +125,7 @@ def test_dashboard_contract(ingress):
     dashboard = json.loads((root / "dashboards/mt6000-bond.json").read_text())
     assert dashboard["uid"] == "mt6000-bond"
     assert dashboard["title"] == "MT6000 Multi-WAN Bond"
-    assert len(dashboard["panels"]) == 29
+    assert len(dashboard["panels"]) == 30
     titles = {panel["title"] for panel in dashboard["panels"]}
     for title in (
         "MT6000 CPU",
@@ -132,6 +133,7 @@ def test_dashboard_contract(ingress):
         "Client headroom",
         "Network topology",
         "Ingress leases",
+        "Scrape / mesh health",
     ):
         assert title in titles
     for panel in dashboard["panels"]:
