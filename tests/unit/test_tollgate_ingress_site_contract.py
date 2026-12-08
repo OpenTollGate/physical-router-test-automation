@@ -106,6 +106,7 @@ def test_render_produces_the_deployment_contract(ingress, tmp_path):
     assert jobs["vps"]["static_configs"][0]["targets"] == ["127.0.0.1:19100"]
 
     caddy = files["caddy"].read_text()
+    assert "http://bond.orangesync.tech {" in caddy
     assert "bond.orangesync.tech {" in caddy
     assert "Strict-Transport-Security" in caddy
     assert "reverse_proxy 127.0.0.1:3000" in caddy
