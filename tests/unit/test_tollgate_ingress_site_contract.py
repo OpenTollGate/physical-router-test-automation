@@ -126,7 +126,7 @@ def test_dashboard_contract(ingress):
     dashboard = json.loads((root / "dashboards/mt6000-bond.json").read_text())
     assert dashboard["uid"] == "mt6000-bond"
     assert dashboard["title"] == "MT6000 Multi-WAN Bond"
-    assert len(dashboard["panels"]) == 30
+    assert len(dashboard["panels"]) == 41
     titles = {panel["title"] for panel in dashboard["panels"]}
     for title in (
         "MT6000 CPU",
@@ -135,12 +135,16 @@ def test_dashboard_contract(ingress):
         "Network topology",
         "Ingress leases",
         "Scrape / mesh health",
+        "Total RX (Mbit/s)",
+        "Per-link share (RX %)",
+        "Per-link share and health",
     ):
         assert title in titles
     for panel in dashboard["panels"]:
+        if panel["type"] in {"row", "canvas"}:
+            continue
         assert panel["datasource"]["uid"] == "victoriametrics"
-        if panel["type"] != "canvas":
-            assert panel["targets"], panel["title"]
+        assert panel["targets"], panel["title"]
 
 
 def test_role_is_generic_and_anonymous_capable(ingress):
