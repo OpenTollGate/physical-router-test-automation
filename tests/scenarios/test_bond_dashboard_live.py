@@ -54,18 +54,14 @@ def test_bond_dashboard_is_the_full_view():
     payload = json.loads(_get("/api/dashboards/uid/mt6000-bond"))
     dashboard = payload["dashboard"]
     assert dashboard["title"] == "MT6000 Multi-WAN Bond"
-    assert len(dashboard["panels"]) == 41
+    assert len(dashboard["panels"]) == 29
     titles = {panel["title"] for panel in dashboard["panels"]}
     for title in (
-        "MT6000 CPU",
-        "VPS CPU",
-        "Client headroom",
-        "Network topology",
-        "Ingress leases",
-        "Scrape / mesh health",
+        "Links down",
+        "Active WANs (of 3)",
         "Total RX (Mbit/s)",
-        "Per-link share (RX %)",
-        "Per-link share and health",
+        "Link status, share and health",
+        "Scrape / mesh health",
     ):
         assert title in titles
 
