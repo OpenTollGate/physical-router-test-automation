@@ -76,6 +76,5 @@ for(const [name,reason] of [
  ['S3 ESP32 -> gateway reseller','No leased ESP32 autonomous miner driver; S3_AUTO_SUBMISSION_MISSING remains NOT_VERIFIED'],
  ['S4 gateway -> ESP32','No gateway miner driver and leased ESP32 creditor; S4_CREDIT_UNCHANGED remains NOT_VERIFIED'],
  ['S5 ESP32 <-> ESP32','No paired leased boards and credit observables; S5_NO_ACCEPTED_WORK remains NOT_VERIFIED'],
- ['ESP32: below-target work never credits','No leased ESP32 and entitlement observable; INVALID_WORK_CREDIT remains NOT_VERIFIED'],
- ['header: ESP32 versus Go from identical job','No host-extracted ESP32 header producer or paired leased boards; HEADER_ENDIAN_MISMATCH remains NOT_VERIFIED']
+ ['ESP32: below-target work never credits','No leased ESP32 and entitlement observable; INVALID_WORK_CREDIT remains NOT_VERIFIED']
 ])test(name,()=>test.skip(true,reason));
