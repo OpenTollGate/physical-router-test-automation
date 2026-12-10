@@ -1,3 +1,26 @@
+# Mining interop suite — partial delivery, 2026-12-10
+
+Branch: pr/mining-interop-suite. Entry point: npm run test:mining.
+
+Actual final run: **15 passed, 4 failed, 5 skipped**, exit 1.
+Go source: 05dda2730ce38810c885a2e08a127da3ea775ddb.
+ESP32 source: 30baa401953fe4caa47d96cb9a16eadebe4fdf22.
+Failures: Go header endian mismatch; actual ESP32/Go header disagreement;
+below-target work accepted; same work credited by second independent gateway.
+S6 measured second gateway credits 0 -> 1, allotment 0 -> 83.
+
+No-source run: **3 passed, 0 failed, 21 skipped**, exit 0. Machine summary
+makes that distinct from implementation success. Contract checks (11), laptop
+credit (1), and oracle controls (3) passed in the configured run.
+Five skips: hardware S1/S3/S4/S5 and ESP32 invalid-work entitlement check.
+These are named gaps, not completed executable physical drivers.
+
+No hardware touched. Go adapter uses real validation but a test creditor sink,
+not full daemon or physical access. Full harness branch coverage is NOT achieved.
+See docs/mining-interop-node.md for prerequisites and evidence limits.
+Raw share reuse is not Cashu token SPENT/21023 coverage.
+
+--- Previous report retained ---
 PRTA-REVIVE / t_a4aa351d — REPORT
 Consolidate bench locking into ONE machine-global lease
 ================================================================
