@@ -24,6 +24,7 @@ See: https://github.com/OpenTollGate/tollgate-module-basic-go/issues/203
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -221,3 +222,60 @@ def test_reveal_seed_rejects_non_loopback(router):
     status, body = _http_call(router, "/identity/reveal-seed", method="POST")
     assert status in (403, 405), f"reveal-seed not protected from non-loopback: status={status}"
     assert "mnemonic" not in body.lower(), "mnemonic leaked to non-loopback request"
+
+
+# --- fips-exit reputation integration (tmbg PRs #1306-#1309) -----------------
+
+def _identity_json(router) -> dict | None:
+    status, body = _http_call(router, "/identity")
+    if status != 200:
+        return None
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        return None
+
+
+def test_identity_exposes_fips_mesh_address(router):
+    """GET /identity carries the FIPS mesh ULA derived from the merchant key.
+
+    Firmware before the reputation integration has no fips_ipv6; those
+    routers are skipped rather than failed, so the suite still runs on the
+    installed base.
+    """
+    data = _identity_json(router)
+    assert data is not None, "GET /identity did not return JSON"
+    if "fips_ipv6" not in data:
+        pytest.skip("firmware predates fips_ipv6 (tmbg #1306)")
+    addr = ipaddress.IPv6Address(data["fips_ipv6"])
+    assert addr.is_private and addr.exploded.startswith("fd"), \
+        f"fips_ipv6 is not an fd00::/8 address: {data['fips_ipv6']!r}"
+
+
+@pytest.mark.extended
+def test_cli_identity_status_json(router):
+    """`tollgate identity status --json` answers with public values only."""
+    raw = router.ssh("tollgate identity status --json 2>/dev/null", timeout=25).strip()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        pytest.skip(f"identity command not on this firmware: {raw[:120]}")
+    assert data.get("success") is True, f"identity status failed: {data}"
+    view = data.get("data", {})
+    assert view.get("merchant_npub", "").startswith("npub1"), f"no merchant npub: {view}"
+    fips = view.get("fips") or {}
+    assert "present" in fips, f"no fips key status: {view}"
+    # The status view must never carry a private key.
+    assert "privatekey" not in json.dumps(view).lower(), "identity status leaked a private key"
+
+
+@pytest.mark.extended
+def test_cli_upstream_reputation_json(router):
+    """`tollgate upstream reputation --json` answers with a list and no crash."""
+    raw = router.ssh("tollgate upstream reputation --json 2>/dev/null", timeout=25).strip()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        pytest.skip(f"upstream reputation command not on this firmware: {raw[:120]}")
+    assert data.get("success") is True, f"upstream reputation failed: {data}"
+    assert isinstance(data.get("data"), list), f"upstream reputation data is not a list: {data}"
