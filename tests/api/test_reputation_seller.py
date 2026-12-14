@@ -57,10 +57,11 @@ def test_reputation_keys_json(router):
     assert _HEX64.match(keys.get("key_set", "")), keys.get("key_set")
     assert keys.get("period", 0) > 0, keys
 
+    # BusyBox stat has no -c; the ls mode string is the portable check.
     mode = router.ssh(
-        "stat -c '%a' /etc/tollgate/reputation-seller.db 2>/dev/null"
+        "ls -l /etc/tollgate/reputation-seller.db 2>/dev/null | awk '{print $1}'"
     ).strip()
-    assert mode == "600", f"reputation-seller.db mode is {mode!r}, want 600"
+    assert mode == "-rw-------", f"reputation-seller.db mode is {mode!r}, want 0600"
 
 
 def test_reputation_certificate_json(router):
