@@ -2360,6 +2360,27 @@ Rules for code and agents in this repo:
 Env: `CONWRT_LAB` (this registry checkout) and `CONWRT_BENCH` (conwrt-bench
 checkout) are the two paths every hardware-touching tool understands.
 
+### DUT management subnets (2026-12-14)
+
+A DUT's wired management LAN (`br-private`) address comes from
+`configs/labgrid/address-plan.yaml`, **never** from the package's first-boot
+LAN+1 default. That default put `gl-mt3000` on `192.168.2.1/24` — the house
+LAN's gateway — and left x280 dual-homed on the same /24 with two
+`192.168.2.1` gateways. The DUT looked powered off; in the other ARP/DHCP
+order it could have become the test host's default route.
+
+Rules:
+
+- Allocate the management /24 in `configs/labgrid/address-plan.yaml`; the
+  device, the labgrid `NetworkService`, the PRTA inventory and the fleet
+  contract must agree.
+- The test host carries a management /24 **only** on the DUT-facing NIC.
+- Run `pytest tests/bench/test_lab_address_plan.py` before a venue session; it
+  fails closed on a reserved-range overlap, a drifted inventory address, or a
+  second host interface on the management subnet.
+- A reinstall can re-derive the product default. Pin the address at
+  provisioning (the product-side persistence is still open).
+
 ## Lessons Learned — live-commission read-only violation (2026-10-01)
 
 Full postmortem + fix queue + labgrid plan:
