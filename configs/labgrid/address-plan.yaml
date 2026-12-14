@@ -11,6 +11,9 @@
 #      default; provisioning pins it and the preflight verifies it.
 #   2. The test host carries a bench management /24 ONLY on the DUT-facing NIC.
 #   3. A reserved range is never a DUT management range.
+#   4. A labgrid NetworkService address may never be one of `reserved_gateways`.
+#   5. WAN clients on hermes-lan/EnterSSID are allowed in a reserved /24 only
+#      when declared in `bench_devices` with kind: wan and a non-gateway address.
 reserved:
   - cidr: 192.168.2.0/24
     owner: house LAN
@@ -28,6 +31,19 @@ reserved:
     owner: TollGate guest bridge
     reason: DUT captive-portal bridge
 
+# These are gateways, not ordinary addresses. A labgrid target, a DUT bridge,
+# or a doc command must never point at one of these; the real owner is listed.
+reserved_gateways:
+  - ip: 192.168.2.1
+    owner: EnterSSID / house LAN
+    reason: hijacks the test host default route and the MT6000 lan5 WAN
+  - ip: 192.168.50.1
+    owner: MT6000 / hermes-lan
+    reason: hijacks the fleet LAN default route and the MT6000 management path
+  - ip: 192.168.1.1
+    owner: NR7101 LAN
+    reason: hijacks the cellular modem management path
+
 bench_management:
   - place: gl-mt3000
     cidr: 192.168.98.0/24
@@ -35,3 +51,28 @@ bench_management:
     host_nic: enx6c6e0750c33b
     host_address: 192.168.98.201
     note: GL-MT3000, serial BG046H5F; renumbered from 192.168.2.1/24 (house collision)
+
+# Every NetworkService target in x280-serial-fleet.yaml must appear here. The
+# `kind` distinguishes a DUT-facing management bridge from a normal WAN/LAN
+# client address; only management ranges must be disjoint from `reserved`.
+bench_devices:
+  - place: bench-mt3000-tollgate
+    address: 192.168.98.1
+    kind: management
+    plan: gl-mt3000
+    note: br-private management bridge; SSH on 192.168.98.1:22
+  - place: bench-comfast-wr632ax
+    address: 192.168.50.219
+    kind: wan
+    network: hermes-lan
+    note: WAN client of the MT6000; not a gateway
+  - place: bench-covr-x1860-tollgate
+    address: 192.168.50.218
+    kind: wan
+    network: hermes-lan
+    note: WAN client of the MT6000; not a gateway
+  - place: bench-e750-lab
+    address: 192.168.8.1
+    kind: lan
+    network: e750-private
+    note: E750 private LAN over the USB NIC

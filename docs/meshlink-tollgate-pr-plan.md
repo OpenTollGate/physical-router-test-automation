@@ -52,16 +52,16 @@ Do not include the unrelated E750/bench commits from the full fork `main`.
 
 ## Manual physical run
 
-Seller: labgrid place `gl-mt3000`, on-link private bridge `192.168.2.1:2121`.
+Seller: labgrid place `gl-mt3000`, on-link private bridge `192.168.98.1:2121`.
 The WAN address `192.168.50.205` is off-link and is not used for the chain.
 
 ```bash
 labgrid-client -x x280.fips:20408 -p gl-mt3000 acquire
-# Temporarily prepend http://192.168.2.201:8383 to accepted_mints and restart.
-curl -s http://192.168.2.1:2051/splash.html >/dev/null
+# Temporarily prepend http://192.168.98.201:8383 to accepted_mints and restart.
+curl -s http://192.168.98.1:2051/splash.html >/dev/null
 labgrid-client -x x280.fips:20408 -p gl-mt3000 ssh \
   'ndsctl clients; ndsctl auth <token>'
-MESHLINK_SELLER_URL=http://192.168.2.1:2121 \
+MESHLINK_SELLER_URL=http://192.168.98.1:2121 \
 MESHLINK_SELLER_PLACE=gl-mt3000 \
   make meshlink-lab-chain-physical | tee /tmp/meshlink-physical-chain-2026-11-03.log
 ```
@@ -79,7 +79,7 @@ Temporary lab-only changes:
 Captured to `/tmp/meshlink-physical-chain-2026-11-03.log`:
 
 ```text
-{"state":"granted","allotment":60000,"metric":"milliseconds","deviceIdentifier":"mac","gateway":"http://192.168.2.1:2121","cost":1,"route":"installed","purchases":1,"lastGrantAt":"2026-11-02T23:31:14.512Z"}
+{"state":"granted","allotment":60000,"metric":"milliseconds","deviceIdentifier":"mac","gateway":"http://192.168.98.1:2121","cost":1,"route":"installed","purchases":1,"lastGrantAt":"2026-11-02T23:31:14.512Z"}
 PROBE gate=http://10.99.100.1:2121/ offers=1 decision=Buy { gateway_id: "http://10.99.100.1:2121/", steps: 1, cost: 1.0, unit: "sat" }
 RESULT key=c294813bbc13cfe2 state=granted cost=1 outcome=Granted { allotment: Some(12600000), metric: Some("milliseconds"), device_identifier: Some("mac") }
 usage: 220/12600000
@@ -87,7 +87,7 @@ internet: ok
 seller usage before: 11000/60000
 traffic 200 50000000   # x5
 seller usage after: 34000/180000
-{"state":"granted","allotment":180000,"metric":"milliseconds","deviceIdentifier":"mac","gateway":"http://192.168.2.1:2121","cost":1,"route":"installed","purchases":3,"lastGrantAt":"2026-11-02T23:32:45.312Z"}
+{"state":"granted","allotment":180000,"metric":"milliseconds","deviceIdentifier":"mac","gateway":"http://192.168.98.1:2121","cost":1,"route":"installed","purchases":3,"lastGrantAt":"2026-11-02T23:32:45.312Z"}
 ```
 
 Result: MeshLink paid the physical seller 1 sat, five 50 MB downloads

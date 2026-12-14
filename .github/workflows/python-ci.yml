@@ -46,6 +46,11 @@ jobs:
       - name: Run unit tests
         run: pytest tests/unit -q
 
+      - name: Lab address plan guard
+        run: |
+          python3 scripts/check_lab_addresses.py
+          pytest tests/bench/test_lab_address_check.py tests/bench/test_lab_address_plan.py -q
+
       - name: Story/TIP coverage report
         run: |
           python3 scripts/story-coverage.py
