@@ -29,14 +29,14 @@
       "baud": 115200,
       "console_prompt_host": "tollgate-9BD4",
       "ssh": {
-        "address": "10.110.223.1",
+        "address": "192.168.98.1",
         "username": "root",
-        "note": "br-private management net; the WAN/LAN 192.168.50.205 iface refuses 22 by firewall"
+        "note": "br-private management net allocated in configs/labgrid/address-plan.yaml; the WAN/LAN 192.168.50.205 iface refuses 22 by firewall"
       },
       "identity": {
         "model": "GL.iNet GL-MT3000",
         "board": "glinet,mt3000",
-        "distro": "OpenWrt 25.12.5",
+        "distro": "OpenWrt 25.12.6",
         "arch": "aarch64_cortex-a53",
         "target": "mediatek/filogic"
       },
