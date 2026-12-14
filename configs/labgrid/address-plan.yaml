@@ -1,0 +1,37 @@
+# Lab address plan — one management /24 per bench DUT.
+#
+# The package's first-boot default for the management (`private`) network is
+# the LAN's /24 plus one: a DUT whose LAN is 192.168.1.0/24 comes up on
+# 192.168.2.0/24. That is the house LAN. The DUT never sees the house LAN on
+# its WAN, so its own collision check cannot fire; the test host ends up
+# dual-homed on the same /24 with two different gateways.
+#
+# Rules:
+#   1. A DUT management address comes from this plan, never from the product
+#      default; provisioning pins it and the preflight verifies it.
+#   2. The test host carries a bench management /24 ONLY on the DUT-facing NIC.
+#   3. A reserved range is never a DUT management range.
+reserved:
+  - cidr: 192.168.2.0/24
+    owner: house LAN
+    reason: house gateway 192.168.2.1; a DUT here hijacks the test host default
+  - cidr: 192.168.1.0/24
+    owner: NR7101 LAN
+    reason: modem management; the DUT's br-lan default would collide
+  - cidr: 192.168.50.0/24
+    owner: MT6000 private
+    reason: bench DUT WAN / house WAN bond
+  - cidr: 10.99.99.0/24
+    owner: PRTA virtual lab
+    reason: QEMU/network-namespace lab
+  - cidr: 192.168.99.0/24
+    owner: TollGate guest bridge
+    reason: DUT captive-portal bridge
+
+bench_management:
+  - place: gl-mt3000
+    cidr: 192.168.98.0/24
+    address: 192.168.98.1
+    host_nic: enx6c6e0750c33b
+    host_address: 192.168.98.201
+    note: GL-MT3000, serial BG046H5F; renumbered from 192.168.2.1/24 (house collision)

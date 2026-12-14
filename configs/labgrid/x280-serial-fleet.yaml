@@ -42,8 +42,10 @@ targets:
           ID_SERIAL_SHORT: "BG046H5F"
         speed: 115200
       NetworkService:
-        # br-private management net; the 192.168.50.x WAN iface refuses :22
-        address: "10.110.223.1"
+        # br-private management net; the 192.168.50.x WAN iface refuses :22.
+        # Allocated in configs/labgrid/address-plan.yaml (the product's LAN+1
+        # default, 192.168.2.1, collided with the house LAN).
+        address: "192.168.98.1"
         username: "root"
     drivers:
       SSHDriver: {}
