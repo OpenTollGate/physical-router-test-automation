@@ -176,3 +176,103 @@ def test_manifest_accepts_consent_url_and_tunnel(openwifi_router):
     # log when a candidate matches, which needs an RF environment; here we pin
     # that the configuration the rule reads survives the module's own load.
     assert "auto_approve_consented" in wifi
+
+
+# ─── positive admission path (bench-provisioned) ────────────────────────────
+#
+# These need the bench primitives, which cannot be conjured from a test:
+#   * an HTTPS consent endpoint the router trusts: a local CA installed in
+#     /etc/ssl/certs/ca-certificates.crt, /etc/hosts mapping consent.bench to
+#     127.0.0.1, and /tmp/consent/consent-server serving /consent.json;
+#   * a WireGuard interface named wg-cafe with a live handshake.
+# tests/fixtures/openwifi/README.md describes the provisioning, and
+# /tmp/consent/setup.sh re-creates both on the DUT.
+#
+# Set TOLLGATE_OPENWIFI_BENCH=1 to run them.
+
+BENCH_ENV = "TOLLGATE_OPENWIFI_BENCH"
+
+
+def _bench_provisioned(router) -> bool:
+    out = router.ssh(
+        "test -x /tmp/consent/setup.sh && test -f /tmp/consent/consent.json && echo yes || echo no",
+        timeout=20,
+    )
+    return "yes" in out
+
+
+@pytest.fixture
+def consent_bench(openwifi_router):
+    router = openwifi_router
+    if _bench_provisioned(router) is False:
+        pytest.skip("bench consent endpoint not provisioned (/tmp/consent/setup.sh)")
+    # Re-provision so the case does not depend on how long ago the bench was set up.
+    router.ssh("sh /tmp/consent/setup.sh >/dev/null 2>&1; sleep 2", timeout=120)
+    _rewrite_config(
+        router,
+        '.upstream_wifi.consent_manifest = [{'
+        '"match": "Cafe-PRTA", "consent": "pre-accepted",'
+        '"consent_url": "https://consent.bench:9443/consent.json",'
+        '"tunnel": "wg-cafe"}]',
+    )
+    yield router
+    # Leave the tunnel and the record in the allow state for other cases.
+    router.ssh("sh /tmp/consent/setup.sh >/dev/null 2>&1", timeout=120)
+
+
+def _explain(router) -> dict:
+    out = router.ssh("tollgate upstream explain Cafe-PRTA --json 2>&1", timeout=90)
+    start = out.find("{")
+    assert start >= 0, out
+    return json.loads(out[start:])["data"]
+
+
+def _handshake(router) -> None:
+    # Traffic to an address that is only in the peer's allowed-ips: a local
+    # destination short-circuits the tunnel and never handshakes.
+    router.ssh("ping -c 1 -W 2 10.99.9.9 >/dev/null 2>&1 || true", timeout=20)
+
+
+@pytest.mark.skipif(
+    __import__("os").environ.get(BENCH_ENV) != "1",
+    reason=f"set {BENCH_ENV}=1 to run the bench-provisioned admission cases",
+)
+def test_admission_with_consent_and_verified_tunnel(consent_bench):
+    router = consent_bench
+    _handshake(router)
+
+    data = _explain(router)
+    assert data["admitted"] is True, data
+    assert data["reason"] == "venue-consent:venue-consent-allows-resale", data
+
+
+@pytest.mark.skipif(
+    __import__("os").environ.get(BENCH_ENV) != "1",
+    reason=f"set {BENCH_ENV}=1 to run the bench-provisioned admission cases",
+)
+def test_admission_refused_without_a_tunnel(consent_bench):
+    router = consent_bench
+    router.ssh("ip link del wg-cafe 2>/dev/null || true", timeout=30)
+
+    data = _explain(router)
+    assert data["admitted"] is False, data
+    assert data["reason"] == "upstream-not-tunneled", data
+
+    # Restore for the next case.
+    router.ssh("sh /tmp/consent/setup.sh >/dev/null 2>&1; sleep 2", timeout=120)
+
+
+@pytest.mark.skipif(
+    __import__("os").environ.get(BENCH_ENV) != "1",
+    reason=f"set {BENCH_ENV}=1 to run the bench-provisioned admission cases",
+)
+def test_admission_refused_when_the_record_is_unreachable(consent_bench):
+    router = consent_bench
+    _rewrite_config(
+        router,
+        '.upstream_wifi.consent_manifest[0].consent_url = "https://consent.bench:9/consent.json"',
+    )
+
+    data = _explain(router)
+    assert data["admitted"] is False, data
+    assert data["reason"] == "consent-unavailable", data
