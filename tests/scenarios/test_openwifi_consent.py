@@ -276,3 +276,83 @@ def test_admission_refused_when_the_record_is_unreachable(consent_bench):
     data = _explain(router)
     assert data["admitted"] is False, data
     assert data["reason"] == "consent-unavailable", data
+
+
+# ─── the admin board's surface, exercised over ubus ─────────────────────────
+#
+# The panel calls these methods; driving them over ubus is the same round trip
+# without a browser. This is how two real defects were found: the CLI publish
+# command required an argument it advertised as optional, and the rpcd plugin
+# piped the config into a command that takes it as an argument, so the board's
+# save silently did nothing (2>/dev/null hid the usage error).
+
+
+def _ubus(router, method: str, payload: str = "{}") -> dict:
+    import shlex as _shlex
+
+    out = router.ssh(
+        f"ubus call tollgate {method} {_shlex.quote(payload)} 2>&1", timeout=90
+    )
+    start = out.find("{")
+    assert start >= 0, out
+    return json.loads(out[start:])
+
+
+def _has_admin_surface(router) -> bool:
+    # `ubus -S list` reports object names, not methods; the plugin file is the
+    # reliable answer.
+    out = router.ssh(
+        "grep -q upstream_publish /usr/libexec/rpcd/tollgate 2>/dev/null && echo yes || echo no",
+        timeout=20,
+    )
+    return "yes" in out
+
+
+@pytest.fixture
+def admin_surface(openwifi_router):
+    router = openwifi_router
+    if not _has_admin_surface(router):
+        pytest.skip("installed rpcd plugin predates upstream_publish")
+    yield router
+
+
+def _manifest(router) -> list:
+    cfg = _ubus(router, "config_get")
+    return list(cfg["data"]["config"]["upstream_wifi"].get("consent_manifest") or [])
+
+
+def test_admin_approval_round_trip(admin_surface):
+    router = admin_surface
+    before = _manifest(router)
+
+    cfg = _ubus(router, "config_get")["data"]["config"]
+    entry = {"match": "Cafe-UBUS", "consent": "pre-accepted"}
+    cfg["upstream_wifi"]["consent_manifest"] = list(before) + [entry]
+
+    saved = _ubus(router, "config_save", json.dumps({"json": json.dumps(cfg)}))
+    assert saved["success"] is True, saved
+
+    matches = [e["match"] for e in _manifest(router)]
+    assert "Cafe-UBUS" in matches, matches
+
+    toggled = _ubus(
+        router,
+        "config_set",
+        json.dumps({"key": "upstream_wifi.auto_approve_consented", "value": "true"}),
+    )
+    assert toggled["success"] is True, toggled
+    after = _ubus(router, "config_get")["data"]["config"]["upstream_wifi"]
+    assert after.get("auto_approve_consented") is True
+
+
+def test_admin_can_publish_the_guest_network(admin_surface):
+    router = admin_surface
+    # No ssid: the method resolves the router's own guest network.
+    out = _ubus(router, "upstream_publish")
+    assert out["success"] is True, out
+    assert out["data"]["event_id"], out
+    assert "password" not in json.dumps(out).lower()
+
+    guest = router.ssh("uci get wireless.default_radio0.ssid 2>/dev/null", timeout=20).strip()
+    if guest:
+        assert guest in out["message"], out
