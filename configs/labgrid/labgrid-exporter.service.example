@@ -1,0 +1,30 @@
+# x280 labgrid bench metrics exporter (systemd --user unit example).
+#
+# Install on the host that runs the labgrid exporter:
+#   cp scripts/bench/labgrid_exporter.py ~/.local/bin/
+#   cp configs/labgrid/labgrid-exporter.service.example \
+#      ~/.config/systemd/user/labgrid-exporter.service
+#   systemctl --user daemon-reload && systemctl --user enable --now labgrid-exporter
+#
+# The PATH must contain `labgrid-client`. The exporter is read-only: it runs
+# `places` / `show` and TCP-connects to each NetworkService; it never acquires,
+# releases or powers a place.
+[Unit]
+Description=labgrid bench exporter — Prometheus metrics for bench-router state
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=HOME=%h
+Environment=PATH=%h/.hermes/hermes-agent/venv/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LABGRID_COORDINATOR=x280.fips:20408
+Environment=LABGRID_EXPORTER_PORT=9102
+# One dead place costs at most this much of a scrape (probes run in parallel).
+Environment=LABGRID_PROBE_TIMEOUT=1.5
+ExecStart=%h/.hermes/hermes-agent/venv/bin/python %h/.local/bin/labgrid_exporter.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
