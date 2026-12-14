@@ -1576,6 +1576,8 @@ Operational notes:
 
 - **Bug reports filed by AI agents go to the upstream repo** ([OpenTollGate/tollgate-module-basic-go](https://github.com/OpenTollGate/tollgate-module-basic-go)). The former working fork (`Amperstrand/tollgate-module-basic-go`) was archived on 2026-10-11 after all content was verified merged upstream — its issue tracker is read-only, so filing there is no longer possible. Historical fork issue numbers (#1–#108) predate the upstream numbering and must not be conflated with it.
 - AI agents should not review PR #86 or ask @c0brador to merge it.
+- **Never merge a protocol PR in `OpenTollGate/tollgate`.** TIPs are proposals; the protocol maintainers review and accept them. TIP-11 is the current example: #68 was merged unilaterally, #69 reverted it, and #70 is the open proposal. An agent may open or edit a TIP PR; it must not merge it.
+- **Never change a branch ruleset or bypass a required review to force a merge.** If a review is required, ask a human reviewer; `gh pr merge --admin` is not a substitute. The implementation stack #1306/#1311 is waiting on that review.
 
 ## Security Notes
 
