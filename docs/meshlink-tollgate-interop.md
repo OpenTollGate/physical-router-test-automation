@@ -206,22 +206,22 @@ milliseconds metric) with two relevant interfaces:
 
 - WAN `eth0` `192.168.50.205` — off-link from the host; accessible through the
   home router but unusable as MeshLink's default gateway.
-- Private bridge `br-private` `192.168.2.1/24` (`eth1`) — on-link with the
-  host `enx6c6e0750c33b` (`192.168.2.201`) and already the host’s default
-  gateway. Use `http://192.168.2.1:2121` for the chain.
+- Private bridge `br-private` `192.168.98.1/24` (`eth1`) — on-link with the
+  host `enx6c6e0750c33b` (`192.168.98.201`) and already the host’s default
+  gateway. Use `http://192.168.98.1:2121` for the chain.
 
 `chain --seller-place` exits with a clear error if the seller URL points at
 the off-link WAN address. For the on-link private bridge:
 
 ```bash
 labgrid-client -x x280.fips:20408 -p gl-mt3000 acquire
-# temporary seller config: expose the lab FakeWallet mint (192.168.2.201:8383)
+# temporary seller config: expose the lab FakeWallet mint (192.168.98.201:8383)
 # first in accepted_mints, then restart tollgate-wrt.
 # register + authenticate the broker's source MAC in NDS:
-curl -s http://192.168.2.1:2051/splash.html >/dev/null
+curl -s http://192.168.98.1:2051/splash.html >/dev/null
 labgrid-client -x x280.fips:20408 -p gl-mt3000 ssh \
   'ndsctl clients; ndsctl auth <token>'
-MESHLINK_SELLER_URL=http://192.168.2.1:2121 \
+MESHLINK_SELLER_URL=http://192.168.98.1:2121 \
   MESHLINK_SELLER_PLACE=gl-mt3000 make meshlink-lab-chain-physical
 labgrid-client -x x280.fips:20408 -p gl-mt3000 release
 ```
@@ -286,7 +286,7 @@ Status: `GET /api/meshlink/upstream` on the broker (`:3000`).
   downloads 250 MB through the chain, and reaches `purchases: 3` after
   automatic `/usage`-driven renewals. Client HTTPS and Beta usage both pass.
 - 2026-11-02: full physical chain passes through labgrid place `gl-mt3000`
-  using its on-link private bridge `192.168.2.1:2121` (WAN `.205` is
+  using its on-link private bridge `192.168.98.1:2121` (WAN `.205` is
   off-link). MeshLink paid 1 sat after NDS splash/auth, client traffic
   downloaded 250 MB, seller `/usage` advanced, and automatic renewal reached
   `purchases: 3`. `chain --seller-place` now rejects an off-link seller URL

@@ -1534,3 +1534,12 @@ meshlink-lab-chain-physical: ## Chain through a physical TollGate seller (set ME
 	python3 $(MESHLINK_LAB) --seller-place "$${MESHLINK_SELLER_PLACE:-physical-seller}" chain
 
 meshlink-interop: meshlink-lab-smoke meshlink-lab-buy meshlink-lab-replay ## Seller acceptance: advert + agent purchase + replay + internet
+
+# ===========================================================================
+#  LAB ADDRESS PLAN
+# ===========================================================================
+
+.PHONY: lab-address-check
+lab-address-check: ## Fail closed on reserved lab gateways / address-plan drift
+	python3 scripts/check_lab_addresses.py
+	python3 -m pytest tests/bench/test_lab_address_check.py tests/bench/test_lab_address_plan.py -q

@@ -87,7 +87,7 @@ renew before expiry, and prove Beta usage moved.
 - [x] Add story/TIP markers to interop tests.
 - [x] Add physical labgrid place mode (`chain --seller-place` with `MESHLINK_SELLER_URL`).
   Full `gl-mt3000` chain passes via its on-link private bridge
-  `192.168.2.1:2121`; off-link seller URLs fail before route changes.
+  `192.168.98.1:2121`; off-link seller URLs fail before route changes.
 - [x] Rerun the full interop suite.
 - [x] Commit and push gateway, broker, and PRTA branches.
 
