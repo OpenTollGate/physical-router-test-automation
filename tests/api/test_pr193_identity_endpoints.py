@@ -24,9 +24,11 @@ See: https://github.com/OpenTollGate/tollgate-module-basic-go/issues/203
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -221,3 +223,118 @@ def test_reveal_seed_rejects_non_loopback(router):
     status, body = _http_call(router, "/identity/reveal-seed", method="POST")
     assert status in (403, 405), f"reveal-seed not protected from non-loopback: status={status}"
     assert "mnemonic" not in body.lower(), "mnemonic leaked to non-loopback request"
+
+
+# --- fips-exit reputation integration (tmbg PRs #1306-#1309) -----------------
+
+def _identity_json(router) -> dict | None:
+    status, body = _http_call(router, "/identity")
+    if status != 200:
+        return None
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        return None
+
+
+def test_identity_exposes_fips_mesh_address(router):
+    """GET /identity carries the FIPS mesh ULA derived from the merchant key.
+
+    Firmware before the reputation integration has no fips_ipv6; those
+    routers are skipped rather than failed, so the suite still runs on the
+    installed base.
+    """
+    data = _identity_json(router)
+    assert data is not None, "GET /identity did not return JSON"
+    if "fips_ipv6" not in data:
+        pytest.skip("firmware predates fips_ipv6 (tmbg #1306)")
+    addr = ipaddress.IPv6Address(data["fips_ipv6"])
+    assert addr.is_private and addr.exploded.startswith("fd"), \
+        f"fips_ipv6 is not an fd00::/8 address: {data['fips_ipv6']!r}"
+
+
+@pytest.mark.extended
+def test_cli_identity_status_json(router):
+    """`tollgate identity status --json` answers with public values only."""
+    raw = router.ssh("tollgate identity status --json 2>/dev/null", timeout=25).strip()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        pytest.skip(f"identity command not on this firmware: {raw[:120]}")
+    assert data.get("success") is True, f"identity status failed: {data}"
+    view = data.get("data", {})
+    assert view.get("merchant_npub", "").startswith("npub1"), f"no merchant npub: {view}"
+    fips = view.get("fips") or {}
+    assert "present" in fips, f"no fips key status: {view}"
+    # The status view must never carry a private key.
+    assert "privatekey" not in json.dumps(view).lower(), "identity status leaked a private key"
+
+
+@pytest.mark.extended
+def test_cli_upstream_reputation_json(router):
+    """`tollgate upstream reputation --json` answers with a list and no crash."""
+    raw = router.ssh("tollgate upstream reputation --json 2>/dev/null", timeout=25).strip()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        pytest.skip(f"upstream reputation command not on this firmware: {raw[:120]}")
+    assert data.get("success") is True, f"upstream reputation failed: {data}"
+    assert isinstance(data.get("data"), list), f"upstream reputation data is not a list: {data}"
+
+
+@pytest.mark.skipif(
+    os.environ.get("TOLLGATE_IDENTITY_MIGRATION") != "1",
+    reason="destructive identity migration; set TOLLGATE_IDENTITY_MIGRATION=1 on a test DUT",
+)
+def test_identity_adopt_fips_unifies_merchant_and_fips(router):
+    """Adopt the FIPS node key as the merchant identity; the mesh address stays.
+
+    This is the existing-router migration (`adopt-fips`), not a fresh install.
+    It is destructive and opt-in: the merchant npub changes, identities.json is
+    backed up by the command, and the service must be restarted afterwards.
+    """
+    raw = router.ssh("tollgate identity status --json 2>/dev/null", timeout=25).strip()
+    try:
+        before = json.loads(raw)
+    except json.JSONDecodeError:
+        pytest.skip(f"identity status not on this firmware: {raw[:120]}")
+    fips = (before.get("data") or {}).get("fips") or {}
+    if not fips.get("present"):
+        pytest.skip("no FIPS key on this router")
+    if fips.get("matches_merchant"):
+        return  # already adopted; the migration is idempotent
+    fips_addr = fips.get("fips_ipv6")
+
+    raw = router.ssh("tollgate identity adopt-fips --json 2>/dev/null", timeout=60).strip()
+    if raw.startswith("{"):
+        data = json.loads(raw)
+        assert data.get("success") is True, data
+
+    router.ssh("/etc/init.d/tollgate-wrt restart", timeout=60)
+    deadline = time.time() + 60
+    after = None
+    while time.time() < deadline:
+        raw = router.ssh("tollgate identity status --json 2>/dev/null", timeout=25).strip()
+        try:
+            candidate = json.loads(raw)
+        except json.JSONDecodeError:
+            candidate = None
+        # The CLI answers a startup error JSON while the daemon is still
+        # initializing; only a real status (success + data) counts.
+        if (
+            isinstance(candidate, dict)
+            and candidate.get("success") is True
+            and isinstance(candidate.get("data"), dict)
+        ):
+            after = candidate
+            break
+        time.sleep(2)
+    assert after is not None, "identity status did not answer after the restart"
+    view = after["data"]
+    assert view["fips"]["matches_merchant"] is True, after
+    assert view["fips"]["fips_ipv6"] == fips_addr, "the FIPS mesh address must not move"
+    assert "privatekey" not in json.dumps(view).lower()
+
+    identity = _identity_json(router)
+    assert identity is not None, "GET /identity did not return JSON after adoption"
+    assert identity.get("fips_ipv6") == fips_addr, identity
