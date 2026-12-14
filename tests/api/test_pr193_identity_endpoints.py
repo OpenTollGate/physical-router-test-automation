@@ -316,10 +316,19 @@ def test_identity_adopt_fips_unifies_merchant_and_fips(router):
     while time.time() < deadline:
         raw = router.ssh("tollgate identity status --json 2>/dev/null", timeout=25).strip()
         try:
-            after = json.loads(raw)
-            break
+            candidate = json.loads(raw)
         except json.JSONDecodeError:
-            time.sleep(2)
+            candidate = None
+        # The CLI answers a startup error JSON while the daemon is still
+        # initializing; only a real status (success + data) counts.
+        if (
+            isinstance(candidate, dict)
+            and candidate.get("success") is True
+            and isinstance(candidate.get("data"), dict)
+        ):
+            after = candidate
+            break
+        time.sleep(2)
     assert after is not None, "identity status did not answer after the restart"
     view = after["data"]
     assert view["fips"]["matches_merchant"] is True, after
