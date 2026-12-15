@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Controlled Cashu mint stub for TollGate labgrid A/B tests.
+
+Prefixes:
+  /healthy     -> /v1/keysets, /v1/keys OK; POST /v1/mint/quote/bolt11 OK
+  /fail400     -> keysets/keys OK; quote POST always 400
+  /fail429     -> keysets/keys OK; quote POST always 429 with Retry-After
+  /recover     -> keysets/keys OK; quote POST 400 while /tmp/mint_recover_mode says fail else OK
+Every request is logged to stdout for evidence.
+"""
+import json, sys, time, threading
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+KEYSET_ID = "000f715baf5d4c2e"
+PUBKEY = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+QUOTE_SEQ = {}
+LOCK = threading.Lock()
+MODE_OVERRIDE = {}  # prefix -> mode
+MODE_FILE = "/tmp/mint_stub_modes.json"
+
+def modes():
+    try:
+        with open(MODE_FILE) as f:
+            d = json.load(f)
+            if isinstance(d, dict):
+                return d
+    except Exception:
+        pass
+    return {}
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, fmt, *args):
+        sys.stdout.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), fmt % args))
+        sys.stdout.flush()
+
+    def send_json(self, status, obj, headers=None):
+        body = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def split_path(self):
+        path = self.path.split("?", 1)[0]
+        parts = path.strip("/").split("/", 1)
+        if not parts:
+            return "", ""
+        if parts[0] in ("healthy", "fail400", "fail429", "recover"):
+            return parts[0], "/" + (parts[1] if len(parts) > 1 else "")
+        return "", path
+
+    def mode_for(self, prefix):
+        m = modes()
+        if prefix in m:
+            return m[prefix]
+        if prefix == "fail400":
+            return "fail400"
+        if prefix == "fail429":
+            return "fail429"
+        return "healthy"
+
+    def do_GET(self):
+        prefix, sub = self.split_path()
+        if sub in ("/v1/keysets", "/v1/keys"):
+            self.send_json(200, {"keysets": [{
+                "id": KEYSET_ID, "unit": "sat", "active": True,
+                "input_fee_ppk": 0, "keys": {"1": PUBKEY},
+            }]})
+            return
+        if sub == "/v1/info":
+            self.send_json(200, {
+                "name": "tollgate-lab-stub-" + prefix,
+                "version": "0.1",
+                "description": "controlled mint stub",
+                "nuts": {"4": {"methods": [{"method": "bolt11", "unit": "sat"}]}},
+            })
+            return
+        if sub.startswith("/v1/mint/quote/bolt11/"):
+            qid = sub.rsplit("/", 1)[-1]
+            self.send_json(200, {
+                "quote": qid, "request": "lnbc1stub" + qid,
+                "amount": 1, "unit": "sat", "state": "UNPAID",
+                "expiry": int(time.time()) + 3600,
+            })
+            return
+        self.send_json(404, {"detail": "not found"})
+
+    def do_POST(self):
+        prefix, sub = self.split_path()
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw or b"{}")
+        except Exception:
+            body = {}
+        if sub == "/v1/mint/quote/bolt11":
+            mode = self.mode_for(prefix)
+            if mode == "fail400":
+                self.send_json(400, {"code": 10001, "detail": "mint lightning backend unavailable"})
+                return
+            if mode == "fail429":
+                self.send_json(429, {"code": 10002, "detail": "rate limited by mint"})
+                return
+            if mode == "fail503":
+                self.send_json(503, {"detail": "mint unavailable"})
+                return
+            with LOCK:
+                n = QUOTE_SEQ.get(prefix, 0) + 1
+                QUOTE_SEQ[prefix] = n
+            qid = f"stub-{prefix}-{n}"
+            amount = body.get("amount", 1)
+            self.send_json(200, {
+                "quote": qid,
+                "request": "lnbc1stub" + qid,
+                "amount": amount,
+                "unit": "sat",
+                "state": "UNPAID",
+                "expiry": int(time.time()) + 3600,
+                "pubkey": body.get("pubkey", ""),
+                "amount_paid": 0,
+                "amount_issued": 0,
+                "updated_at": int(time.time()),
+            })
+            return
+        if sub == "/admin/mode":
+            m = modes()
+            m[prefix] = body.get("mode", "healthy")
+            with open(MODE_FILE, "w") as f:
+                json.dump(m, f)
+            self.send_json(200, {"ok": True, "prefix": prefix, "mode": m[prefix]})
+            return
+        self.send_json(404, {"detail": "not found"})
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 18085
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
