@@ -50,6 +50,94 @@ Rules for agents working here:
 All money-safety, router-safety, lock, identity and secrets rules in the
 rest of this file remain in force.
 
+## New-feature acceptance: PRTA coverage + human manual validation
+
+Every newly introduced user-visible feature (router-visible behavior, portal
+UX, payment flow, admin/CLI surface, packaging behavior) must be validated at
+**two levels** before it is considered ready to merge, tag, or release:
+
+1. **Automated testing in PRTA (this repository).**
+   - Add or extend tests here for the new behavior — unit/contract tests where
+     the semantics live, plus router-level acceptance tests (Playwright/pytest)
+     bound to the artifact sha256 and source SHAs. Feature repos keep their
+     unit tests; PRTA owns the physical/virtual router acceptance evidence.
+   - Cover both deterministic branches (controlled stubs/mocks) and, when the
+     feature depends on real external services (mints, upstreams, portals),
+     an opt-in real-network layer that is outcome-aware and saves raw evidence
+     (HTTP status/body, logs, screenshots/video). Never make CI depend on
+     external services staying healthy.
+   - Each test must reset state it needs (quotes/wallet/lease/config), isolate
+     causes (e.g. clear local rate/quote limits before diagnosing an external
+     mint), and report a required check that did not run as `NOT RUN`/
+     `NOT_VERIFIED`, never PASS.
+   - Save the run evidence (results.json, logs, video/screenshots) and cite the
+     exact command, artifact/commit SHAs, router model/version, and outcomes.
+
+2. **Human manual validation by the feature developer/maintainer.**
+   - Automated tests — including Playwright videos — are necessary but do not
+     replace a human manually exercising the feature on a real router/device.
+   - Prepare a deterministic test fixture first (router reachable, expected
+     build deployed, clean state, stubs/real mints as appropriate, URLs/ports
+     written down). Back up any configuration you change so it can be restored.
+   - Walk the developer/maintainer through the manual checks **one step at a
+     time**: give one concrete action, state the expected result, then stop and
+     wait for their output before giving the next step. Do not batch steps or
+     ask them to "test everything".
+   - Adapt to what they report (page state, errors, unexpected screens); do not
+     reset/restart services or clear quotes/wallet while a tester is mid-step
+     or has an unpaid/paid invoice in flight. Never ask a tester to pay again
+     after an ambiguous payment error — diagnose the router state first.
+   - Capture the human-visible evidence: tester name/role, date/time, device
+     and browser/phone, router model + OpenWrt/TollGate versions and artifact/
+     source SHAs, exact messages/codes (`#LNxxx`, errors), screenshots, and
+     pass/fail per step. Never request seeds, wallet DBs, `wallet_seed.bin`,
+     private identities, or passwords.
+
+3. **Findings and fixes belong in the PR.**
+   - Any defect, surprise, or product/documentation mismatch found by either
+     the automated suite or the human walkthrough must be surfaced in the PR
+     description or a PR comment: what failed, how to reproduce, the relevant
+     logs/screenshots/response JSON, the fix commit/PR (or a linked follow-up
+     issue/PR if out of scope), and the re-test result.
+   - Do not quietly patch around a finding or merge with an unexplained
+     manual-test failure. If a fix changes behavior covered by tests, update
+     the PRTA test and re-run both the affected automated checks and the
+     affected manual steps.
+
+4. **Approval before merge/release.**
+   - The PR needs explicit human confirmation that the manual validation
+     succeeded — a PR review approval or a clear approving comment from the
+     feature developer/maintainer or the human tester — linked to the recorded
+     evidence. Automated agent sign-off alone is not approval.
+   - If the repository rules require a review, request a reviewer and wait; do
+     not change rulesets, add bypass actors, or use admin merge to skip the
+     gate. Release tags/publication remain a separate human-operated gate.
+
+**PR description template for a new feature or fix:**
+
+```md
+## Summary
+<what changed and why>
+
+## Automated verification (PRTA)
+- Command(s) run:
+- Artifact / source SHAs + router model/OpenWrt version:
+- Results: X passed / Y failed / Z NOT VERIFIED
+- Evidence paths/links (results.json, logs, video/screenshots):
+
+## Manual validation
+- Tester / role:
+- Device + browser/OS:
+- Steps walked and observed results:
+- Human sign-off: <link to approval review/comment or "pending">
+
+## Findings and fixes
+- Findings (repro + evidence):
+- Fix commits / follow-up issues:
+
+## Risks / rollback
+```
+
 ## What This Repository Does
 
 This is a **multi-tier test framework** for [tollgate-module-basic-go](https://github.com/OpenTollGate/tollgate-module-basic-go) (Go v1) and [tollgate-rs](https://github.com/OpenTollGate/tollgate-rs) (Rust v1) running on physical OpenWrt routers. It tests the TollGate WiFi payment system — Cashu ecash tokens for metered internet access through captive portals.
