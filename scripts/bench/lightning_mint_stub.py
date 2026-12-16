@@ -13,11 +13,16 @@ Prefixes:
   /meltpending -> like /meltok but melt leaves quote PENDING until POST /admin/melt sets state
 Every request is logged to stdout for evidence.
 """
-import json, sys, time, threading
+import hashlib, json, sys, time, threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
-KEYSET_ID = "000f715baf5d4c2e"
 PUBKEY = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+
+def keyset_id(prefix):
+    """Unique per-prefix keyset id so the wallet can register healthy and
+    closing* prefixes side by side (NUT-13 keyset collision guard rejects two
+    mints advertising the same keyset id)."""
+    return "00" + hashlib.sha256(("tollgate-lab-stub:" + prefix).encode()).hexdigest()[:14]
 QUOTE_SEQ = {}
 MELT_QUOTES = {}
 MELT_QUOTE_SEQ = {}
@@ -78,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
         prefix, sub = self.split_path()
         if sub in ("/v1/keysets", "/v1/keys"):
             self.send_json(200, {"keysets": [{
-                "id": KEYSET_ID, "unit": "sat", "active": True,
+                "id": keyset_id(prefix), "unit": "sat", "active": True,
                 "input_fee_ppk": 0, "keys": {"1": PUBKEY},
             }]})
             return
