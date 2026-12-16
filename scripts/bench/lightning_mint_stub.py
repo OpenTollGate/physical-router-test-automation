@@ -8,6 +8,9 @@ Prefixes:
   /recover     -> keysets/keys OK; quote POST 400 while /tmp/mint_recover_mode says fail else OK
   /closing     -> keysets 200, /v1/info reports NUT-04/NUT-05 disabled, quote POST 400 "This mint is closing..."
   /closingquote -> keysets 200, /v1/info healthy, quote POST 400 "This mint is closing..." (late refusal)
+  /closingmelt -> keysets 200, /v1/info healthy, quote POST 400 closing; NUT-05 melt quote POST 400 closing (withdrawals disabled refusal)
+  /meltok      -> keysets/mint quote OK, NUT-05 melt quote OK (UNPAID), POST /v1/melt/{id} -> PAID, quote state GET -> PAID
+  /meltpending -> like /meltok but melt leaves quote PENDING until POST /admin/melt sets state
 Every request is logged to stdout for evidence.
 """
 import json, sys, time, threading
@@ -16,6 +19,8 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 KEYSET_ID = "000f715baf5d4c2e"
 PUBKEY = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
 QUOTE_SEQ = {}
+MELT_QUOTES = {}
+MELT_QUOTE_SEQ = {}
 LOCK = threading.Lock()
 MODE_OVERRIDE = {}  # prefix -> mode
 MODE_FILE = "/tmp/mint_stub_modes.json"
@@ -51,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/", 1)
         if not parts:
             return "", ""
-        if parts[0] in ("healthy", "fail400", "fail429", "recover", "closing", "closingquote"):
+        if parts[0] in ("healthy", "fail400", "fail429", "recover", "closing", "closingquote", "closingmelt", "meltok", "meltpending"):
             return parts[0], "/" + (parts[1] if len(parts) > 1 else "")
         return "", path
 
@@ -63,8 +68,10 @@ class Handler(BaseHTTPRequestHandler):
             return "fail400"
         if prefix == "fail429":
             return "fail429"
-        if prefix in ("closing", "closingquote"):
+        if prefix in ("closing", "closingquote", "closingmelt"):
             return "closing"
+        if prefix == "meltpending":
+            return "meltpending"
         return "healthy"
 
     def do_GET(self):
@@ -97,6 +104,15 @@ class Handler(BaseHTTPRequestHandler):
                 "amount": 1, "unit": "sat", "state": "UNPAID",
                 "expiry": int(time.time()) + 3600,
             })
+            return
+        if sub.startswith("/v1/melt/quote/bolt11/"):
+            qid = sub.rsplit("/", 1)[-1]
+            with LOCK:
+                q = MELT_QUOTES.get(qid)
+            if not q:
+                self.send_json(404, {"detail": "melt quote not found"})
+                return
+            self.send_json(200, q)
             return
         self.send_json(404, {"detail": "not found"})
 
@@ -139,6 +155,63 @@ class Handler(BaseHTTPRequestHandler):
                 "amount_issued": 0,
                 "updated_at": int(time.time()),
             })
+            return
+        if sub == "/v1/melt/quote/bolt11":
+            mode = self.mode_for(prefix)
+            if mode == "closing":
+                self.send_json(400, {"code": 10003, "detail": "This mint is closing. Deposits and Lightning withdrawals are off. To cash out, send your ecash token and a Lightning address to support@coinos.io before 2027-01-08."})
+                return
+            with LOCK:
+                n = MELT_QUOTE_SEQ.get(prefix, 0) + 1
+                MELT_QUOTE_SEQ[prefix] = n
+                qid = f"melt-{prefix}-{n}"
+                amount = body.get("amount", 440)
+                q = {
+                    "quote": qid,
+                    "request": body.get("request", "lnbc1stubinvoice"),
+                    "amount": amount,
+                    "fee_reserve": body.get("fee_reserve", 1),
+                    "unit": body.get("unit", "sat"),
+                    "state": "UNPAID",
+                    "expiry": int(time.time()) + 3600,
+                    "payment_preimage": None,
+                    "change": None,
+                }
+                MELT_QUOTES[qid] = q
+            self.send_json(200, q)
+            return
+        if sub.startswith("/v1/melt/") and not sub.startswith("/v1/melt/quote/"):
+            qid = sub.rsplit("/", 1)[-1]
+            mode = self.mode_for(prefix) or "meltsuccess"
+            new_state = "PENDING" if mode == "meltpending" else "PAID"
+            updated = None
+            with LOCK:
+                q = MELT_QUOTES.get(qid)
+                if q:
+                    q["state"] = new_state
+                    if new_state == "PAID":
+                        q["payment_preimage"] = "00" * 32
+                    updated = dict(q)
+            if updated is None:
+                self.send_json(404, {"detail": "melt quote not found"})
+                return
+            self.send_json(200, updated)
+            return
+        if sub == "/admin/melt":
+            qid = body.get("quote_id", "")
+            state = body.get("state", "PAID")
+            updated = None
+            with LOCK:
+                q = MELT_QUOTES.get(qid)
+                if q:
+                    q["state"] = state
+                    if state == "PAID" and not q.get("payment_preimage"):
+                        q["payment_preimage"] = "00" * 32
+                    updated = dict(q)
+            if updated is None:
+                self.send_json(404, {"detail": "melt quote not found"})
+                return
+            self.send_json(200, updated)
             return
         if sub == "/admin/mode":
             m = modes()
