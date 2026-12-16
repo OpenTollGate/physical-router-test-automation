@@ -45,19 +45,31 @@ def test_service_stop_sweeps_stray_daemon_holder(router):
     before = _daemon_pids(router)
     assert before, "expected a running /usr/bin/tollgate-wrt process before stop"
     assert _service_listening(router), "TollGate API listener must be up before the stop test"
-    # A manual/setsid instance is not owned by procd. Create a harmless stray
-    # whose argv matches the init script's anchored PROG pattern; baseline
-    # stop()/procd leaves it alive, while stop_service() sweeps it.
-    router.ssh(
-        "ln -sf /bin/sleep /usr/bin/tollgate-wrt-stray; "
-        "/usr/bin/tollgate-wrt-stray 300 >/dev/null 2>&1 & "
-        "echo $! > /tmp/tollgate-stray.pid",
-        timeout=15,
-    )
-    stray_pid = router.ssh("cat /tmp/tollgate-stray.pid", timeout=10).strip()
-    assert stray_pid
+
     try:
-        router.ssh("/etc/init.d/tollgate-wrt stop", timeout=45)
+        # Stop the procd-managed instance, then start a manual (non-procd)
+        # copy whose argv matches the init script's anchored PROG pattern.
+        # On the pre-fix script nothing sweeps it when service stop runs again.
+        router.ssh("/etc/init.d/tollgate-wrt stop >/dev/null 2>&1 || true", timeout=45)
+        deadline = time.time() + 15
+        while time.time() < deadline and _daemon_pids(router):
+            time.sleep(1)
+        assert not _daemon_pids(router), "managed daemon did not stop before stray launch"
+
+        router.ssh(
+            "cp /usr/bin/tollgate-wrt /usr/bin/tollgate-wrt-stray && "
+            "chmod 755 /usr/bin/tollgate-wrt-stray && "
+            "/usr/bin/tollgate-wrt-stray >/tmp/tollgate-stray.log 2>&1 & "
+            "echo $! > /tmp/tollgate-stray.pid",
+            timeout=20,
+        )
+        time.sleep(1)
+        stray_pid = router.ssh("cat /tmp/tollgate-stray.pid", timeout=10).strip()
+        assert stray_pid
+        stray_before = _daemon_pids(router)
+        assert stray_before, "stray holder process did not start"
+
+        router.ssh("/etc/init.d/tollgate-wrt stop >/dev/null 2>&1 || true", timeout=45)
         deadline = time.time() + 15
         while time.time() < deadline:
             if not _daemon_pids(router):
@@ -65,13 +77,13 @@ def test_service_stop_sweeps_stray_daemon_holder(router):
             time.sleep(1)
         after = _daemon_pids(router)
         assert not after, (
-            "service stop left TollGate daemon/stray process(es) alive: "
-            f"before={before} after={after} stray_pid={stray_pid}"
+            "service stop left TollGate stray process(es) alive: "
+            f"stray_before={stray_before} after={after} stray_pid={stray_pid}"
         )
     finally:
         router.ssh(
-            "if [ -f /tmp/tollgate-stray.pid ]; then kill -9 \"$(cat /tmp/tollgate-stray.pid)\" 2>/dev/null || true; fi; "
-            "rm -f /tmp/tollgate-stray.pid /usr/bin/tollgate-wrt-stray",
+            "pkill -9 -f '^/usr/bin/tollgate-wrt-stray' 2>/dev/null || true; "
+            "rm -f /tmp/tollgate-stray.pid /tmp/tollgate-stray.log /usr/bin/tollgate-wrt-stray",
             timeout=15,
         )
         restored = _restart_and_wait(router)
