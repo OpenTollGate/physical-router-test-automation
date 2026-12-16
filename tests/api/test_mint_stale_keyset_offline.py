@@ -101,7 +101,7 @@ def _keyset_present(router, keyset_id):
 @pytest.fixture
 def mints():
     healthy = FakeMintServer(mode="keysets")
-    stale = FakeMintServer(mode="keysets", include_inactive=True)
+    stale = FakeMintServer(mode="keysets", include_inactive=True, active_keyset="stale")
     healthy.start()
     stale.start()
     yield healthy, stale

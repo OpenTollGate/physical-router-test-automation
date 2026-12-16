@@ -33,6 +33,18 @@ INACTIVE_KEYSET_KEYS = {
     "1": "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
     "2": "02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
 }
+# Distinct active keyset for the stale-mint fixture: gonuts refuses two mints
+# with the same keyset id (collision guard), so the healthy and stale mints
+# must not share the active keyset id.
+STALE_KEYSET_ID = "003d9bc24d861d66"
+STALE_KEYSET_KEYS = {
+    "1": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "2": "02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+}
+ACTIVE_KEYSETS = {
+    "default": (KEYSET_ID, KEYSET_KEYS),
+    "stale": (STALE_KEYSET_ID, STALE_KEYSET_KEYS),
+}
 
 
 def _make_handler(config):
@@ -46,6 +58,7 @@ def _make_handler(config):
                 return
 
             if config["mode"] == "keysets":
+                active_id, active_keys = ACTIVE_KEYSETS[config.get("active_keyset", "default")]
                 if self.path.startswith("/v1/info"):
                     body = {
                         "name": "fake",
@@ -57,7 +70,7 @@ def _make_handler(config):
                     }
                 elif self.path.startswith("/v1/keysets"):
                     keysets = [
-                        {"id": KEYSET_ID, "unit": "sat", "active": True, "input_fee_ppk": 0},
+                        {"id": active_id, "unit": "sat", "active": True, "input_fee_ppk": 0},
                     ]
                     if config["include_inactive"]:
                         keysets.append(
@@ -68,7 +81,7 @@ def _make_handler(config):
                     # NUT-01 by-id lookup. Each keyset must derive to the id
                     # it is requested under, or gonuts refuses it.
                     wanted = self.path.rstrip("/").rsplit("/", 1)[-1]
-                    if wanted == KEYSET_ID:
+                    if wanted == active_id:
                         body = {
                             "keysets": [
                                 {
@@ -105,11 +118,11 @@ def _make_handler(config):
                     body = {
                         "keysets": [
                             {
-                                "id": KEYSET_ID,
+                                "id": active_id,
                                 "unit": "sat",
                                 "active": True,
                                 "input_fee_ppk": 0,
-                                "keys": KEYSET_KEYS,
+                                "keys": active_keys,
                             },
                         ]
                     }
@@ -174,12 +187,14 @@ class FakeMintServer:
         response_delay=0,
         mode="status",
         include_inactive=False,
+        active_keyset="default",
     ):
         self.status_code = status_code
         self.response_body = response_body
         self.response_delay = response_delay
         self.mode = mode
         self.include_inactive = include_inactive
+        self.active_keyset = active_keyset
         self._server = None
         self._thread = None
         self._config = None
@@ -204,6 +219,7 @@ class FakeMintServer:
             "response_delay": self.response_delay,
             "mode": self.mode,
             "include_inactive": self.include_inactive,
+            "active_keyset": self.active_keyset,
         }
 
         # Bind to 0.0.0.0 so devices on the LAN can reach the server
