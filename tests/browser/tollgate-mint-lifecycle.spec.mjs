@@ -62,15 +62,11 @@ async function openLightning(page) {
   await page.waitForSelector('#lightning-unit-amount', { timeout: HYDRATE_TIMEOUT });
 }
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function mintOption(page, url) {
   // Exact label match (not substring): /closing must not match /closingquote.
   const label = mintLabel(url);
-  return page.locator('.tollgate-captive-portal-method-options button', {
-    hasText: new RegExp(escapeRegExp(label) + '(?![\\w/.:-])'),
+  return page.locator('.tollgate-captive-portal-method-options button').filter({
+    has: page.getByText(label, { exact: true }),
   });
 }
 
@@ -167,5 +163,6 @@ test('5. proactive closing detection is re-applied after a service restart', asy
   expect(ad?.kind, 'router did not return to kind 10021 after restart').toBe(10021);
   const urls = advertisedMintUrls(ad);
   expect(urls, `proactive closing mint reappeared after restart: ${urls}`).not.toContain(CLOSING_URL);
+  expect(urls, `late-refusal closing mint reappeared after restart (closing state not persisted): ${urls}`).not.toContain(CLOSING_QUOTE_URL);
   expect(urls, `healthy mint lost after restart: ${urls}`).toContain(HEALTHY_URL);
 });
