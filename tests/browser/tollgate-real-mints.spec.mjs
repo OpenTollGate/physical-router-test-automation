@@ -220,7 +220,7 @@ for (const mint of REAL_MINTS) {
       outcome.error_message = message;
       expect(code, `mint-side failure must not be flattened to generic #LN003; saw ${code} ${label}: ${message}`)
         .not.toBe('#LN003');
-      if (code === '#LN005' || code === '#LN006') {
+      if (code === '#LN005' || code === '#LN006' || code === '#LN010') {
         const afterAd = advertisedMintUrls(await advertisement(request));
         outcome.advertised_after = afterAd;
         expect(afterAd.includes(mint), `failed mint still advertised: ${afterAd}`).toBeFalsy();

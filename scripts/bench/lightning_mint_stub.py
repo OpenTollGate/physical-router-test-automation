@@ -6,6 +6,7 @@ Prefixes:
   /fail400     -> keysets/keys OK; quote POST always 400
   /fail429     -> keysets/keys OK; quote POST always 429 with Retry-After
   /recover     -> keysets/keys OK; quote POST 400 while /tmp/mint_recover_mode says fail else OK
+  /closing     -> keysets 200, /v1/info reports NUT-04/NUT-05 disabled, quote POST 400 "This mint is closing..."
 Every request is logged to stdout for evidence.
 """
 import json, sys, time, threading
@@ -49,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/", 1)
         if not parts:
             return "", ""
-        if parts[0] in ("healthy", "fail400", "fail429", "recover"):
+        if parts[0] in ("healthy", "fail400", "fail429", "recover", "closing"):
             return parts[0], "/" + (parts[1] if len(parts) > 1 else "")
         return "", path
 
@@ -61,6 +62,8 @@ class Handler(BaseHTTPRequestHandler):
             return "fail400"
         if prefix == "fail429":
             return "fail429"
+        if prefix == "closing":
+            return "closing"
         return "healthy"
 
     def do_GET(self):
@@ -72,11 +75,18 @@ class Handler(BaseHTTPRequestHandler):
             }]})
             return
         if sub == "/v1/info":
+            if prefix == "closing":
+                nuts = {"4": {"methods": [], "disabled": True}, "5": {"methods": [], "disabled": True}}
+            else:
+                nuts = {
+                    "4": {"methods": [{"method": "bolt11", "unit": "sat"}], "disabled": False},
+                    "5": {"methods": [{"method": "bolt11", "unit": "sat"}], "disabled": False},
+                }
             self.send_json(200, {
                 "name": "tollgate-lab-stub-" + prefix,
                 "version": "0.1",
                 "description": "controlled mint stub",
-                "nuts": {"4": {"methods": [{"method": "bolt11", "unit": "sat"}]}},
+                "nuts": nuts,
             })
             return
         if sub.startswith("/v1/mint/quote/bolt11/"):
@@ -99,6 +109,9 @@ class Handler(BaseHTTPRequestHandler):
             body = {}
         if sub == "/v1/mint/quote/bolt11":
             mode = self.mode_for(prefix)
+            if mode == "closing":
+                self.send_json(400, {"code": 10003, "detail": "This mint is closing. Deposits and Lightning withdrawals are off. To cash out, send your ecash token and a Lightning address to support@coinos.io before 2027-01-08."})
+                return
             if mode == "fail400":
                 self.send_json(400, {"code": 10001, "detail": "mint lightning backend unavailable"})
                 return
