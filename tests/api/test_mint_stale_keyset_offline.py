@@ -117,10 +117,15 @@ def seeded(router, mints):
     stale_url = f"http://{host}:{stale.port}"
 
     router.ssh(f"cp /etc/tollgate/config.json {CONFIG_BACKUP}")
-    if router.ssh(f"[ -f /etc/tollgate/wallet.db ] && echo yes").strip() == "yes":
+    had_wallet = router.ssh(f"[ -f /etc/tollgate/wallet.db ] && echo yes").strip() == "yes"
+    if had_wallet:
         _restart(router)
         time.sleep(2)
         router.ssh(f"cp /etc/tollgate/wallet.db {WALLET_BACKUP}")
+    # Start from a fresh wallet DB: a bench/router wallet accumulated from
+    # other mints would make startup probe old unreachable keysets and starve
+    # this test's 120s readiness window. The test seeds its own stale keyset.
+    router.ssh("rm -f /etc/tollgate/wallet.db /etc/tollgate/wallet.db-wal /etc/tollgate/wallet.db-shm")
 
     cfg = json.loads(router.ssh("cat /etc/tollgate/config.json"))
     template = next(
@@ -143,11 +148,12 @@ def seeded(router, mints):
     finally:
         router.ssh(f"cat {CONFIG_BACKUP} > /etc/tollgate/config.json")
         router.ssh(f"rm -f {CONFIG_BACKUP}")
-        if router.ssh(f"[ -f {WALLET_BACKUP} ] && echo yes").strip() == "yes":
-            _restart(router)
-            time.sleep(2)
+        if had_wallet and router.ssh(f"[ -f {WALLET_BACKUP} ] && echo yes").strip() == "yes":
+            router.ssh(f"rm -f /etc/tollgate/wallet.db /etc/tollgate/wallet.db-wal /etc/tollgate/wallet.db-shm")
             router.ssh(f"cat {WALLET_BACKUP} > /etc/tollgate/wallet.db")
             router.ssh(f"rm -f {WALLET_BACKUP}")
+        elif not had_wallet:
+            router.ssh(f"rm -f /etc/tollgate/wallet.db /etc/tollgate/wallet.db-wal /etc/tollgate/wallet.db-shm")
         _restart(router)
         time.sleep(5)
 
