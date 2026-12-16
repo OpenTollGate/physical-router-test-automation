@@ -63,14 +63,16 @@ class BackendConfig:
     def repo(self) -> str:
         if self.is_rust_v2:
             default = "OpenTollGate/tollgate-rs"
-        elif self.is_rust:
-            default = "Amperstrand/tollgate-rs-ai-research-and-experiments"
         elif self.is_rust_basic or self.is_rust_embedded:
             # felixfelix-bot/tollgate-module-basic-rust is migrating to the
             # OpenTollGate org (2026-10-20); the org repo is canonical. The
             # Amperstrand fork is ahead pending the convergence PR — point
             # TOLLGATE_BACKEND_REPO at it to test that line.
             default = "OpenTollGate/tollgate-module-basic-rust"
+        elif self.is_rust:
+            # is_rust is family-wide (includes rust-basic/rust-embedded);
+            # keep this after their specific branches.
+            default = "Amperstrand/tollgate-rs-ai-research-and-experiments"
         else:
             default = "OpenTollGate/tollgate-module-basic-go"
         return os.environ.get("TOLLGATE_BACKEND_REPO", default)
@@ -80,12 +82,13 @@ class BackendConfig:
         # Measured workflow names that actually produce the .ipk artifacts
         # deploy.py consumes (2026-10-21). The old single rust-family name
         # ("Build and Package") matched no workflow in any backend repo.
-        if self.is_rust:
-            default = "Release"  # tgrs fork: build-ipk matrix lives here
-        elif self.is_rust_v2:
+        if self.is_rust_v2:
             default = "OpenWrt Package"  # OpenTollGate/tollgate-rs
         elif self.is_rust_basic or self.is_rust_embedded:
             default = "Cross-compile + Package"  # module-basic-rust (org + Amperstrand fork)
+        elif self.is_rust:
+            # is_rust is family-wide; keep the generic tgrs fork last.
+            default = "Release"  # tgrs fork: build-ipk matrix lives here
         else:
             default = "Build and Publish"  # tollgate-module-basic-go
         return os.environ.get("TOLLGATE_BACKEND_WORKFLOW", default)
