@@ -74,6 +74,15 @@ def _wait_backend(router, timeout=120):
     return False
 
 
+def _restart(router):
+    # Do not use Router.restart_backend(): while the merchant is initializing
+    # the API answers 503, and that helper's fallback kills the service and
+    # launches /tmp/tollgate. A plain init restart leaves the configured fake
+    # mints to initialize; _wait_backend polls until the merchant is ready.
+    router.ssh("/etc/init.d/tollgate-wrt restart >/dev/null 2>&1 || true", timeout=30)
+    time.sleep(3)
+
+
 def _kind(router):
     try:
         return json.loads(router.api_body("/")).get("kind")
@@ -109,7 +118,7 @@ def seeded(router, mints):
 
     router.ssh(f"cp /etc/tollgate/config.json {CONFIG_BACKUP}")
     if router.ssh(f"[ -f /etc/tollgate/wallet.db ] && echo yes").strip() == "yes":
-        router.restart_backend()
+        _restart(router)
         time.sleep(2)
         router.ssh(f"cp /etc/tollgate/wallet.db {WALLET_BACKUP}")
 
@@ -135,11 +144,11 @@ def seeded(router, mints):
         router.ssh(f"cat {CONFIG_BACKUP} > /etc/tollgate/config.json")
         router.ssh(f"rm -f {CONFIG_BACKUP}")
         if router.ssh(f"[ -f {WALLET_BACKUP} ] && echo yes").strip() == "yes":
-            router.restart_backend()
+            _restart(router)
             time.sleep(2)
             router.ssh(f"cat {WALLET_BACKUP} > /etc/tollgate/wallet.db")
             router.ssh(f"rm -f {WALLET_BACKUP}")
-        router.restart_backend()
+        _restart(router)
         time.sleep(5)
 
 
@@ -147,7 +156,7 @@ def test_stale_keyset_survives_unreachable_mint(router, mints, seeded):
     healthy, stale = mints
 
     # 1. Seed: the wallet stores the stale mint's inactive keyset (no keys).
-    router.restart_backend()
+    _restart(router)
     assert _wait_backend(router), "backend did not come up with both fake mints"
 
     seeded_ok = False
@@ -160,7 +169,7 @@ def test_stale_keyset_survives_unreachable_mint(router, mints, seeded):
 
     # 2. Mint becomes unreachable with EOF (process down / crash / restart).
     stale.set_mode("eof")
-    router.restart_backend()
+    _restart(router)
     assert _wait_backend(router), "backend did not come up with the stale mint"
 
     # 3. The portal must be in full mode, not degraded.
