@@ -68,11 +68,15 @@ def test_fabricated_token_carries_mint_keyset_and_amount() -> None:
     assert payload["memo"] is None
     (entry,) = payload["token"]
     assert entry["mint"] == MINT_A
-    (proof,) = entry["proofs"]
-    assert proof["amount"] == 7
-    assert proof["id"] == m.keyset_id
-    assert re.fullmatch(r"[0-9a-f]{32}", proof["secret"])
-    assert re.fullmatch(r"02[0-9a-f]{64}", proof["C"])
+    proofs = entry["proofs"]
+    # The fabricator decomposes the amount into power-of-two proofs (4+2+1).
+    assert proofs
+    assert sum(proof["amount"] for proof in proofs) == 7
+    for proof in proofs:
+        assert proof["amount"] in {1, 2, 4}
+        assert proof["id"] == m.keyset_id
+        assert re.fullmatch(r"[0-9a-f]{32}", proof["secret"])
+        assert re.fullmatch(r"02[0-9a-f]{64}", proof["C"])
 
 
 def test_fabricated_proofs_are_never_reused() -> None:
