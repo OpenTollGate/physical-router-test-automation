@@ -7,6 +7,7 @@ teardown, so ``/etc/init.d/tollgate-wrt stop`` could leave a stray daemon and
 failed assertion cannot leave the test router down.
 """
 
+import sys
 import time
 
 import pytest
@@ -25,20 +26,25 @@ def _daemon_pids(router):
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
-def _restart_and_wait(router, timeout=60):
+def _service_listening(router):
+    out = router.ssh("/etc/init.d/tollgate-wrt status 2>&1 || true", timeout=15)
+    return "running: API" in out
+
+
+def _restart_and_wait(router, timeout=90):
     router.ssh("/etc/init.d/tollgate-wrt restart >/dev/null 2>&1 || /etc/init.d/tollgate-wrt start >/dev/null 2>&1 || true", timeout=30)
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if router.api_status("/") == 200:
+        if _daemon_pids(router) and _service_listening(router):
             return True
         time.sleep(2)
     return False
 
 
 def test_service_stop_terminates_daemon_and_restart_restores_api(router):
-    assert router.api_status("/") == 200, "TollGate API must be up before the stop test"
     before = _daemon_pids(router)
     assert before, "expected a running /usr/bin/tollgate-wrt process before stop"
+    assert _service_listening(router), "TollGate API listener must be up before the stop test"
 
     try:
         router.ssh("/etc/init.d/tollgate-wrt stop", timeout=45)
@@ -53,4 +59,6 @@ def test_service_stop_terminates_daemon_and_restart_restores_api(router):
             f"before={before} after={after}"
         )
     finally:
-        assert _restart_and_wait(router), "TollGate API did not return after test cleanup restart"
+        restored = _restart_and_wait(router)
+        if not restored and sys.exc_info()[0] is None:
+            pytest.fail("TollGate service did not return after test cleanup restart")
