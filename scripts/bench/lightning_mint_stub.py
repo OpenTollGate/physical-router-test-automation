@@ -7,6 +7,7 @@ Prefixes:
   /fail429     -> keysets/keys OK; quote POST always 429 with Retry-After
   /recover     -> keysets/keys OK; quote POST 400 while /tmp/mint_recover_mode says fail else OK
   /closing     -> keysets 200, /v1/info reports NUT-04/NUT-05 disabled, quote POST 400 "This mint is closing..."
+  /closingquote -> keysets 200, /v1/info healthy, quote POST 400 "This mint is closing..." (late refusal)
 Every request is logged to stdout for evidence.
 """
 import json, sys, time, threading
@@ -50,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.strip("/").split("/", 1)
         if not parts:
             return "", ""
-        if parts[0] in ("healthy", "fail400", "fail429", "recover", "closing"):
+        if parts[0] in ("healthy", "fail400", "fail429", "recover", "closing", "closingquote"):
             return parts[0], "/" + (parts[1] if len(parts) > 1 else "")
         return "", path
 
@@ -62,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
             return "fail400"
         if prefix == "fail429":
             return "fail429"
-        if prefix == "closing":
+        if prefix in ("closing", "closingquote"):
             return "closing"
         return "healthy"
 

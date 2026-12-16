@@ -1,20 +1,16 @@
 /**
- * Closing-mint lifecycle acceptance tests (companion to
- * tollgate-module-basic-go PR #1324 + portal PR #109).
+ * Closing-mint lifecycle acceptance tests (module PR #1324 + portal PR #109).
  *
- * Router precondition: accepted_mints contains the controlled stub's
- * `/healthy` and `/closing` prefixes:
- *   MINT_STUB_ORIGIN/healthy -> keysets 200, info NUT-04/05 enabled, quote OK
- *   MINT_STUB_ORIGIN/closing -> keysets 200, info NUT-04/05 disabled, quote 400
- *                               "This mint is closing..."
- * Start from clean router state (clear quotes.json/wallet + restart so the
- * initial probe runs against both stubs).
- *
- * Run:
- *   ROUTER_IP=192.168.97.1 PORTAL_PORT=2051 ROUTER_PASSWORD=... \
- *   MINT_STUB_ORIGIN=http://192.168.97.201:18085 \
- *   PLAYWRIGHT_OUTPUT_DIR=/path/to/evidence \
- *   npx playwright test --config tests/browser/tollgate-mint-lifecycle.config.mjs
+ * Router precondition: accepted_mints contains three controlled stub prefixes:
+ *   MINT_STUB_ORIGIN/healthy      -> keysets 200, /v1/info enabled, quote OK
+ *   MINT_STUB_ORIGIN/closing      -> keysets 200, /v1/info NUT-04/05 disabled,
+ *                                    quote 400 "This mint is closing..."
+ *                                    (proactive detection: excluded at startup)
+ *   MINT_STUB_ORIGIN/closingquote -> keysets 200, /v1/info enabled, quote 400
+ *                                    closing (late refusal path: advertised
+ *                                    until the first invoice attempt)
+ * Start from clean router state (clear quotes/wallet + restart) so startup
+ * probes run against all three.
  */
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -25,6 +21,7 @@ const ROUTER_PASSWORD = process.env.ROUTER_PASSWORD || '';
 const STUB_ORIGIN = (process.env.MINT_STUB_ORIGIN || 'http://192.168.97.201:18085').replace(/\/$/, '');
 const HEALTHY_URL = `${STUB_ORIGIN}/healthy`;
 const CLOSING_URL = `${STUB_ORIGIN}/closing`;
+const CLOSING_QUOTE_URL = `${STUB_ORIGIN}/closingquote`;
 const PORTAL = `http://${ROUTER_IP}:${PORTAL_PORT}`;
 const API = `http://${ROUTER_IP}:2121`;
 const HYDRATE_TIMEOUT = 30000;
@@ -69,21 +66,23 @@ function mintOption(page, url) {
   return page.locator('.tollgate-captive-portal-method-options button', { hasText: mintLabel(url) });
 }
 
-test('1. initial advertisement offers healthy and closing stub mints', async ({ page, request }) => {
+test('1. proactive /v1/info closing mint is excluded at startup; healthy and late-closing offered', async ({ page, request }) => {
   const ad = await advertisement(request);
   expect(ad.kind, `router not in full mode: ${JSON.stringify(ad).slice(0, 300)}`).toBe(10021);
   const urls = advertisedMintUrls(ad);
   expect(urls, `advertisement: ${urls}`).toContain(HEALTHY_URL);
-  expect(urls, `advertisement: ${urls}`).toContain(CLOSING_URL);
+  expect(urls, `closingquote should be offered before its quote fails: ${urls}`).toContain(CLOSING_QUOTE_URL);
+  expect(urls, `proactively detected closing mint must NOT be advertised: ${urls}`).not.toContain(CLOSING_URL);
 
   await openLightning(page);
   await expect(mintOption(page, HEALTHY_URL)).toBeVisible();
-  await expect(mintOption(page, CLOSING_URL)).toBeVisible();
+  await expect(mintOption(page, CLOSING_QUOTE_URL)).toBeVisible();
+  await expect(mintOption(page, CLOSING_URL)).toHaveCount(0);
 });
 
-test('2. closing mint returns LN010, is removed immediately, and healthy stays offered', async ({ page, request }) => {
+test('2. closingquote refusal returns LN010 and removes the mint immediately; healthy stays offered', async ({ page, request }) => {
   await openLightning(page);
-  const opt = mintOption(page, CLOSING_URL);
+  const opt = mintOption(page, CLOSING_QUOTE_URL);
   await opt.waitFor({ state: 'visible', timeout: HYDRATE_TIMEOUT });
   await opt.click();
   await page.locator('.tollgate-captive-portal-method-submit button').click();
@@ -98,26 +97,27 @@ test('2. closing mint returns LN010, is removed immediately, and healthy stays o
   expect(message).toContain('closing');
   await expect(error).not.toContainText('#LN003');
 
-  // Advertisement excludes the closing mint IMMEDIATELY (no reload/poll wait).
   const urls = advertisedMintUrls(await advertisement(request));
-  expect(urls, `closing mint still advertised: ${urls}`).not.toContain(CLOSING_URL);
+  expect(urls, `closingquote still advertised after refusal: ${urls}`).not.toContain(CLOSING_QUOTE_URL);
   expect(urls, `healthy mint lost: ${urls}`).toContain(HEALTHY_URL);
 
   await openLightning(page);
-  await expect(mintOption(page, CLOSING_URL)).toHaveCount(0);
+  await expect(mintOption(page, CLOSING_QUOTE_URL)).toHaveCount(0);
   await expect(mintOption(page, HEALTHY_URL)).toBeVisible();
 });
 
-test('3. operator warning/health surface names the closing mint', async () => {
+test('3. operator warning/health surface names closing mints', async () => {
   test.skip(!ROUTER_PASSWORD, 'ROUTER_PASSWORD required to inspect router health/logs');
   const healthRaw = sshRouter('tollgate --json health 2>/dev/null');
   const health = JSON.parse(healthRaw);
   const closing = health?.data?.closing_mints || {};
   expect(Object.keys(closing), `closing_mints: ${JSON.stringify(closing)}`).toContain(CLOSING_URL);
+  expect(Object.keys(closing), `closing_mints: ${JSON.stringify(closing)}`).toContain(CLOSING_QUOTE_URL);
   expect(String(closing[CLOSING_URL]).toLowerCase()).toContain('closing');
 
   const logs = sshRouter('logread | grep "MINT LIFECYCLE" | tail -n 20');
   expect(logs).toContain(CLOSING_URL);
+  expect(logs).toContain(CLOSING_QUOTE_URL);
 });
 
 test('4. healthy mint still issues an invoice and Copy works over HTTP', async ({ page, request }) => {
@@ -137,9 +137,10 @@ test('4. healthy mint still issues an invoice and Copy works over HTTP', async (
   const urls = advertisedMintUrls(await advertisement(request));
   expect(urls).toContain(HEALTHY_URL);
   expect(urls).not.toContain(CLOSING_URL);
+  expect(urls).not.toContain(CLOSING_QUOTE_URL);
 });
 
-test('5. closing detection is re-applied after a service restart (proactive /v1/info probe)', async ({ request }) => {
+test('5. proactive closing detection is re-applied after a service restart', async ({ request }) => {
   test.skip(!ROUTER_PASSWORD, 'ROUTER_PASSWORD required to restart tollgate-wrt');
   sshRouter('/etc/init.d/tollgate-wrt restart >/dev/null 2>&1');
   const deadline = Date.now() + 90000;
@@ -157,6 +158,6 @@ test('5. closing detection is re-applied after a service restart (proactive /v1/
   }
   expect(ad?.kind, 'router did not return to kind 10021 after restart').toBe(10021);
   const urls = advertisedMintUrls(ad);
-  expect(urls, `closing mint reappeared after restart: ${urls}`).not.toContain(CLOSING_URL);
+  expect(urls, `proactive closing mint reappeared after restart: ${urls}`).not.toContain(CLOSING_URL);
   expect(urls, `healthy mint lost after restart: ${urls}`).toContain(HEALTHY_URL);
 });
