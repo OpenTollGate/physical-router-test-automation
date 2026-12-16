@@ -62,8 +62,16 @@ async function openLightning(page) {
   await page.waitForSelector('#lightning-unit-amount', { timeout: HYDRATE_TIMEOUT });
 }
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function mintOption(page, url) {
-  return page.locator('.tollgate-captive-portal-method-options button', { hasText: mintLabel(url) });
+  // Exact label match (not substring): /closing must not match /closingquote.
+  const label = mintLabel(url);
+  return page.locator('.tollgate-captive-portal-method-options button', {
+    hasText: new RegExp(escapeRegExp(label) + '(?![\\w/.:-])'),
+  });
 }
 
 test('1. proactive /v1/info closing mint is excluded at startup; healthy and late-closing offered', async ({ page, request }) => {
