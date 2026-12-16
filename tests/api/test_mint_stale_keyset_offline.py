@@ -44,6 +44,12 @@ WALLET_BACKUP = "/etc/tollgate/wallet.db.stale-mint-test-backup"
 
 
 def _get_local_ip():
+    # Multi-homed bench managers (x280) route the default via Wi-Fi while the
+    # router reaches the fake mints over the dedicated bench link; allow the
+    # caller to name the address the router can reach.
+    override = os.environ.get("TOLLGATE_FAKE_MINT_HOST", "").strip()
+    if override:
+        return override
     if os.environ.get("TOLLGATE_VIRTUAL_LAB"):
         return os.environ.get("TOLLGATE_VIRTUAL_HOST", "10.99.99.2")
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
