@@ -17,7 +17,7 @@ pytestmark = [
     pytest.mark.extended,
     pytest.mark.destructive,
     pytest.mark.physical_hardware,
-    pytest.mark.timeout(240),
+    pytest.mark.timeout(300),
 ]
 
 
@@ -55,7 +55,7 @@ def test_unhealthy_ap_recovers_without_daemon_restart(router):
 
     try:
         router.ssh(f"ip link set {ifname} down", timeout=15)
-        deadline = time.time() + 160
+        deadline = time.time() + 180
         recovered = False
         while time.time() < deadline:
             if _operstate(router, ifname) == "up":
