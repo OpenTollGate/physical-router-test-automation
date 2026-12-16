@@ -16,13 +16,30 @@ Every request is logged to stdout for evidence.
 import hashlib, json, sys, time, threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
-PUBKEY = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+# Each prefix gets its own valid secp256k1 keyset: a distinct public key AND
+# the NUT-02 V1 keyset id derived from it. The wallet verifies that advertised
+# keyset ids derive from published keys (#705) and rejects two mints sharing a
+# keyset id (NUT-13 residue collision guard), so reusing one key/id across
+# stub prefixes breaks late-refusal tests before the quote request is sent.
+KEYSET_PUBKEYS = {
+    "": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "healthy": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "closing": "03a40f20667ed53513075dc51e715ff2046cad64eb68960632269ba7f0210e38bc",
+    "closingquote": "03ba786a2c0745f8c30e490288acd7a72dd53d65afd292ddefa326a4a3fa14c566",
+    "closingmelt": "03fd4ce5a16b65576145949e6f99f445f8249fee17c606b688b504a849cdc452de",
+    "meltok": "03a97a40e146adee2687ac60c2ba2586a90f970de92a9d0e6cae5a4b9965f54612",
+    "meltpending": "03361cd8bd1329fea797a6add1cf1990ffcf2270ceb9fc81eeee0e8e9c1bd0cdf5",
+    "fail400": "036e378bcf78738ddf68859293c69778035740e41138ab183c94f8fee7572214c7",
+    "fail429": "03909d73beaf28edfb283dbeb8da321afd40651e8902fcf5454ecc7d69788626c0",
+    "recover": "028a36f0e6638ea7466665fe174d958212723019ec08f9ce6898d897f88e68aa5d",
+}
+
+def pubkey_for(prefix):
+    return KEYSET_PUBKEYS.get(prefix, KEYSET_PUBKEYS[""])
 
 def keyset_id(prefix):
-    """Unique per-prefix keyset id so the wallet can register healthy and
-    closing* prefixes side by side (NUT-13 keyset collision guard rejects two
-    mints advertising the same keyset id)."""
-    return "00" + hashlib.sha256(("tollgate-lab-stub:" + prefix).encode()).hexdigest()[:14]
+    """NUT-02 V1 keyset id: '00' + first 14 hex of sha256(compressed pubkey)."""
+    return "00" + hashlib.sha256(bytes.fromhex(pubkey_for(prefix))).hexdigest()[:14]
 QUOTE_SEQ = {}
 MELT_QUOTES = {}
 MELT_QUOTE_SEQ = {}
@@ -84,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
         if sub in ("/v1/keysets", "/v1/keys"):
             self.send_json(200, {"keysets": [{
                 "id": keyset_id(prefix), "unit": "sat", "active": True,
-                "input_fee_ppk": 0, "keys": {"1": PUBKEY},
+                "input_fee_ppk": 0, "keys": {"1": pubkey_for(prefix)},
             }]})
             return
         if sub == "/v1/info":
