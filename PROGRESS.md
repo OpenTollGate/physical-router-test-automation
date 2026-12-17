@@ -1,3 +1,10 @@
+# Mining interop progress (2026-12-10)
+
+Added Node/Playwright loopback contract lane and six-scenario inventory. Real Go
+library tests expose header byte order, insufficient-work acceptance and duplicate
+cross-process credit. Hardware drivers remain explicitly skipped, NOT complete.
+No hardware accessed. Existing Python PR #360 is not merged/replaced here.
+
 # PROGRESS — t_a4aa351d (Consolidate bench locking into ONE machine-global lease)
 
 Worktree: /home/c03rad0r/worktrees/prta-revive  branch pr/prta-revive-hw-dispatch
