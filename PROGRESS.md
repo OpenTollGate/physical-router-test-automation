@@ -24,3 +24,20 @@ Head: 6ceb9fe (PUSHED to fork, ls-remote verified)
 1. Trigger the dispatch workflow and capture a run URL (needs runner/token; bench
    not reachable from this host — 192.168.1.1 not pingable).
 2. Nothing else outstanding for this card's acceptance criteria.
+
+---
+
+# Video pacing lane (2026-12-02) — pr/playwright-video-pacing
+
+Task: offline CLI + shared library that re-times review videos (compress static
+waits, hold short changed states readable). Based on `upstream/main` 530aa43 —
+the fork main (8c9dee1) is 40 commits ahead but its meshlink content is already
+upstream, so a focused PR must not carry that history.
+
+## Log
+- quota gate: ALLOW (`zai-quota-gate.sh`)
+- RED observed: `tests/unit/test_video_pacing.py` failed on collection
+  (ImportError: cannot import name 'video_pacing').
+- GREEN: 19 passed, coverage 90% on `lib/video_pacing.py`.
+- Added: `lib/video_pacing.py`, `scripts/video-pace.py`,
+  `tests/unit/test_video_pacing.py`.

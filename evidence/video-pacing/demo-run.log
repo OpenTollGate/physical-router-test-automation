@@ -1,0 +1,7 @@
+paced side-by-side.mp4: 64.1s -> 15.8s (5 segments, 2 changed)
+src_hash_unchanged True 8849c8f33cdaa0f3b5ed27389bce4a1af04133c53ea9a4aa0a73d1e508598f6a
+src_ms 64083.333 out_ms 15750.0
+segments [('static', 0.0, 10.33, 1.72), ('minor', 10.33, 10.67, 2.5), ('static', 10.67, 51.83, 6.86), ('minor', 51.83, 52.17, 2.5), ('static', 52.17, 64.08, 1.99)]
+map_segments 5 ratio 0.2458
+decoded_duration 15.750000
+decoded_frames (32, 90, 160)

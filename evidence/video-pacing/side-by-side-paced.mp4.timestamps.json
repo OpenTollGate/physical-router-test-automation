@@ -1,0 +1,66 @@
+{
+  "schema": "video-pacing/timestamp-map/v1",
+  "edited": true,
+  "not_performance_evidence": "Timings in this file are editorial. They describe the edited clip, not how long the operation took. Do not cite them as performance evidence; use the raw source or test logs.",
+  "source_path": "/data/storage/reports/av-verify-final/video/side-by-side.mp4",
+  "source_sha256": "8849c8f33cdaa0f3b5ed27389bce4a1af04133c53ea9a4aa0a73d1e508598f6a",
+  "source_duration_ms": 64083,
+  "output_duration_ms": 15750,
+  "compression_ratio": 0.2458,
+  "sample_fps": 6.0,
+  "options": {
+    "static_speed": 6.0,
+    "hold_seconds": 2.5,
+    "sample_fps": 6.0,
+    "change_threshold": 15.0,
+    "min_scene_seconds": 0.15
+  },
+  "segments": [
+    {
+      "kind": "static",
+      "source_start_ms": 0,
+      "source_end_ms": 10333,
+      "output_start_ms": 0,
+      "output_end_ms": 1722,
+      "speed": 6.0,
+      "hold_ms": 0
+    },
+    {
+      "kind": "minor",
+      "source_start_ms": 10333,
+      "source_end_ms": 10667,
+      "output_start_ms": 1722,
+      "output_end_ms": 4222,
+      "speed": 1.0,
+      "hold_ms": 2167
+    },
+    {
+      "kind": "static",
+      "source_start_ms": 10667,
+      "source_end_ms": 51833,
+      "output_start_ms": 4222,
+      "output_end_ms": 11083,
+      "speed": 6.0,
+      "hold_ms": 0
+    },
+    {
+      "kind": "minor",
+      "source_start_ms": 51833,
+      "source_end_ms": 52167,
+      "output_start_ms": 11083,
+      "output_end_ms": 13583,
+      "speed": 1.0,
+      "hold_ms": 2167
+    },
+    {
+      "kind": "static",
+      "source_start_ms": 52167,
+      "source_end_ms": 64083,
+      "output_start_ms": 13583,
+      "output_end_ms": 15569,
+      "speed": 6.0,
+      "hold_ms": 0
+    }
+  ],
+  "markers": []
+}
