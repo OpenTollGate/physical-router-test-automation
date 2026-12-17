@@ -25,7 +25,9 @@ include boards.env
         pytest-smoke-a pytest-smoke-c pytest-api-a pytest-api-c \
         pytest-portal-a pytest-portal-c pytest-multimint-a pytest-multimint-c \
         pytest-fund-a pytest-fund-c pytest-spend-a pytest-spend-c \
-        pytest-all-a pytest-all-c pytest-smoke pytest-help
+        pytest-all-a pytest-all-c pytest-smoke pytest-help \
+        pytest-mining pytest-mining-units pytest-mining-selfcheck \
+        pytest-mining-all mining-mock
 
 define require_lock_a
 	@python3 "$(BOARD_LEASE)" require --lock "$(BOARD_LOCK_A)" --resource "Board A" || { \
@@ -1069,3 +1071,33 @@ pytest-help: ## Show pytest markers and options
 	@echo "       make pytest-smoke-a        # Board A smoke only"
 	@echo "       make pytest-fund-c         # Fund Board C wallet"
 	@echo "       pytest tests/ --board=c    # Direct pytest"
+
+# ---------------------------------------------------------------------------
+# Mining interop (ehash + /mining/job + /mining/share)
+#
+# These need no board: they need a gateway serving the mining API. Point them at
+# the router with TOLLGATE_MINING_BASE, or at a board's API with
+# TOLLGATE_MINING_BASE=http://10.185.47.1:2121. With no target they skip, and
+# the summary says so loudly rather than going green.
+# ---------------------------------------------------------------------------
+
+MINING_BASE ?= $(TOLLGATE_MINING_BASE)
+ESP32_SRC   ?= $(HOME)/repos/tollgate-esp32
+
+pytest-mining: ## Pytest: S1-S5 mining scenarios against $(TOLLGATE_MINING_BASE)
+	@if [ -z "$(MINING_BASE)" ]; then \
+		echo "$(YELLOW)TOLLGATE_MINING_BASE is unset — the scenario tests will skip.$(RESET)"; \
+		echo "  e.g. make pytest-mining TOLLGATE_MINING_BASE=http://10.47.41.1:2121"; \
+	fi
+	@TOLLGATE_MINING_BASE="$(MINING_BASE)" $(PYTEST) tests/test_mining_api.py
+
+pytest-mining-units: ## Pytest: S6 ehash packet round trip, plus a C cross-check
+	@TOLLGATE_ESP32_SRC="$(ESP32_SRC)" TOLLGATE_MINING_BASE="$(MINING_BASE)" $(PYTEST) tests/test_mining_contract_units.py
+
+pytest-mining-selfcheck: ## Pytest: prove the mining suite catches the defects it claims to
+	@$(PYTEST) tests/test_mining_suite_selfcheck.py
+
+pytest-mining-all: pytest-mining-units pytest-mining-selfcheck pytest-mining ## Pytest: Everything mining, offline first
+
+mining-mock: ## Serve a conformant mock gateway on :2121 (a test double, not evidence)
+	@python3 tests/mock_mining_gateway.py --port 2121 --mode conformant

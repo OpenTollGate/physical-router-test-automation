@@ -119,3 +119,141 @@ CAVEATS / NOT DONE
     markdown-table scan arms file-wide on a pre-existing "password" table row
     and then flags unrelated prose about the lease. A fresh clone on another
     machine will hit the same false positives when those docs change.
+
+---
+
+# Mining / ehash interop scenarios — REPORT
+
+Branch: `test/mining-interop-scenarios`, based on `origin/main` (530aa43).
+Fork: `felixfelix-bot/physical-router-test-automation`. No PR opened.
+
+(The section above is the report for the bench-lease card, already on `main`.
+It is left intact; this is the report for the mining interop suite.)
+
+## What was built
+
+Six scenarios plus a self-check, in `esp32/tests/`, following the existing
+`esp32/tests/` conventions (same directory, same `pytest.ini`, same board
+markers, same `pytest.skip` discipline). No parallel harness was invented.
+
+| File | Tests | Purpose |
+|---|---|---|
+| `mining_contract.py` | — | the wire contract, the HTTP client, the ehash packet port |
+| `test_mining_api.py` | 17 | S1–S5 against a live gateway |
+| `test_mining_contract_units.py` | 23 | S6 offline: packet round trip, CRC, C cross-check, source drift |
+| `test_mining_suite_selfcheck.py` | 6 | proves the suite passes a correct gateway and fails a broken one |
+| `mock_mining_gateway.py` | — | the stub those self-checks drive |
+
+Also: `esp32/pytest.ini` (+1 marker), `esp32/Makefile` (+5 targets),
+`esp32/tests/conftest.py` (+1 hook that prints the skip count),
+`docs/mining-interop-scenarios.md`.
+
+## Real test output
+
+Offline layers, with the firmware checkout present:
+
+```
+$ TOLLGATE_ESP32_SRC=/home/c08r4d0r/repos/tollgate-esp32 \
+    python3 -m pytest esp32/tests/test_mining_contract_units.py \
+                      esp32/tests/test_mining_suite_selfcheck.py -v
+29 passed in 6.08s
+```
+
+Logged in `evidence/2026-11-30-mining-interop/offline.log` (29 PASSED lines).
+
+Full mining marker, same conditions:
+
+```
+$ TOLLGATE_ESP32_SRC=... python3 -m pytest esp32/tests -m mining -q
+29 passed, 17 skipped, 28 deselected in 6.32s
+```
+
+The 17 skips are all of S1–S5, because no gateway was reachable. The summary
+block says so:
+
+```
+  MINING/EHASH: 17 test(s) did NOT run
+  Green here does not mean the mining API works. It means the
+  target was missing, unreachable, or exposed no observable:
+     17x  no mining target: set TOLLGATE_MINING_BASE=http://<host>:2121
+```
+
+Without `TOLLGATE_ESP32_SRC`, the four C-comparison tests skip too, with a
+reason naming the env var: `19 passed, 4 skipped`.
+
+## What the self-check actually proves
+
+Observed against deliberately different stubs:
+
+| Stub | Expected | Observed |
+|---|---|---|
+| conformant | everything passes | 16 passed, 1 skipped (rotation) |
+| conformant, rotating every 2 reads | S2 rotation passes | PASSED |
+| `replay-blind` (credits every duplicate) | S5 fails | FAILED, exit != 0 |
+| `stale-blind` (accepts dead-job shares) | S2 fails | FAILED, exit != 0 |
+| `no-observable` | S5 skips, never passes | SKIPPED, exit 0 |
+| port 1 (nothing listening) | everything skips | all SKIPPED, exit 0 |
+
+This is what makes a green run mean something: the suite was shown to reject a
+gateway with each defect it claims to catch, not merely to run without errors.
+
+## Scenarios
+
+- **S1 job shape** — seven fields, correct types, `prevhash`/`merkle_root`
+  exactly 64 hex chars, `job_id` a uint32 (bool rejected), `hashprice` numeric.
+  Extra fields are reported as drift.
+- **S2 freshness** — a valid-shaped share naming a job id the gateway does not
+  hold must be `400 {"error":"stale job"}`. Deterministic; does not need a block
+  to land. A second test handles real rotation and skips honestly when it does
+  not happen within the poll window.
+- **S3 happy path** — 200, `accepted` a bool, `hashrate_ghs` a non-negative
+  number. Acceptance itself skips when the pool rejected the share, because
+  pool state is not a contract violation.
+- **S4 rejections** — each of the four fields dropped in turn → exact
+  `{"error":"missing fields"}`; >512 bytes of *valid* JSON → `{"error":"invalid
+  body"}` (proves the size gate precedes the parser); non-JSON →
+  `{"error":"invalid json"}`; empty body; precedence (empty object is "missing
+  fields", not "stale job"); a JSON array must not 500.
+- **S5 replay** — one share submitted twice, byte for byte, with a credit
+  observable read in between. A precondition test proves the observable moves
+  for a *novel* share first, so "did not move on replay" cannot be satisfied by
+  a counter that never moves. Skips with an explicit reason when the target
+  exposes no observable.
+- **S6 ehash round trip** — TEMPLATE packs and unpacks, the 76-byte header is
+  little-endian Bitcoin order, one corrupted byte fails, truncation is refused,
+  a non-16-byte NONCE payload is refused, plus the published CRC16 check value
+  `"123456789" -> 0x29B1`. With `TOLLGATE_ESP32_SRC` it compiles the real
+  `ehash_relay.c` and asserts the Python port produces identical bytes, and
+  greps the C source for the error strings and the 512-byte cap so drift fails
+  offline.
+
+## What is NOT proven
+
+- **No real gateway was reached.** `10.185.47.1`, `10.192.45.1`, `10.74.63.1`
+  and `10.47.41.1` all refused `:2121` from this host. S1–S5 have passed only
+  against the stub. That is evidence the tests can pass and can fail — not
+  evidence that the firmware or the Go gateway conforms.
+- **S5 against real firmware** depends on an observable no target here exposed.
+  Skipped, loudly.
+- **The Go gateway routes do not exist yet.** `tollgate-module-basic-go` at
+  d90c2424 has no `/mining` handler; against that build S1–S5 skip rather than
+  fail, because a 404 on the route means "nothing to exercise", and the skip
+  reason names that possibility.
+
+## A design flaw found and fixed while testing
+
+The first version used a session-scoped job snapshot. Against a gateway that
+rotated a job between the GET and the POST it produced five false failures —
+correct behaviour reported as a defect. Fixed by `submit_fresh_share()`, which
+fetches then submits (what a miner does), retries a `stale job` answer, and
+fails loudly only if *every* attempt is stale. The `conformant` stub with
+`--rotate-every` caught it and is now a permanent self-check.
+
+## Files
+
+Created: `esp32/tests/mining_contract.py`, `test_mining_api.py`,
+`test_mining_contract_units.py`, `test_mining_suite_selfcheck.py`,
+`mock_mining_gateway.py`, `docs/mining-interop-scenarios.md`,
+`evidence/2026-11-30-mining-interop/offline.log`.
+Modified: `esp32/tests/conftest.py`, `esp32/pytest.ini`, `esp32/Makefile`,
+`REPORT.md` (this section appended).

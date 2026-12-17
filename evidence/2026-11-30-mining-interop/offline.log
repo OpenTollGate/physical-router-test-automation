@@ -1,0 +1,66 @@
+## offline: units + selfcheck, TOLLGATE_ESP32_SRC set
+current_level: None
+============================= test session starts ==============================
+platform linux -- Python 3.11.15, pytest-9.1.1, pluggy-1.7.0 -- /home/c08r4d0r/.hermes/hermes-agent/venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/c08r4d0r/worktrees/prta-mining-interop/esp32
+configfile: pytest.ini
+plugins: anyio-4.15.1, labgrid-26.0.1, timeout-2.4.0, asyncio-1.4.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collecting ... collected 29 items
+
+esp32/tests/test_mining_contract_units.py::test_crc16_matches_the_published_ccitt_check_value PASSED [  3%]
+esp32/tests/test_mining_contract_units.py::test_crc16_of_empty_input_is_the_init_value PASSED [  6%]
+esp32/tests/test_mining_contract_units.py::test_crc16_detects_a_single_flipped_bit PASSED [ 10%]
+esp32/tests/test_mining_contract_units.py::test_template_packet_round_trips_through_the_wire_format PASSED [ 13%]
+esp32/tests/test_mining_contract_units.py::test_the_76_byte_header_is_little_endian_bitcoin_order PASSED [ 17%]
+esp32/tests/test_mining_contract_units.py::test_nonce_packet_round_trips_and_keeps_the_nonce PASSED [ 20%]
+esp32/tests/test_mining_contract_units.py::test_payment_packet_is_a_distinct_type_on_the_same_framing PASSED [ 24%]
+esp32/tests/test_mining_contract_units.py::test_empty_payload_is_the_minimum_packet PASSED [ 27%]
+esp32/tests/test_mining_contract_units.py::test_a_single_corrupted_byte_fails_the_crc[0-allowed0] PASSED [ 31%]
+esp32/tests/test_mining_contract_units.py::test_a_single_corrupted_byte_fails_the_crc[1-allowed1] PASSED [ 34%]
+esp32/tests/test_mining_contract_units.py::test_a_single_corrupted_byte_fails_the_crc[3-allowed2] PASSED [ 37%]
+esp32/tests/test_mining_contract_units.py::test_a_single_corrupted_byte_fails_the_crc[8-allowed3] PASSED [ 41%]
+esp32/tests/test_mining_contract_units.py::test_a_single_corrupted_byte_fails_the_crc[9-allowed4] PASSED [ 44%]
+esp32/tests/test_mining_contract_units.py::test_a_single_corrupted_byte_fails_the_crc[40-allowed5] PASSED [ 48%]
+esp32/tests/test_mining_contract_units.py::test_a_single_corrupted_byte_fails_the_crc[84-allowed6] PASSED [ 51%]
+esp32/tests/test_mining_contract_units.py::test_a_corrupted_crc_trailer_itself_is_caught PASSED [ 55%]
+esp32/tests/test_mining_contract_units.py::test_truncation_is_refused_not_guessed PASSED [ 58%]
+esp32/tests/test_mining_contract_units.py::test_a_non_nonce_payload_is_not_a_share PASSED [ 62%]
+esp32/tests/test_mining_contract_units.py::test_an_unknown_message_type_cannot_be_packed PASSED [ 65%]
+esp32/tests/test_mining_contract_units.py::test_c_port_agrees_with_the_reference_implementation PASSED [ 68%]
+esp32/tests/test_mining_contract_units.py::test_the_api_source_still_uses_the_error_strings_this_contract_pins PASSED [ 72%]
+esp32/tests/test_mining_contract_units.py::test_the_api_source_still_caps_the_share_body_at_the_same_size PASSED [ 75%]
+esp32/tests/test_mining_contract_units.py::test_the_relay_header_still_describes_a_nine_byte_header_and_crc16 PASSED [ 79%]
+esp32/tests/test_mining_suite_selfcheck.py::test_a_conformant_gateway_passes_the_whole_suite PASSED [ 82%]
+esp32/tests/test_mining_suite_selfcheck.py::test_rotation_is_observed_and_the_stale_job_is_refused PASSED [ 86%]
+esp32/tests/test_mining_suite_selfcheck.py::test_a_replay_blind_gateway_fails_the_replay_scenario PASSED [ 89%]
+esp32/tests/test_mining_suite_selfcheck.py::test_a_stale_blind_gateway_fails_the_staleness_scenario PASSED [ 93%]
+esp32/tests/test_mining_suite_selfcheck.py::test_no_observable_makes_s5_skip_rather_than_pass PASSED [ 96%]
+esp32/tests/test_mining_suite_selfcheck.py::test_an_unreachable_target_skips_every_scenario[http://127.0.0.1:1] PASSED [100%]
+
+============================== 29 passed in 9.89s ==============================
+
+## mining marker, no TOLLGATE_MINING_BASE (target absent)
+============================= test session starts ==============================
+platform linux -- Python 3.11.15, pytest-9.1.1, pluggy-1.7.0
+rootdir: /home/c08r4d0r/worktrees/prta-mining-interop/esp32
+configfile: pytest.ini
+plugins: anyio-4.15.1, labgrid-26.0.1, timeout-2.4.0, asyncio-1.4.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 74 items / 28 deselected / 46 selected
+
+esp32/tests/test_mining_api.py sssssssssssssssss                         [ 36%]
+esp32/tests/test_mining_contract_units.py ...................ssss        [ 86%]
+esp32/tests/test_mining_suite_selfcheck.py ......                        [100%]
+
+
+========================================================================
+  MINING/EHASH: 21 test(s) did NOT run
+  Green here does not mean the mining API works. It means the
+  target was missing, unreachable, or exposed no observable:
+     17x  no mining target: set TOLLGATE_MINING_BASE=http://<host>:2121 (or TOLLGATE_SSH_HOST / ROUTER_IP). Nothing was exercised.
+      3x  TOLLGATE_ESP32_SRC not set. Set TOLLGATE_ESP32_SRC=/path/to/tollgate-esp32 to enable the source checks. Without it nothing was compared against the firmware.
+      1x  TOLLGATE_ESP32_SRC not set, so the Python port could not be compared with components/ehash_relay/src/ehash_relay.c. The port's own tests ran; this comparison did not.
+========================================================================
+================ 25 passed, 21 skipped, 28 deselected in 9.57s =================
