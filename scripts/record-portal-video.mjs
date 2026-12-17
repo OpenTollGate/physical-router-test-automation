@@ -1,7 +1,9 @@
 import { chromium } from '@playwright/test';
 import { createServer } from 'http';
 import { readFileSync, existsSync, statSync } from 'fs';
-import { join, extname, resolve } from 'path';
+import { join, extname, resolve, dirname } from 'path';
+import { fileURLToPath } from 'url';
+import { spawnSync } from 'child_process';
 
 // === Config ===
 const PORTAL_DIR = process.env.PORTAL_DIR || resolve(process.env.HOME, 'repos/tollgate-module-basic-go/packaging/files/tollgate-captive-portal-site');
@@ -125,6 +127,18 @@ async function recordVideo(viewport, label) {
 
   await ctx.close();
   await browser.close();
+  // Post-process only after capture; never change router/browser timings.
+  // Originals stay private in VIDEO_DIR. A failed renderer must be visible.
+  if (process.env.VIDEO_REVIEW !== '0') {
+    const raw = await page.video().path();
+    const renderer = join(dirname(fileURLToPath(import.meta.url)), 'video-review.py');
+    const review = spawnSync(process.env.PYTHON || 'python3', [renderer, raw,
+      '--out', `${raw}.review`], { encoding: 'utf8', timeout: 600000 });
+    if (review.error || review.status !== 0) {
+      console.error(`Review rendering failed; raw video retained: ${raw}`, review.error || review.stderr);
+      process.exitCode = 1;
+    } else console.log(review.stdout);
+  }
   return shots;
 }
 
