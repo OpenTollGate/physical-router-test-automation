@@ -17,7 +17,7 @@
 #   tg-v2-hw-8h.sh wait [ID]          blocks until it ends (≤ budget + 12 min), prints the digest, exits with its code
 #   tg-v2-hw-8h.sh go ID [K=V…]       run, then wait
 #   tg-v2-hw-8h.sh gap [MIN]          the window after an experiment in which the next may start (default 20 min)
-#   tg-v2-hw-8h.sh status | abort | digest [ID] | evidence | close [now]
+#   tg-v2-hw-8h.sh status | abort | digest [ID] | evidence | close
 #
 # The safety chain is the plan's §3, unchanged: the nodes' leases (20 min without a contact and a node
 # puts itself back; 9.5 h cap), the keepers (a contact every 300 s while this runner's heartbeat is at
@@ -482,8 +482,8 @@ cmd_close() {
     echo "radio: no lease (phase $ph): nothing to revert"
   fi
   # the portal: t1's teardown takes the evidence, then ends the lease (revert, record fetched, purged)
-  # and removes the packages. `now` is after the closing drill, when the portal has already put itself
-  # back: the same teardown, with nothing left to revert.
+  # and removes the packages. After the closing drill (E16) the portal has already put itself back:
+  # the same teardown, with nothing left to revert.
   bash "$HW8_W" "$GW" keeper stop 8hportal </dev/null
   if long "close" env EVIDENCE="$HW8_RUN/stage" CLIENT_MODE=ns bash "$T1" teardown > "$HW8_RUN/close.log" 2>&1; then echo "portal: teardown done"
   else echo "WARN portal: teardown ended with an error (see $HW8_RUN/close.log)"; fi

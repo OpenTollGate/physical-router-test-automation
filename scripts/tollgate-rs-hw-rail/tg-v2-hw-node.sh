@@ -12,6 +12,7 @@
 #                                                  every SECONDS (default 300) until the node reverted
 #   tg-v2-hw-node.sh NODE keeper stop|status TAG
 #   tg-v2-hw-node.sh NODE fetch DIR               copy the node's lease record into DIR
+#   tg-v2-hw-node.sh NODE readback 'shell command'  by plain ssh, no contact — refused while a lease is armed
 # Env: TGN_SSH (extra ssh options), TGN_TO (per-ssh timeout s, 60), TGN_INT (keeper interval s, 300).
 set -u
 SELF=$(readlink -f "${BASH_SOURCE[0]}")
@@ -127,5 +128,6 @@ case "${1:-}" in
   keeper) shift; keeper "$@";;
   keeper-loop) shift; keeper-loop "$@";;
   fetch) shift; [ $# -eq 1 ] || die "fetch DIR"; fetch "$1";;
+  readback) shift; [ $# -eq 1 ] || die "readback 'command'"; nssh "if [ -e $D/armed ]; then echo \"readback[$node]: the node still carries a lease (phase \$(cat $D/phase 2>/dev/null)): its commands go through run\" >&2; exit 3; fi; $1";;
   *) sed -n '2,/^set -u/p' "$SELF" | sed '$d'; exit 2;;
 esac

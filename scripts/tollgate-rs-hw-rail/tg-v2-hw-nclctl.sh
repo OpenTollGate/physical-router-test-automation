@@ -176,6 +176,14 @@ wallet:
   unit: "byte"
 EOF
     TGN_TO=60 run "chmod +x $NB/start.sh $NB/stop.sh; sh -n $NB/start.sh && sh -n $NB/stop.sh && ls -la $NB | tr -s ' ' | cut -d' ' -f5,9 | tr '\n' ';'"
+    # The payload leaves two traces outside its directory. stop.sh's last lines remove them on a stop; a
+    # revert of the lease does not run stop.sh: an undo step of the lease removes them there (B5, E16).
+    bash "$W" "$NODE" add payload-traces <<'EOF' >/dev/null 2>&1 || echo "push: the traces' undo step was not registered: a revert would leave /run/tollgate-prta-hw-node-buyer and the budgets file"
+#!/bin/sh
+rm -rf /run/tollgate-prta-hw-node-buyer
+rm -f /var/lib/tollgate/budgets-prta-hw-node-buyer.json; rmdir /var/lib/tollgate 2>/dev/null
+exit 0
+EOF
     ;;
   start)   run "sh $NB/start.sh ${2:-2000000}" ;;
   stop)    run "sh $NB/stop.sh" ;;

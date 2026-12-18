@@ -6,7 +6,9 @@ or catches too late:
 - every experiment (tg-v2-hw-8h-<ID>.sh) carries its BUDGET and EXPECT headers, parses, is executable,
   and ends in the library's verdict (hw8_done) or hands over to the harness that does;
 - no check is a tautology: `hw8_bool NAME 1 false` passes whatever happened (it hid two "not measured"
-  branches until a rehearsal showed them as PASS);
+  branches until a rehearsal showed them as PASS); and a boolean row is given a status — `hw8_bool`
+  reads its second argument as an exit status, so a `true`/`false` computed for it FAILs the row
+  whatever happened (E16's second rehearsal showed two such rows);
 - no per-unit value is committed: no RFC 1918 address, no MAC outside the locally administered
   `02:00:00` block the harness makes up — and, on a lab host (where the gitignored .env.local
   exists), none of that lab's own values or labels in any file git would take;
@@ -33,6 +35,10 @@ EXPERIMENT = re.compile(r"tg-v2-hw-8h-([A-Z][0-9]+)\.sh$")
 # (`hw8_bool NAME 1 false` passes whatever happened; it hid two "not measured" branches until a
 # rehearsal showed them as PASS). A variable status may still want false (a property phrased negatively).
 HW8_BOOL = re.compile(r'hw8_bool\s+(?:"[^"]*"|\S+)\s+([0-9]+)\s+(true|false)')
+# the same call's second argument: what hw8_bool compares with 0, so a number or a variable — never
+# `$(… && echo true || echo false)`, never the word true (both read as false: the row FAILs whatever happened)
+HW8_STATUS = re.compile(r'hw8_bool\s+(?:"[^"]*"|\S+)\s+("[^"]*"|\S+)')
+A_STATUS = re.compile(r'^(?:[0-9]+|\$\{?\w+\}?|\$\?)$')
 RFC1918 = re.compile(r"\b(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+\b")
 MAC = re.compile(r"\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b")
 # what a rehearsal or a digest shows of a lab: the addresses of the bench leg, the controller's
@@ -123,6 +129,19 @@ def test_no_check_is_a_tautology():
                 if match.group(2) != "true":
                     bad.append(f"{path.name}:{lineno}: {line.strip()[:90]}")
     assert not bad, "a check whose record is not its name:\n" + "\n".join(bad)
+
+
+def test_a_boolean_row_is_given_a_status():
+    """hw8_bool NAME STATUS true|false turns its second argument with 0 into true. A verdict passed there
+    instead of a status is never 0: the row FAILs whatever happened — the record rows of E16's second
+    rehearsal (its fix is hw8_sanity with a count: the rail's own fetch, not the node, is in doubt)."""
+    bad = []
+    for path in sorted(RAIL.glob("tg-v2-hw-8h-*.sh")):
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            for match in HW8_STATUS.finditer(line):
+                if not A_STATUS.match(match.group(1).strip('"')):
+                    bad.append(f"{path.name}:{lineno}: {match.group(1)[:60]}")
+    assert not bad, "hw8_bool's second argument is not a status:\n" + "\n".join(bad)
 
 
 def test_shell_scripts_parse_once_rendered():
@@ -318,3 +337,69 @@ def test_e17_runs_the_suite_on_b1_alone():
     assert text.index("hw8_buy b1") < text.index(alone) < text.index('bash "$S"')
     assert text.index(alone) < text.index("hw8_setup_fail \"the gateway still holds a session of")
     assert 'STRANGER_WAIT="$WAIT"' in text and "V2|V5) WAIT=${HW8_E17_STRANGER_WAIT-125}" in text
+
+
+def rendered_lib(tmp_path) -> Path:
+    """The library as the install renders it (synthetic values), in a file a script can source."""
+    install = load_install()
+    values = install.check(None)
+    rendered = {path: rel for path, rel in install.templates()}
+    lib = RAIL / "tg-v2-hw-8h-lib.sh"
+    path = tmp_path / "lib.sh"
+    path.write_text(install.render(lib.read_text(), values, rendered.get(lib, "tg-v2-hw-8h-lib.sh")))
+    return path
+
+
+def test_e16_waits_for_the_leases_end_only_when_asked(tmp_path):
+    """hw8_sleep stops on a lease that is no longer ARMED — every experiment but the closing drill: E16
+    asks for the opposite (HW8_LEASE_END=1), the lease's end is what it waits for, and REVERTING is
+    still "not ended". The library is run, not read: a stub stands in for the node's lease."""
+    lib = rendered_lib(tmp_path)
+    stub = tmp_path / "node.sh"   # the portal's lease: ARMED for two reads, REVERTED from the third
+    stub.write_text('#!/usr/bin/env bash\nf=$(dirname "$0")/calls; n=$(cat "$f" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$f"\n'
+                    'if [ "$n" -lt 3 ]; then echo "phase: ARMED"; else echo "phase: REVERTED"; fi\n')
+    stub.chmod(0o755)
+    calls = tmp_path / "calls"
+    script = tmp_path / "run.sh"
+    script.write_text('set -uo pipefail\n. "$1"\nHW8_W=$2; GW=gw; HW8_EXP=$3; HW8_RUN=$3; HW8_RAW=$3/raw; HW8_NANOM=0; mkdir -p "$HW8_RAW"\nHW8_LEASE_POLL=1\n'
+                      f'rm -f "{calls}"\nHW8_LEASE_END=1 hw8_sleep 6; echo "end rc=$? phase=${{HW8_LEASE_ENDED:-none}}"\n'
+                      f'rm -f "{calls}"; HW8_LEASE_ENDED=; HW8_LEASE_LOST=\nhw8_sleep 6; echo "plain rc=$? lost=${{HW8_LEASE_LOST:-no}}"\n')
+    out = subprocess.run(["bash", str(script), str(lib), str(stub), str(tmp_path)], capture_output=True, text=True, timeout=90)
+    assert out.returncode == 0, out.stderr
+    assert "end rc=0 phase=REVERTED" in out.stdout, out.stdout + out.stderr
+    assert "plain rc=1 lost=1" in out.stdout, out.stdout + out.stderr
+
+
+def test_e16_touches_the_portal_not_after_its_keeper_stops():
+    """E16's order is the drill: what contacts the portal — the radio payer's start, the marks — comes
+    before its keeper stops; the wait reads the lease only; the radio payer is read by plain ssh only
+    once its lease is purged (before that the read-back is refused: an armed node is touched through
+    its lease)."""
+    text = (RAIL / "tg-v2-hw-8h-E16.sh").read_text()
+    stop = text.index("keeper stop 8hportal")
+    assert text.index("hw8_rstart") < text.index("hw8_begin") < stop
+    assert stop < text.index('HW8_LEASE_END=1 hw8_sleep "$WAIT"') < text.index("hw8_done")
+    assert text.index('"$RADIO" purge') < text.index('hw8_readback "$RADIO"')
+    assert "gwr " not in text[stop:] and "gsnap" not in text[stop:] and "gwait" not in text[stop:]
+
+
+def test_the_radio_payers_traces_go_with_a_revert():
+    """The radio payer's payload leaves two traces outside its directory; stop.sh removes them on a
+    stop, a revert of the lease never runs stop.sh (B5's path). The push registers the undo step."""
+    text = (RAIL / "tg-v2-hw-nclctl.sh").read_text()
+    assert text.count('add payload-traces') == 1
+    assert "rm -rf /run/tollgate-prta-hw-node-buyer" in text and "rm -f /var/lib/tollgate/budgets-prta-hw-node-buyer.json" in text
+
+
+def test_a_leases_status_counts_its_payload_processes(tmp_path):
+    """The lease's status names the payload processes between `payload processes:` and `payload dir:`.
+    E16's first rehearsal read 0 for five: one pattern whose bracket held the space (`[0-9 ][0-9]*` right
+    after ` *`) is a match glibc's matcher silently misses on two pids or more."""
+    five = "payload processes: 1462 1464 1466 1480 1532    payload dir: present   undo steps: 1"
+    none = "payload processes:    payload dir: absent   undo steps: 1"
+    script = tmp_path / "count.sh"
+    script.write_text('set -uo pipefail\n. "$1"\n'
+                      f'echo "five=$(hw8_paypids <<<"{five}")"\necho "none=$(hw8_paypids <<<"{none}")"\n')
+    out = subprocess.run(["bash", str(script), str(rendered_lib(tmp_path))], capture_output=True, text=True, timeout=90)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.split() == ["five=5", "none=0"], out.stdout + out.stderr

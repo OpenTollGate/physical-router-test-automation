@@ -19,6 +19,8 @@
 #             hw8_done [END_PREFIX]                  the verdict; the exit code is the experiment's
 # Gateway     gwr 'command' [TIMEOUT]  (`gwr sh 120 <<'EOF'` for a script; its output; exit 3: the lease is gone)
 #             gcap VAR 'command' [TIMEOUT], gwphase, gsnap, gpeer ID FIELD, gwait ID FIELD VALUE [TIMEOUT] [GAP], gwload
+#             hw8_readback [NODE] 'command' [TIMEOUT]   a plain ssh, no contact — only for a node without a lease
+#             hw8_paypids < status                       how many payload processes a lease's status names
 #             hw8_gwsample_push, hw8_gwsample_start NAME [HZ] [K_EVERY], hw8_gwsample_stop NAME
 #             hw8_mark PREFIX [ID…], hw8_heavy, hw8_meshping LABEL, hw8_meshpeers NAME, hw8_meshloop SECS [EVERY]
 # Wire payers hw8_buy ID DEMAND, hw8_holdings ID, hw8_rx|tx ID, hw8_pull NAME ID SECS,
@@ -33,7 +35,9 @@
 #      wallet), HW8_MESHIF (the portal's mesh interface), HW8_RADIO_BIN (bin-mipsel or a variant's),
 #      B_WINDOW_MS B_LEAD_MS B_RESERVE B_BUDGET (the radio payer's `buying:` block, read by its push),
 #      HW8_KH (the mesh nodes' known_hosts file), PLACE (the labgrid place), HW8_KEEP (keeper interval s),
-#      HW8_LEASE_POLL (30 s: how often hw8_sleep looks at the lease; the selftest shortens it).
+#      HW8_LEASE_POLL (30 s: how often hw8_sleep looks at the lease; the selftest shortens it),
+#      HW8_LEASE_END=1 (hw8_sleep waits for the lease's end — reverted, failed or gone — instead of
+#      stopping on it: the closing drill, E16; it sets HW8_LEASE_ENDED).
 # The pure half — keys, parsers, the money line — is tg-v2-hw-8h-lib.py (`py COMMAND`).
 
 R=${TG_HW_HOME:-/tmp/opencode}
@@ -94,6 +98,20 @@ gwphase() {  # [NODE]: a lease phase by a contact-free read (no touch): ARMED, R
   local p
   p=$(bash "$HW8_W" "${1:-$GW}" status 2>/dev/null </dev/null | awk '/^phase:/{print $2; exit}')
   case "${p:-}" in ''|not) echo none;; *) echo "$p";; esac
+}
+
+hw8_readback() {  # [NODE] 'command' [TIMEOUT=60]: a plain ssh, no contact — the one read that is none, for a node
+  hw8_beat        # whose lease is purged (refused while one is armed: an armed node is touched through its lease)
+  local out rc
+  out=$(TGN_TO="${3:-60}" bash "$HW8_W" "${1:-$GW}" readback "$2" 2>&1 </dev/null); rc=$?
+  printf '%s\n' "$out"
+  return "$rc"
+}
+
+hw8_paypids() {  # a lease's status text on stdin → how many payload processes it names (0 when none)
+  # Two plain cuts: one pattern whose bracket holds the space (`[0-9 ][0-9]*` right after ` *`) is a match
+  # glibc's matcher silently misses on a line of two pids or more (E16's first rehearsal read 0 for five).
+  sed -n 's/^payload processes: *//p' | sed 's/ *payload dir:.*//' | wc -w
 }
 
 gsnap() { gwr 'socat -t 2 - UNIX-CONNECT:/tmp/tg-v2/run/control.sock 2>/dev/null' 30 </dev/null; }
@@ -488,6 +506,14 @@ hw8_sleep() {  # N seconds, one at a time: stops on the runner's stop file, a si
       # answer is not a lost lease — three in a row are; a node without a lease says so.
       n=0; out=$(bash "$HW8_W" "$GW" status 2>&1 </dev/null); rc=$?
       ph=$(awk '/^phase:/{print $2; exit}' <<<"$out")
+      if [ "${HW8_LEASE_END:-0}" = 1 ]; then   # the closing drill (E16): the lease's end is what is waited for
+        case "$ph" in
+          ARMED|SETTING_UP|REVERTING) miss=0 ;;
+          '') miss=$((miss + 1)); [ $miss -ne 3 ] || hw8_anomaly "lease: the portal did not answer its lease three times in a row (the drill waits on)" ;;
+          *) [ -n "${HW8_LEASE_ENDED:-}" ] || hw8_note "lease: the portal's lease reads phase $ph at +$(( SECONDS - ${HW8_LEASE_T0:-$SECONDS} )) s of the wait"
+             HW8_LEASE_ENDED=$ph; return 0 ;;
+        esac
+      else
       case "$ph" in
         ARMED|SETTING_UP) miss=0 ;;
         '') if [ "$rc" -eq 255 ]; then
@@ -496,6 +522,7 @@ hw8_sleep() {  # N seconds, one at a time: stops on the runner's stop file, a si
         not) HW8_LEASE_LOST=1; hw8_anomaly "lease: the portal has no lease any more"; return 1 ;;
         *) HW8_LEASE_LOST=1; hw8_anomaly "lease: the portal's lease is in phase $ph"; return 1 ;;
       esac
+      fi
     fi
     sleep 1
   done
@@ -629,7 +656,7 @@ hw8_exp_init() {  # the first call of every experiment (after the library is sou
   mkdir -p "$HW8_RAW" "$HW8_MARKS"
   HW8_T0=$SECONDS; HW8_START=$(date +%s)
   HW8_NPASS=0; HW8_NFAIL=0; HW8_NSAN=0; HW8_NANOM=0; HW8_RESULTS=()
-  HW8_LEASE_LOST=; HW8_BEGUN=; HW8_ENDED=; HW8_RSTARTED=; HW8_CLEANED=; HW8_VERDICT=; HW8_CONCLUSION=${HW8_CONCLUSION:-}
+  HW8_LEASE_LOST=; HW8_LEASE_ENDED=; HW8_BEGUN=; HW8_ENDED=; HW8_RSTARTED=; HW8_CLEANED=; HW8_VERDICT=; HW8_CONCLUSION=${HW8_CONCLUSION:-}
   HW8_STARTED=(); HW8_JOBS=()
   cp "$HW8_RUN/variant" "$HW8_EXP/variant.txt" 2>/dev/null || echo unknown > "$HW8_EXP/variant.txt"
   (cd "$(dirname "$(readlink -f "$0")")" 2>/dev/null && md5sum tg-v2-hw-* 2>/dev/null) > "$HW8_EXP/scripts.md5"

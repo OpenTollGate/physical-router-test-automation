@@ -53,7 +53,7 @@ TG_HW_HOME=/tmp/opencode /tmp/opencode/tg-v2-hw-8h.sh init session-1      # evid
 /tmp/opencode/tg-v2-hw-8h.sh radio lease && /tmp/opencode/tg-v2-hw-8h.sh radio push && /tmp/opencode/tg-v2-hw-8h.sh radio wallet
 /tmp/opencode/tg-v2-hw-8h.sh go E0            # run + wait: prints the DIGEST, exits with the experiment's code
 /tmp/opencode/tg-v2-hw-8h.sh swap v3 && /tmp/opencode/tg-v2-hw-8h.sh go E8
-/tmp/opencode/tg-v2-hw-8h.sh close now        # teardown: every node put back, the lease record purged
+/tmp/opencode/tg-v2-hw-8h.sh close            # teardown: every node put back, the lease records purged, the evidence copied
 ```
 
 Exit codes of `wait`/`go`: 0 PASS, 1 FAIL, 2 ABORTED (a signal, `abort`, a lease gone), 3 SETUP (a
@@ -90,7 +90,7 @@ plan v2 predicts, not a measured result.**
 | E14 | 20 | V0 | the session's workload as a soak — a continuous download, a 30 s on / 30 s off rhythm, an idle reservation, the radio payer: a sample every 10 s, mesh latency, how often a paying download sits at the floor and what is charged for nothing | yes |
 | E17 | 15 | V5 | T0's suite (`tg-v2-hw-checks.sh`, 59 rows) with b1 as its buyer and b1's session the gateway's only one: every row that passed on master passes, section 7 in the parked mode | yes |
 | E15 | 60 | V5 | E14's workload for an hour, with a node restart at 20 min and 30 s absences at 40 and 50 min: floor ≈ 0, nothing delivered to an address while its payer is away, the budget across the restart | yes |
-| E16 | 25 | — | the self-revert drill: keepers stopped, the portal puts itself back within 20 min | planned |
+| E16 | 25 | — | the closing drill: its keeper stopped and nothing touching it, the portal puts itself back by a deadman at its lease's end, neither earlier nor much later; inside the wait B5 on the radio payer — reverted by hand, purged, read back by plain ssh against the preflight | yes |
 
 Reading E14's and E15's numbers: the analyzer (`tg-v2-hw-8h-e14-an.py`) reads the gateway's line per
 payer and second (`link peer=… shaped=… up=…`; `up` is what the gateway **offered** the payer that
@@ -182,6 +182,13 @@ physics:
   its snapshot says `active` for a stopped buyer and shows no renewal — and its reserved-rate row, which
   compares numbers (the rail's b1 sits in the class the rail gives a demand of 2,500,000: 3,125,000).
   E17's own four rows pass (b1 alone on the gateway; the suite ran through the rail's controllers).
+- E16's rehearsal (48 passed, 3 failed; a 150 s lease and 3 s reads stand in for the session's 20 min
+  and 10 s): the three are the `/etc/config` rows — a stand-in has no `/etc/config`, so the revert's
+  own check of it is missing from its verdict and the read-back counts 0 files (on a node the check is
+  there and the count is the preflight's). The drill itself is the real one: the portal reverted itself
+  156 s after its keeper stopped, by a deadman, its undo steps in reverse order; B5 on the radio payer
+  ended 8 s after the stop — `VERDICT OK`, purged, and the read-back by plain ssh found no lease, no
+  payload, no payload process.
 
 A rehearsal that ends FAIL with only such lines is the expected stand-in result; the unit test
 `tests/unit/test_tg_v2_hw_rail.py` keeps the static guards (headers, executables, privacy, placeholders).

@@ -123,7 +123,7 @@ judge() {  # MODE: the analyzer's numbers into checks
     fast=${V[${p}_fast_seconds]:-}; need=""
     case "${V[gw_down_seconds]:-x}" in *[!0-9.]*) ;; *) need=$(awk -v c="$c" -v s="${V[gw_down_seconds]}" 'BEGIN { printf "%.0f", 0.3 * c * s }');; esac
     if [ "$p" = r ] && ! atleast "${fast:-x}" 0.5 && [ -n "${V[gw_unenforced_from_at]:-}" ] && atleast "${V[${p}_down_bytes]:-x}" "${need:-x}"; then
-      hw8_bool "$m: r is carried with no rule while the gateway has none (it moves at least 0.3 times its class then; the radio itself does not take it past 1.5 times)" true true
+      hw8_bool "$m: r is carried with no rule while the gateway has none (it moves at least 0.3 times its class then; the radio itself does not take it past 1.5 times)" 1 true
     else
       hw8_range "$m: $p is not held after the crash (seconds faster than 1.5 times its class: at wire speed; on the radio at radio speed)" "${fast:-x}" 0.5 15
       [ "$p" = r ] || hw8_range "$m: $p's rate while it is not held is at least twice its class" "$(over "${V[${p}_fast_rate_max]:-}" "$c")" 2 100000
