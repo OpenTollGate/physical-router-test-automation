@@ -184,3 +184,28 @@ def test_the_labs_own_values_stay_in_the_ignored_env():
         text = path.read_text(errors="replace")
         bad += [f"{path.relative_to(RAIL)}: {key}" for key, value in values.items() if value in text]
     assert not bad, "\n".join(bad)
+
+
+def load_lib():
+    spec = importlib.util.spec_from_file_location("tg_v2_hw_rail_lib", RAIL / "tg-v2-hw-8h-lib.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_meshping_reads_the_portal_and_the_controller():
+    """A block of echoes as the portal's BusyBox ping prints it and as the controller's iputils prints
+    it for a station (B3's path through the class): both must give their line, never nothing."""
+    lib = load_lib()
+    busybox = "B:1700000000 idle\n64 bytes from 192.0.2.20: icmp_seq=1 ttl=63 time=0.044 ms\n" \
+              "64 bytes from 192.0.2.20: icmp_seq=2 ttl=63 time=0.135 ms\n" \
+              "20 packets transmitted, 2 packets received, 90% packet loss\n"
+    iputils = "B:1700000020 idle\n64 bytes from 192.0.2.20: icmp_seq=1 ttl=63 time=280.044 ms\n" \
+              "64 bytes from 192.0.2.20: icmp_seq=2 ttl=63 time=300.135 ms\n" \
+              "20 packets transmitted, 2 received, 90% packet loss, time 19496ms\nrtt min/avg/max/mdev = 280.044/290.089/300.135/10.045 ms\n"
+    # the quantile is the reply at int(q x n): with two replies every quantile is the second
+    want = [("1700000000 idle", 20, 2, 90.0, 0.135, 0.135, 0.135), ("1700000020 idle", 20, 2, 90.0, 300.135, 300.135, 300.135)]
+    assert lib.meshping(busybox + iputils) == want
+    lost = lib.meshping("B:1700000040 lost\n20 packets transmitted, 0 received, 100% packet loss\n")
+    assert lost[0][:4] == ("1700000040 lost", 20, 0, 100.0)

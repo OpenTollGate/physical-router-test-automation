@@ -86,7 +86,7 @@ plan v2 predicts, not a measured result.**
 | E8 | 16 | V3 | charged what its class delivered: no budget window runs out, ≈ 0 % at the floor (finding 6) | yes |
 | E9 | 12 | V4 | pings under load and at the floor; the old flow after a restart (findings 7, 10) | yes |
 | B2 | 18 | V5 | E7 on the radio payer | yes (through E5) |
-| B3 | 15 | V0 → V5 | mesh latency idle and under load | planned |
+| B3 | 15 | V0 → V5 | the radio payer's mesh latency idle and under load, on both paths, on V0 and on V5 (findings 7, 10) | yes |
 | E14 | 20 | V0 | the session's workload as a soak: samples, mesh latency | planned |
 | E17 | 12 | V5 | `tg-v2-hw-checks.sh`: the same pass set as master | planned |
 | E15 | 60 | V5 | E14's workload with events at 20, 40 and 50 min | planned |
@@ -148,7 +148,13 @@ physics:
 - x5's and x7's pings leave by the host's own address on the leg (`TG_HW_CONTROLLER` on the bench):
   the stand-in host has none by default. A rehearsal adds one, and the scripts route the payer's
   replies to that address through the portal while the pings run; without it every row reads
-  `0 - - -`.
+  `0 - - -`;
+- a stand-in's idle pings are quicker than a radio's: B3's idle rows carry a plausibility bound of
+  0.1 ms (the bench's idle p95 is 3.58 ms) and FAIL on stand-ins (0.08 ms on the class path, 0.05 ms
+  on the mesh path), and the pfifo leaf stays in both states whatever the variant, so "V5 ÷ V0" reads
+  ≈ 1 and the loaded class path ≈ 197 ms (B3's rehearsal: 17 passed, 4 failed; the fixture's classes
+  are the rehearsal's `FIX` demands × 5/4 and its snapshot is static, so a rehearsal of B3 names the
+  radio payer's demand in `FIX`).
 
 A rehearsal that ends FAIL with only such lines is the expected stand-in result; the unit test
 `tests/unit/test_tg_v2_hw_rail.py` keeps the static guards (headers, executables, privacy, placeholders).

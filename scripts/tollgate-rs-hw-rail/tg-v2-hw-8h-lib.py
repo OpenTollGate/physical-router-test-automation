@@ -772,7 +772,9 @@ def node_count(text: str) -> dict[str, str]:
 # ---------------------------------------------------------------- mesh
 
 _PING_REPLY = re.compile(r"seq=(\d+).*time=([0-9.]+) ms")
-_PING_SUMMARY = re.compile(r"(\d+) packets transmitted, (\d+) packets received(?:, ([0-9.]+)% packet loss)?")
+# BusyBox (the portal): `20 packets transmitted, 20 packets received, 0% packet loss`; iputils (a station
+# on the controller): `20 packets transmitted, 20 received, 0% packet loss, time 19496ms`
+_PING_SUMMARY = re.compile(r"(\d+) packets transmitted, (\d+)(?: packets)? received(?:, ([0-9.]+)% packet loss)?")
 
 
 def _quant(times: list[float], q: float) -> float:
