@@ -295,3 +295,26 @@ def test_e14_duty_leaves_the_away_seconds_out(tmp_path):
     plain = numbers("".join(f"{line}\n" for line in whole + [failed]))
     assert plain["r_duty"] == "1.1250" and plain["r_rate_Bps"] == 733_333 and "r_away_in_pulls_s" not in plain
     assert plain["r_pull_rate_over_class_min"] == "0.1600" and plain["r_received_B"] == stamped["r_received_B"]
+
+
+def test_the_check_suite_finds_its_controllers_in_the_work_directory():
+    """T0's suite reaches the gateway and the buyer through the rail's controllers beside itself (the work
+    directory, TG_HW_HOME). A hard-coded /tmp/opencode would reach past a rehearsal's stand-ins — into the
+    real install's controller, with the lab's own gateway address in it."""
+    text = (RAIL / "tg-v2-hw-checks.sh").read_text()
+    assert "R=${TG_HW_HOME:-/tmp/opencode}" in text
+    assert "G=$R/tg-v2-hw-gwctl.sh" in text and "C=$R/tg-v2-hw-clctl.sh" in text
+    assert "/tmp/opencode/" not in text
+
+
+def test_e17_runs_the_suite_on_b1_alone():
+    """E17 runs the suite from its own work directory, and only once b1's session is the gateway's only
+    one: the suite reads the gateway's FIRST peer, so a second payer on the gateway would turn every
+    gateway row into a reading of someone else."""
+    text = (RAIL / "tg-v2-hw-8h-E17.sh").read_text()
+    assert "S=$R/tg-v2-hw-checks.sh" in text
+    alone = "b1's session is the gateway's only one (the suite reads the gateway's first peer)"
+    assert text.count(alone) == 1
+    assert text.index("hw8_buy b1") < text.index(alone) < text.index('bash "$S"')
+    assert text.index(alone) < text.index("hw8_setup_fail \"the gateway still holds a session of")
+    assert 'STRANGER_WAIT="$WAIT"' in text and "V2|V5) WAIT=${HW8_E17_STRANGER_WAIT-125}" in text

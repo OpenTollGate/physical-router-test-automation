@@ -88,7 +88,7 @@ plan v2 predicts, not a measured result.**
 | B2 | 18 | V5 | E7 on the radio payer | yes (through E5) |
 | B3 | 15 | V0 → V5 | the radio payer's mesh latency idle and under load, on both paths, on V0 and on V5 (findings 7, 10) | yes |
 | E14 | 20 | V0 | the session's workload as a soak — a continuous download, a 30 s on / 30 s off rhythm, an idle reservation, the radio payer: a sample every 10 s, mesh latency, how often a paying download sits at the floor and what is charged for nothing | yes |
-| E17 | 12 | V5 | `tg-v2-hw-checks.sh`: the same pass set as master | planned |
+| E17 | 15 | V5 | T0's suite (`tg-v2-hw-checks.sh`, 59 rows) with b1 as its buyer and b1's session the gateway's only one: every row that passed on master passes, section 7 in the parked mode | yes |
 | E15 | 60 | V5 | E14's workload for an hour, with a node restart at 20 min and 30 s absences at 40 and 50 min: floor ≈ 0, nothing delivered to an address while its payer is away, the budget across the restart | yes |
 | E16 | 25 | — | the self-revert drill: keepers stopped, the portal puts itself back within 20 min | planned |
 
@@ -177,5 +177,11 @@ physics:
   one: its budget reads 3,000,000 B before and after, its held tokens untouched. R's duty reads 0.958
   with 32 s away, 31 of them inside download seconds — a pull line's `end=` lets the analyzer leave an
   away event's seconds out of the duty (E15's first rehearsal read 1.08);
+- E17's rehearsal (49 passed, 14 failed): the 14 are the suite's rows that read the stand-in gateway's
+  own state — its `to_payer` and uplink counters stay 0, it never parks a lapsed or an unpaid session,
+  its snapshot says `active` for a stopped buyer and shows no renewal — and its reserved-rate row, which
+  compares numbers (the rail's b1 sits in the class the rail gives a demand of 2,500,000: 3,125,000).
+  E17's own four rows pass (b1 alone on the gateway; the suite ran through the rail's controllers).
+
 A rehearsal that ends FAIL with only such lines is the expected stand-in result; the unit test
 `tests/unit/test_tg_v2_hw_rail.py` keeps the static guards (headers, executables, privacy, placeholders).

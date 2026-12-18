@@ -2,6 +2,9 @@
 # Runs ON ai-legion with the gateway (@@PORTAL_NAME@@), the buyer (namespace tg-v2-buyer) and the
 # origin up. The rust-v2 checks on real silicon (plan tier T0), one PASS/FAIL line each.
 #
+# The gateway is read through its FIRST peer: one paying session at a time (tg-v2-hw-8h-E17.sh, which
+# runs this suite in the 8-hour session, sees to it that b1's is the only one).
+#
 # Mirrors tollgate-rs testing/purchase and testing/forwarding against the portal's real kernel
 # forwarding path. Exit status is nonzero when any check failed.
 #
@@ -9,9 +12,14 @@
 #   MINFLOW  the gateway's access.minimum_flow.bytes_per_second; 0 when the
 #            gateway has no floor (what sections 4 and 5 expect of a session
 #            that is not paying: carried slowly, or dropped)
+#   STRANGER_WAIT  seconds before section 7 expects a stopped client's address to be a
+#            stranger's: 0 (at once) on master; 125 or more on a gateway that parks a
+#            departed payer (the address stays shut for 120 s — plan v2 §4a), whose
+#            section 7 then reads the park itself
 set -u
-G=/tmp/opencode/tg-v2-hw-gwctl.sh
-C=/tmp/opencode/tg-v2-hw-clctl.sh
+R=${TG_HW_HOME:-/tmp/opencode}   # TG_HW_HOME: the rehearsal keeps its stacks under another directory
+G=$R/tg-v2-hw-gwctl.sh
+C=$R/tg-v2-hw-clctl.sh
 DEMAND="${DEMAND:-2000000}"      # what the buyer wants, bytes a second
 RESERVED="${RESERVED:-2500000}"  # demand plus the default 25% headroom
 MINFLOW="${MINFLOW:-4096}"       # the gateway's access.minimum_flow.bytes_per_second
@@ -20,6 +28,7 @@ GWIP="${GWIP:-@@GW@@}"
 ORIGIN="${ORIGIN:-http://192.0.2.10:8080/blob}"
 HOSTLEG="${HOSTLEG:-@@HOSTLEG@@}"
 SECTIONS="${1:-1 2 3 4 5 6 7 8}"
+STRANGER_WAIT="${STRANGER_WAIT:-0}"
 
 pass=0; fail=0
 ok()  { echo "PASS: $*"; pass=$((pass+1)); }
@@ -201,7 +210,19 @@ case "$n" in
   $C stop >/dev/null 2>&1
   i=0; while [ $i -lt 60 ]; do [ -z "$(gpeer access)" ] && break; sleep 1; i=$((i+1)); done
   eq "gateway forgot the peer after the client stopped (${i}s)" "" "$(gpeer access)"
-  in_set known; [ $? -eq 0 ] && bad "stopped client still in the known set" || ok "stopped client no longer known"
+  in_set allowed; ina=$?
+  in_set known; ink=$?
+  if [ "$STRANGER_WAIT" -gt 0 ]; then
+    # A gateway that parks (plan v2 §4a): out of the allowed set at once, still known for the park's
+    # while (the gate drops for it), a stranger's again after it.
+    want "parked client out of the allowed set" "$(( 1 - ina ))"
+    if [ "$ink" -eq 0 ]; then ok "parked client still known (parked, not forgotten)"; else bad "parked client already forgotten"; fi
+    echo "  waiting ${STRANGER_WAIT}s: the park over, the address is a stranger's again"
+    i=0; while [ $i -lt "$STRANGER_WAIT" ]; do sleep 1; i=$((i+1)); done
+    if in_set known; then bad "after the park the address is still known"; else ok "after the park the client is no longer known"; fi
+  else
+    if [ "$ink" -eq 0 ]; then bad "stopped client still in the known set"; else ok "stopped client no longer known"; fi
+  fi
   $G nft 2>/dev/null | grep -q "chain forward"; want "gateway still has its forward chain (the node is up)" $?
   cpull 5; echo "  5 s pull with no session: http $CODE, $BYTES bytes, $SPEED B/s"
   eq "no session: download http code" 200 "$CODE"
@@ -231,5 +252,6 @@ case "$n" in
   ;;
 esac
 done
+rm -f /tmp/tg-v2-hw-check6.out   # section 6's own capture: nothing of the suite stays on the controller
 echo "== $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
