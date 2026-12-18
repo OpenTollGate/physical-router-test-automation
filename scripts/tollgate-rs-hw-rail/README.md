@@ -87,10 +87,20 @@ plan v2 predicts, not a measured result.**
 | E9 | 12 | V4 | pings under load and at the floor; the old flow after a restart (findings 7, 10) | yes |
 | B2 | 18 | V5 | E7 on the radio payer | yes (through E5) |
 | B3 | 15 | V0 → V5 | the radio payer's mesh latency idle and under load, on both paths, on V0 and on V5 (findings 7, 10) | yes |
-| E14 | 20 | V0 | the session's workload as a soak: samples, mesh latency | planned |
+| E14 | 20 | V0 | the session's workload as a soak — a continuous download, a 30 s on / 30 s off rhythm, an idle reservation, the radio payer: a sample every 10 s, mesh latency, how often a paying download sits at the floor and what is charged for nothing | yes |
 | E17 | 12 | V5 | `tg-v2-hw-checks.sh`: the same pass set as master | planned |
-| E15 | 60 | V5 | E14's workload with events at 20, 40 and 50 min | planned |
+| E15 | 60 | V5 | E14's workload for an hour, with a node restart at 20 min and 30 s absences at 40 and 50 min: floor ≈ 0, nothing delivered to an address while its payer is away, the budget across the restart | yes |
 | E16 | 25 | — | the self-revert drill: keepers stopped, the portal puts itself back within 20 min | planned |
+
+Reading E14's and E15's numbers: the analyzer (`tg-v2-hw-8h-e14-an.py`) reads the gateway's line per
+payer and second (`link peer=… shaped=… up=…`; `up` is what the gateway **offered** the payer that
+second). A **lapse** is a paying download offered less than its reserved rate while the rate sits at the
+floor, inside a flow: a download's last second is logged at the floor and is not one (23 of the 162
+lapses of the 12-16 census were that), and neither are an idle payer's seconds or a fresh session's first
+ones. On the 12-16 wire soak (V0, 150 min) the rule reads 139 lapses, 192 s at the floor (2.12 %), and
+800.6 MB offered over the reservations (28 ms/s). A sample without the payer is a second without an
+active session; byte counters are read as what they ran up to between samples, so a counter that starts
+over after a restart is not a decrease.
 
 ## Writing an experiment
 
@@ -154,7 +164,18 @@ physics:
   on the mesh path), and the pfifo leaf stays in both states whatever the variant, so "V5 ÷ V0" reads
   ≈ 1 and the loaded class path ≈ 197 ms (B3's rehearsal: 17 passed, 4 failed; the fixture's classes
   are the rehearsal's `FIX` demands × 5/4 and its snapshot is static, so a rehearsal of B3 names the
-  radio payer's demand in `FIX`).
-
+  radio payer's demand in `FIX`);
+- E14's rehearsal passes whole (29 passed, 0 failed): the window's plumbing is the real one — the pulls
+  back to back and in rhythm, the samples every 10 s, the mesh blocks, the gateway's counter over what
+  was received. The findings as numbers (lapses, the floor's share, the surplus) come from the gateway's
+  `link` lines, which the stand-in gateway never writes: they read `-` there, and E14 only records them;
+- E15 judges those numbers, so on stand-ins it fails closed (39 passed, 9 failed, 1 anomaly): the floor
+  and surplus rows read `-`, and "away" does not cut a payer off on the stand-ins (their variant set has
+  no V5 — a rehearsal passes `HW8_NEED_VARIANT=V3` — and V3 drops the address at once instead of parking
+  it), so `b3away` and `raway` read "out of the allowed set halfway through the 30 s" and R's download
+  went on delivering while its node was away (87.5 MB in 30 s). The restart under B2's rhythm is the real
+  one: its budget reads 3,000,000 B before and after, its held tokens untouched. R's duty reads 0.958
+  with 32 s away, 31 of them inside download seconds — a pull line's `end=` lets the analyzer leave an
+  away event's seconds out of the duty (E15's first rehearsal read 1.08);
 A rehearsal that ends FAIL with only such lines is the expected stand-in result; the unit test
 `tests/unit/test_tg_v2_hw_rail.py` keeps the static guards (headers, executables, privacy, placeholders).

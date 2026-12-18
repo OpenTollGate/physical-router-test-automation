@@ -244,7 +244,8 @@ hw8_pulls() {  # NAME ID TOTAL [EACH=25]: back-to-back downloads for TOTAL s →
   while [ $SECONDS -lt $end ] && [ ! -e "$HW8_RAW/pull-$name.stop" ]; do
     left=$(( end - SECONDS )); [ "$left" -le "$each" ] && each=$left
     l=$(hw8_pull "$name" "$id" "$each")
-    echo "$l" >> "$HW8_RAW/pull-$name.log"; n=$((n + 1))
+# end= (the controller's clock): the analyzer tells by it the download that straddled an away event
+    echo "$l end=$(date +%s)" >> "$HW8_RAW/pull-$name.log"; n=$((n + 1))
     case "$l" in http=200*) ok=$((ok + 1));; *) hw8_sleep 2 || break;; esac   # a failed pull is followed by a pause
     hw8_alive || break
   done

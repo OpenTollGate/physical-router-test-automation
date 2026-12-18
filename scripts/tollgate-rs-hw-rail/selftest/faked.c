@@ -110,8 +110,10 @@ int main(int argc, char **argv) {
   froot = getenv("FAKE_ROOT"); snapfile = getenv("FAKE_SNAPSHOT_FILE");
   if (!mint) mint = "http://198.51.100.61:3338";
   char *data = malloc(2048), *envelope = malloc(2560);
-  snprintf(data, 2048, "{\"uptime_ms\":1000,\"peers\":[{\"pubkey\":\"02aa\",\"phase\":\"up\","
-                       "\"access\":\"granted\",\"shaped_rate\":3125000,\"budget_expires_in_ms\":25000,\"from_payer\":0,\"to_payer\":0}],"
+  snprintf(data, 2048, "{\"uptime_ms\":1000,\"peers\":[{\"pubkey\":\"02aa\",\"phase\":\"established\","
+                       "\"access\":\"active\",\"shaped_rate\":3125000,\"bought_reserved_rate\":3125000,"
+                       "\"budget_expires_in_ms\":25000,\"reported_balance\":{\"remaining\":123456,\"expires_in_ms\":25000},"
+                       "\"from_payer\":0,\"to_payer\":0}],"
                        "\"holdings\":[{\"mint\":\"%s\",\"unit\":\"byte\",\"amount\":123456,\"kind\":\"proof\"}]}", mint);
   snprintf(envelope, 2560, "{\"status\":\"ok\",\"data\":%s}", data);
   if (!strcmp(name, "mintd")) { if (!yval(cfg, "private:", "listen:", v)) return 1; serve(tcp_listen(v), 0, 1); }

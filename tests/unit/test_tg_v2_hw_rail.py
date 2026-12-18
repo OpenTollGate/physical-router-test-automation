@@ -108,9 +108,10 @@ def test_every_experiment_is_listed():
 @pytest.mark.parametrize("name", NAMES)
 def test_experiment_ends_in_the_librarys_verdict(name):
     text = (RAIL / f"tg-v2-hw-8h-{name}.sh").read_text()
-    hands_over = re.search(r"^exec .*tg-v2-hw-8h-E5\.sh", text, re.M)
+    # the harness an experiment execs: E7/B2 → E5's, E15 → E14's soak engine
+    hands_over = re.search(r"^exec .*tg-v2-hw-8h-(E5|E14)\.sh", text, re.M)
     assert "hw8_exp_init" in text or hands_over, f"{name}: hw8_exp_init sets the traps that leave a verdict"
-    assert "hw8_done" in text or hands_over, f"{name}: neither hw8_done nor a hand-over to E5's harness"
+    assert "hw8_done" in text or hands_over, f"{name}: neither hw8_done nor a hand-over to another harness"
     assert re.search(r"\bhw8_begin\b", text) or hands_over, f"{name}: hw8_begin names what it starts"
 
 
@@ -209,3 +210,88 @@ def test_meshping_reads_the_portal_and_the_controller():
     assert lib.meshping(busybox + iputils) == want
     lost = lib.meshping("B:1700000040 lost\n20 packets transmitted, 0 received, 100% packet loss\n")
     assert lost[0][:4] == ("1700000040 lost", 20, 0, 100.0)
+
+
+def load_an(name: str):
+    spec = importlib.util.spec_from_file_location(f"tg_v2_hw_rail_{name}", RAIL / f"tg-v2-hw-8h-{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_e14_lapse_is_a_stall_within_a_flow():
+    """E14's analyzer reads the gateway's line per peer and second as the 12-16 census did, and tells a
+    stall from what only looks like one: a download's last second is logged at the floor, and so are a
+    payer's seconds away and a fresh payer's first ones. Counted as lapses, B2's rhythm alone would
+    fail E15's floor threshold on a perfect gateway."""
+    an = load_an("e14-an")
+    want, full = 3125000, (3125000, 2832036)
+
+    def run(*seconds, step=1.0):
+        ts = [float(i * step) for i in range(len(seconds))]
+        return an.lapses(ts, [s for s, _u in seconds], [u for _s, u in seconds], want)
+
+    # the wire soak's own shapes: a stall the flow goes on after (twice), a download that completes
+    assert run(full, full, (4096, 2068976), (4096, 3000), (3125000, 77532), full) == ([(2, 2)], 0)
+    assert run(full, (4096, 2831984), (4096, 0), (4096, 1500), (3125000, 1432632), full) == ([(1, 3)], 0)
+    assert run(full, full, (4096, 2886464), (3125000, 0), (3125000, 0)) == ([], 1)
+    # a rhythm of 30 s on and 30 s off, and an idle payer: logged at the reserved rate while nothing is offered
+    rhythm = [full] * 30 + [(3125000, 0)] * 30
+    assert run(*(rhythm * 3)) == ([], 0)
+    assert run(*([(3125000, 0)] * 50)) == ([], 0)
+    # a payer that comes back: the gap ends its run, and a floor second before traffic is no stall
+    assert run(full, (4096, 2831984), (3125000, 0), full, step=20.0) == ([], 1)
+    assert run(*([(4096, 0)] * 5 + [(3125000, 0)] * 3)) == ([], 5)
+    # a floor second with traffic waiting: a lapse wherever the flow is
+    assert run((3125000, 0), (4096, 2831984), (3125000, 1432632), full) == ([(1, 1)], 0)
+
+
+def test_e14_counters_ran_up_and_absences(tmp_path):
+    """The gateway's byte counters are read as what they ran up to: one that starts over while the payer
+    was away (E15's events) is not a decrease; and the seconds a payer was away by plan are read from
+    raw/away.txt, clamped to the window."""
+    an = load_an("e14-an")
+    samples = [(1.0, {"b1.to_payer": 10}), (2.0, {}), (3.0, {"b1.to_payer": 25}), (4.0, {"b1.to_payer": 30}),
+               (5.0, {"b1.to_payer": 5}), (6.0, {"b1.to_payer": 9})]
+    assert an.ran_up(samples, "b1.to_payer") == 9
+    assert an.ran_up(samples[:2], "b1.to_payer") is None
+    assert an.ran_up([(1.0, {}), (2.0, {"b1.to_payer": 7})], "b1.to_payer") is None
+    (tmp_path / "away.txt").write_text("r 100 130\nb3 200 230\nb1 400 500\nshort\n")
+    assert an.away_seconds(tmp_path, 110.0, 300.0) == {"r": 20, "b3": 30}
+
+
+def test_e14_duty_leaves_the_away_seconds_out(tmp_path):
+    """A pull line's end= places its download in time. The download that straddles an away event carries
+    the event's seconds — of traffic the stand-in goes on delivering, or of a download that stalled on
+    the air: neither is a second of downloading while the payer is there, and that download is no
+    reading of the class's rate. E15's first rehearsal read a payer away for 33 s at a duty of 1.08."""
+    an = load_an("e14-an")
+    assert an.away_intervals(tmp_path, 90.0, 200.0) == {}
+    (tmp_path / "away.txt").write_text("r 100 130\n")
+    assert an.away_intervals(tmp_path, 90.0, 200.0) == {"r": [(100.0, 130.0)]}
+    assert an.away_intervals(tmp_path, 110.0, 120.0) == {"r": [(110.0, 120.0)]}
+    good = "http=200 bytes={} speed_Bps=1 time={} brlan_rx=0"
+    whole = [good.format(30_000_000, "30.00"), good.format(6_000_000, "30.00"), good.format(30_000_000, "30.00")]
+    failed = "http=000 bytes=0 speed_Bps=0 time=0.00 brlan_rx=0"
+    ends = ["89", "129", "189", "195"]  # the second download ran from second 99 to 129: 29 of them inside the event
+    out: dict[str, object] = {}
+    table, want = [("r", "pub", "192.0.2.1", "radio")], {"r": 1_250_000}
+
+    def numbers(log: str) -> dict[str, object]:
+        out.clear()
+        (tmp_path / "pull-r.log").write_text(log)
+        an.pull_numbers(out, tmp_path, table, want, 90.0, 200.0)
+        return dict(out)
+
+    stamped = numbers("".join(f"{line} end={end}\n" for line, end in zip(whole + [failed], ends, strict=True)))
+    keys = ("r_pulls", "r_pull_failed", "r_received_B", "r_pull_s", "r_away_s", "r_away_in_pulls_s", "r_duty", "r_rate_Bps",
+            "r_rate_over_class", "r_pull_rate_over_class_min", "r_pull_rate_over_class_median")
+    assert {key: stamped[key] for key in keys} == {
+        "r_pulls": 4, "r_pull_failed": 1, "r_received_B": 66_000_000, "r_pull_s": 90.0, "r_away_s": 30,
+        "r_away_in_pulls_s": 29.0, "r_duty": "0.7625", "r_rate_Bps": 1_000_000, "r_rate_over_class": "0.8000",
+        "r_pull_rate_over_class_min": "0.8000", "r_pull_rate_over_class_median": "0.8000"}
+    # without end= the log is read as it was: the event's seconds stay in the download
+    plain = numbers("".join(f"{line}\n" for line in whole + [failed]))
+    assert plain["r_duty"] == "1.1250" and plain["r_rate_Bps"] == 733_333 and "r_away_in_pulls_s" not in plain
+    assert plain["r_pull_rate_over_class_min"] == "0.1600" and plain["r_received_B"] == stamped["r_received_B"]

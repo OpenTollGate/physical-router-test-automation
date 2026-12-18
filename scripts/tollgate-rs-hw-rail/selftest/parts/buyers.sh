@@ -48,9 +48,9 @@ check "each stack has its own unit" "$(systemctl is-active tg-v2-b2.scope) $(sys
 n=0; for ns in tg-v2-b2 tg-v2-b3; do n=$((n + $(ip netns exec "$ns" ss -Hltn | grep -cE ':134[56]7 '))); done   # seen from inside
 check "each mint answers on its own port" "$n" 2
 step "peer, wait, rate, holdings"
-check "peer" "$($B peer b2 access)" granted
-has "wait" "$($B wait b2 access granted 10)" '^ok: access=granted'
-has "rate" "$($B rate b2)" "'access': 'granted'"
+check "peer" "$($B peer b2 access)" active   # the product's word: none, active or free
+has "wait" "$($B wait b2 access active 10)" '^ok: access=active'
+has "rate" "$($B rate b2)" "'access': 'active'"
 check "holdings" "$($B holdings b2)" "http://198.51.100.61:3338 byte 123456 proof"
 check "holdings by mint" "$($B holdings b3 http://198.51.100.61:3338)" "http://198.51.100.61:3338 byte 123456 proof"
 step "pubkey";     for id in b2 b3; do

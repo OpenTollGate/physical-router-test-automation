@@ -62,8 +62,8 @@ def snapshot(gw_pub: str, payers: list[tuple[str, str, str, int, int]], uptime_m
             "budget": BOUGHT,
             "authorized": BOUGHT,
             "consumed": 0,
-            "access": "granted",
-            "phase": "up",
+            "access": "active",  # the product's word (AccessLevel::Active); a payer with no session is left out
+            "phase": "established",  # the product's word too (a session that carries)
             "shaped_rate": reserve,
             "reserved_rate": reserve,
             "budget_expires_in_ms": 25000,
