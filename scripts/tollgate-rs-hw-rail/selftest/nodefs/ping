@@ -1,0 +1,9 @@
+#!/bin/sh
+# ping as BusyBox prints it (the nodes are OpenWrt; this host has iputils): the summary in the form the
+# rail's parsers read -- tg-v2-hw-8h-lib.py meshping wants "N packets transmitted, M packets received" and
+# "round-trip min/avg/max" -- from iputils' own words. The real ping runs: the packets are real.
+out=$(/usr/bin/ping "$@" 2>&1); rc=$?
+printf '%s\n' "$out" | sed -E \
+  -e 's/^([0-9]+ packets transmitted, )([0-9]+) received, ([0-9.]+% packet loss.*)$/\1\2 packets received, \3/' \
+  -e 's/^rtt min\/avg\/max\/mdev = ([0-9.]+)\/([0-9.]+)\/([0-9.]+)\/[0-9.]+ ms$/round-trip min\/avg\/max = \1\/\2\/\3 ms/'
+exit "$rc"

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The labgrid coordinator of the selftest (the dry run of the 8-hour rail, selftest/parts/8h.sh): a file.
+# The real one — labgrid-client lock, release and who against the lab's coordinator — is the bench's
+# mutex, shared by every lane; the dry run never talks to it. The rail asks three things of it and
+# gets the real client's answers here: `who` lists the places that are held (the runner looks for its
+# place between two spaces), `-p PLACE lock` (refused when another user holds it) and `-p PLACE release`.
+# Installed as $T/bin/labgrid-client (HW8_LABGRID of tg-v2-hw-8h.sh). The record is $T/labgrid.state,
+# one line per place held: user, host, place, when.
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+STATE=${LABGRID_STATE:-$here/../labgrid.state}
+place=ap-lan2
+usage() { echo "selftest labgrid-client: $*" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p|--place) [ $# -ge 2 ] || usage "$1 takes the name of a place"; place=$2; shift 2 ;;
+    --place=*) place=${1#*=}; shift ;;
+    -*) usage "unknown option: $1" ;;
+    *) break ;;
+  esac
+done
+case $place in ''|*[!A-Za-z0-9_.-]*) usage "not the name of a place: '$place'" ;; esac
+[ -f "$STATE" ] || : > "$STATE"
+held() { awk -v p="$place" '$3 == p' "$STATE"; }
+user=${USER:-root}
+case ${1:-} in
+  who)
+    echo "User       Host        Place       Changed"
+    [ -s "$STATE" ] && awk '{printf "%-10s  %-10s  %-10s  %s\n", $1, $2, $3, $4}' "$STATE"
+    exit 0 ;;
+  lock)
+    h=$(held)   # awk's status says nothing about a match: the text does
+    if [ -n "$h" ]; then echo "Place '$place' is locked already (by $(awk '{print $1}' <<<"$h") on $(awk '{print $2}' <<<"$h"))" >&2; exit 1
+    else echo "$user st-dmy $place $(date '+%F_%T')" >> "$STATE"; echo "Place '$place' acquired for user $user"; fi ;;
+  release)
+    if held | grep -q .; then
+      tmp=$(mktemp); awk -v p="$place" '$3 != p' "$STATE" > "$tmp"; cat "$tmp" > "$STATE"; rm -f "$tmp"
+      echo "Place '$place' released for user $user"
+    else echo "Place '$place' is not locked" >&2; exit 1; fi ;;
+  *) usage "who | -p PLACE lock | -p PLACE release" ;;
+esac

@@ -1,0 +1,144 @@
+# tollgate-rs hardware rail
+
+Scripts that test a tollgate-rs gateway on a physical OpenWrt router (the bench portal), with wire
+stand-in payers on the controller host and one payer on a mesh-only node reached over the radio. On top
+of the wire templates sits the **8-hour session rail**: a runner with one command per step and one
+script per experiment, so that an unattended session runs from a runbook and every experiment leaves
+the same evidence (checks, numbers, a money line, a DIGEST, a verdict).
+
+The rail is a bench lane of this repository (PRTA): it installs nothing from a feed and verifies
+router-visible behaviour of a built `tollgated` (master or a patched variant), bound to the sha256 of
+the binary it pushed. Hardware rules of `AGENTS.md` apply unchanged: the bench lease and the labgrid
+place are taken by the runner, per-unit values live only in the gitignored `.env.local`, and nothing
+of a physical run is ever published.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `install.py` | renders the templates into a work directory (default `/tmp/opencode`); `--check` validates, `--verify` proves the work directory is what this checkout renders |
+| `.env.example` / `.env.local` | the lab values' schema (committed, placeholders only) and the lab's copy (gitignored, never committed) |
+| `tg-v2-hw-8h.sh` | the session runner: `init`, `lock`, `preflight`, `stage`, `radio …`, `swap`, `cfg`, `run`, `wait`, `go`, `gap`, `status`, `abort`, `digest`, `evidence`, `close` |
+| `tg-v2-hw-8h-lib.sh`, `tg-v2-hw-8h-lib.py` | the experiment library (sourced): every contact with a node goes through a lease; checks, numbers, marks, pulls, the money line, the verdict |
+| `tg-v2-hw-8h-<ID>.sh` | one script per experiment (`# BUDGET:` minutes, `# EXPECT:` what exit 0 means) |
+| `tg-v2-hw-8h-{e4-an,e5-an,class,rxrate,udp}.py` | analyzers and helpers of the experiments |
+| `tg-v2-hw-t1.sh`, `tg-v2-hw-stage.sh` | the wire lane: preflight, stage (portal lease, gateway, keepers, heartbeat watchdog, stations, peers file), teardown |
+| `tg-v2-hw-{node,lease-node,nclctl}.sh` | a node's lease (ARMED or nothing else runs), and the radio payer's client control through it |
+| `tg-v2-hw-{stations,buyers,clctl,gwctl}.sh` | the origin, stranger and clone stations; the wire buyer stacks; client and gateway control |
+| `tg-v2-hw-t1-x{5,6,7,8}-*.sh`, `tg-v2-hw-x*-analyze.py`, `tg-v2-hw-classdelta.py` | the wire measurements the experiments wrap: leaf queueing, renew lead, restart, restore; their analyzers |
+| `tg-v2-hw-{checks,t1-checks}.sh`, `assets/`, `probes/` | the lane's check lists; the samplers and the sink; read-only node probes |
+| `selftest.sh`, `selftest/` | dry runs of every part on this host without a router (stand-in nodes, a stand-in door) |
+
+## Install, verify, dry-run
+
+```bash
+cp scripts/tollgate-rs-hw-rail/.env.example scripts/tollgate-rs-hw-rail/.env.local   # then fill it from the lab registry
+python3 scripts/tollgate-rs-hw-rail/install.py --check        # templates and env, writes nothing
+python3 scripts/tollgate-rs-hw-rail/install.py                # renders into /tmp/opencode (refuses while a rail unit runs)
+python3 scripts/tollgate-rs-hw-rail/install.py --verify       # the work directory is exactly this checkout's render
+scripts/tollgate-rs-hw-rail/selftest.sh                       # every part; or: selftest.sh 8h
+pytest tests/unit/test_tg_v2_hw_rail.py                       # static guards: headers, privacy, placeholders
+```
+
+`--no-env` validates the templates with synthetic values (no lab configured) — what CI does.
+
+## A session
+
+The runner works on the controller, one command per step (its header lists them all):
+
+```bash
+TG_HW_HOME=/tmp/opencode /tmp/opencode/tg-v2-hw-8h.sh init session-1      # evidence/8h/session-1, the current session
+/tmp/opencode/tg-v2-hw-8h.sh lock && /tmp/opencode/tg-v2-hw-8h.sh preflight
+/tmp/opencode/tg-v2-hw-8h.sh stage            # portal lease, gateway V0, keepers, heartbeat watchdog, stations
+/tmp/opencode/tg-v2-hw-8h.sh radio lease && /tmp/opencode/tg-v2-hw-8h.sh radio push && /tmp/opencode/tg-v2-hw-8h.sh radio wallet
+/tmp/opencode/tg-v2-hw-8h.sh go E0            # run + wait: prints the DIGEST, exits with the experiment's code
+/tmp/opencode/tg-v2-hw-8h.sh swap v3 && /tmp/opencode/tg-v2-hw-8h.sh go E8
+/tmp/opencode/tg-v2-hw-8h.sh close now        # teardown: every node put back, the lease record purged
+```
+
+Exit codes of `wait`/`go`: 0 PASS, 1 FAIL, 2 ABORTED (a signal, `abort`, a lease gone), 3 SETUP (a
+precondition failed), 4 UNSURE (the rail failed a check of itself). Evidence of an experiment:
+`evidence/8h/<session>/NN-<id>/` — `checks.txt`, `numbers.txt`, `notes.txt`, `money.txt`, `raw/`,
+`DIGEST.txt`, `verdict.txt`.
+
+The safety chain is the plan's and needs no controller alive: a node's lease (20 min without a contact
+and the node puts itself back; a hard cap), the keepers (a contact every 300 s while the runner's
+heartbeat is fresh), the watchdog (a stale heartbeat stops the keepers), and each experiment's deadman.
+
+## Experiments
+
+Budgets are the runner's `# BUDGET` (minutes). **Status below is what has been rehearsed on the
+stand-ins of the selftest; no experiment has run on real hardware yet — the EXPECT headers state what
+plan v2 predicts, not a measured result.**
+
+| ID | Budget | Gateway | What exit 0 shows | Rehearsed |
+|---|---|---|---|---|
+| E0 | 20 | V0 | every tool of the rail answers on this portal; all of it is down again | yes |
+| B0 | 15 | V0 | the radio payer: memory after the push, the radio's raw goodput, its class, a 10 s pull | yes |
+| E1 | 25 | V0 | reserve mode and pay-per-use: what an idle payer and a download are charged | yes |
+| E5 | 25 | V0 | a payer's node away: its pull runs on unshaped and unmetered (finding 8); back, the class and the stalled old flow (finding 10) | yes |
+| E2 | 25 | V0 | three payers each in their class; the stranger at wire speed; the uplink floor (finding 3); a node-wide ceiling | yes |
+| B1 | 20 | V0 | the radio payer at 2.5, 10 and 20 MB/s: received, charged, retransmissions, drops, mesh latency | yes |
+| E3 | 20 | V0 | a 12.5 MB/s class behind a 6 MB/s policer: charged over what the applications received | yes |
+| E4 | 20 | V0 | the gateway killed and respawned mid-download (issue #35), and stopped and started the clean way | yes |
+| E6 | 12 | V1 | a payer back after its node restarted is charged nothing of its counter's history (finding 9) | yes |
+| E7 | 20 | V2 | a payer whose node went away is parked, not forgotten (finding 8) | yes (through E5) |
+| E8 | 16 | V3 | charged what its class delivered: no budget window runs out, ≈ 0 % at the floor (finding 6) | yes |
+| E9 | 12 | V4 | pings under load and at the floor; the old flow after a restart (findings 7, 10) | in progress |
+| B2 | 18 | V5 | E7 on the radio payer | yes (through E5) |
+| B3 | 15 | V0 → V5 | mesh latency idle and under load | planned |
+| E14 | 20 | V0 | the session's workload as a soak: samples, mesh latency | planned |
+| E17 | 12 | V5 | `tg-v2-hw-checks.sh`: the same pass set as master | planned |
+| E15 | 60 | V5 | E14's workload with events at 20, 40 and 50 min | planned |
+| E16 | 25 | — | the self-revert drill: keepers stopped, the portal puts itself back within 20 min | planned |
+
+## Writing an experiment
+
+An experiment is `tg-v2-hw-8h-<ID>.sh`: `# BUDGET: N` and `# EXPECT:` in its header (the runner and the
+digest read them), then `hw8_exp_init`, `hw8_require` for its preconditions, its measurements, and
+`hw8_done`. The library's header is the contract; the rules that matter most:
+
+- **Never sleep by hand.** `hw8_sleep N || exit 2` is the only wait: it stops on the runner's stop
+  file, a signal or a lease that is gone, and beats the heartbeat on the way. A child that never
+  sleeps (a sampler, a measurement script) runs in the background behind `hw8_sleep`.
+- **A check fails closed.** `hw8_range` and its kin record a FAIL for an empty or non-numeric value
+  and still return 0 — read the verdict from `checks.txt`, never from a helper's exit status, and
+  never write `hw8_bool NAME 1 false` (a tautology that always passes; the unit tests grep for it).
+- **Every contact with a node is a lease contact.** `gwr`/`gcap` for the portal, `rnc`/`rwr` for the
+  radio payer, `hw8_buy`/`hw8_pull…` for the wire payers — a bare `ssh` to a node has no place here.
+- **What an experiment starts, it names**: `hw8_begin PREFIX ID…` (and `hw8_end`), so `hw8_done` can
+  stop it and write the money line even after a signal.
+- Money lines bound to the gateway's own counters: `hw8_mark a b1` … `hw8_mark b b1`, then
+  `py money --peers "$PEERS" "$HW8_MARKS/a" "$HW8_MARKS/b"` → `money b1: paid +P drawn +D … to_payer +T
+  counter +C class <id> +S … rx +R counter/rx r`. A missing gateway snapshot is `MONEY-ANOMALY`, never
+  a silent zero.
+- Run the script through `shellcheck -s bash -S style` and `bash -n`; a shell function must be defined
+  before its first use at run time.
+
+## Variants
+
+`swap V` replaces the gateway's `tollgated` with `$R/tg-v2-hw/bin-arm-v<N>/tollgated` (a patched
+build: one change per variant, V5 all four), reads the sha256 back and restarts the gateway; the
+evidence of every experiment records `V<tag> <sha12>`. An experiment that needs a variant sets
+`HW8_NEED_VARIANT` and ends SETUP on any other. On the variants that park a departed payer (V2, V5)
+the rail keeps the payer's address shut for 120 s after its node went away.
+
+## What the selftest can and cannot show
+
+`selftest.sh` runs every part on this host: stand-in nodes in network namespaces, a stand-in door for
+ssh, `faked` for every daemon (on the nodes and in the buyer stacks), the real enforcer's nft and tc
+layout on the gateway stand-in, a real download path through it (a wire payer pulls from the origin
+station; classes and counters carry real traffic), and the real runner, lease, keepers and watchdog.
+It proves the rail's **plumbing**: control flow, stop and signal paths, leases and deadmen, evidence
+and cleanup, and that an experiment fails closed when a measurement is missing. It does not prove
+physics:
+
+- the stand-in gateway's snapshot and log are static and it never parks an address, and no stand-in
+  payer ever renews: checks that read a node's own state (a renewal, `to_payer`, "came back") FAIL on
+  stand-ins by design — x6 prints no `=>` line there, and E8 fails closed on it;
+- the wire is veth only, class recovery takes about a minute (the radio: seconds), and the stand-in
+  radio payer has no upload path;
+- a gateway restarted from inside an experiment's unit dies with that unit.
+
+A rehearsal that ends FAIL with only such lines is the expected stand-in result; the unit test
+`tests/unit/test_tg_v2_hw_rail.py` keeps the static guards (headers, executables, privacy, placeholders).

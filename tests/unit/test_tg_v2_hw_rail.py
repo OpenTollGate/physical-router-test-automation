@@ -1,0 +1,186 @@
+"""Static guards for scripts/tollgate-rs-hw-rail — the tollgate-rs hardware rail and its 8-hour session runner.
+
+Nothing here touches a node or the network. The guards keep what a stand-in rehearsal cannot catch,
+or catches too late:
+
+- every experiment (tg-v2-hw-8h-<ID>.sh) carries its BUDGET and EXPECT headers, parses, is executable,
+  and ends in the library's verdict (hw8_done) or hands over to the harness that does;
+- no check is a tautology: `hw8_bool NAME 1 false` passes whatever happened (it hid two "not measured"
+  branches until a rehearsal showed them as PASS);
+- no per-unit value is committed: no RFC 1918 address, no MAC outside the locally administered
+  `02:00:00` block the harness makes up — and, on a lab host (where the gitignored .env.local
+  exists), none of that lab's own values or labels in any file git would take;
+- the templates render: every @@NAME@@ is a TG_HW_* entry of the committed schema (.env.example), and
+  every shell template parses once rendered with synthetic values (what install.py --no-env checks).
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+RAIL = REPO_ROOT / "scripts" / "tollgate-rs-hw-rail"
+EXPERIMENT = re.compile(r"tg-v2-hw-8h-([A-Z][0-9]+)\.sh$")
+# hw8_bool NAME STATUS true|false, with a LITERAL status: the name states a property, so the branch where
+# it holds may record it true and the other branch may record it false — never the other way round
+# (`hw8_bool NAME 1 false` passes whatever happened; it hid two "not measured" branches until a
+# rehearsal showed them as PASS). A variable status may still want false (a property phrased negatively).
+HW8_BOOL = re.compile(r'hw8_bool\s+(?:"[^"]*"|\S+)\s+([0-9]+)\s+(true|false)')
+RFC1918 = re.compile(r"\b(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+\b")
+MAC = re.compile(r"\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b")
+# what a rehearsal or a digest shows of a lab: the addresses of the bench leg, the controller's
+# interface and coordinator, the nodes' labels
+LAB_VALUES = (
+    "TG_HW_GW",
+    "TG_HW_CLIENT",
+    "TG_HW_CONTROLLER",
+    "TG_HW_NODE",
+    "TG_HW_RADIO",
+    "TG_HW_HOSTLEG",
+    "TG_HW_COORD",
+    "TG_HW_PORTAL_NAME",
+    "TG_HW_NODE_NAME",
+    "TG_HW_RADIO_NAME",
+)
+NAMES = [m.group(1) for m in (EXPERIMENT.search(p.name) for p in sorted(RAIL.glob("tg-v2-hw-8h-*.sh"))) if m]
+
+
+def load_install():
+    spec = importlib.util.spec_from_file_location("tg_v2_hw_rail_install", RAIL / "install.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def committed_files() -> list[Path]:
+    """The rail's files as git sees them: tracked or untracked-but-not-ignored."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "scripts/tollgate-rs-hw-rail"],
+        cwd=REPO_ROOT, capture_output=True, text=True, check=False,
+    )
+    if listed.returncode == 0 and listed.stdout:
+        return sorted(REPO_ROOT / name for name in listed.stdout.split("\0") if name)
+    return sorted(p for p in RAIL.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.name != ".env.local")
+
+
+def shell_scripts(install) -> Iterator[tuple[Path, str]]:
+    """(file, its text rendered with synthetic values) of every shell script of the rail: the templates
+    install.py renders and the selftest's own scripts."""
+    values = install.check(None)
+    rendered = {path: rel for path, rel in install.templates()}
+    files = sorted(set(rendered) | {p for p in RAIL.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.name != ".env.local"})
+    for path in files:
+        try:
+            text = path.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        first = text.split("\n", 1)[0]
+        if not first.startswith("#!") or not re.search(r"\b(ba)?sh\b", first):
+            continue
+        yield path, install.render(text, values, rendered.get(path, str(path.relative_to(REPO_ROOT))))
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_experiment_has_its_header_and_is_executable(name):
+    path = RAIL / f"tg-v2-hw-8h-{name}.sh"
+    text = path.read_text()
+    budget = re.search(r"^# BUDGET: *([0-9]+) *$", text, re.M)
+    expect = re.search(r"^# EXPECT: *exit ([0-4]) — \S", text, re.M)
+    assert budget, f"{name}: no `# BUDGET: N` line (the runner's unit and deadman are sized from it)"
+    assert 1 <= int(budget.group(1)) <= 120, f"{name}: budget {budget.group(1)} min is not a session step"
+    assert expect, f"{name}: no `# EXPECT: exit N — …` line (what exit 0 means; the digest prints it)"
+    assert os.access(path, os.X_OK), f"{path.name} is not executable"
+
+
+def test_every_experiment_is_listed():
+    # the registry the guards iterate: a new experiment must land in NAMES, i.e. keep the ID's form
+    assert len(NAMES) >= 12
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_experiment_ends_in_the_librarys_verdict(name):
+    text = (RAIL / f"tg-v2-hw-8h-{name}.sh").read_text()
+    hands_over = re.search(r"^exec .*tg-v2-hw-8h-E5\.sh", text, re.M)
+    assert "hw8_exp_init" in text or hands_over, f"{name}: hw8_exp_init sets the traps that leave a verdict"
+    assert "hw8_done" in text or hands_over, f"{name}: neither hw8_done nor a hand-over to E5's harness"
+    assert re.search(r"\bhw8_begin\b", text) or hands_over, f"{name}: hw8_begin names what it starts"
+
+
+def test_no_check_is_a_tautology():
+    bad = []
+    for path in sorted(RAIL.glob("tg-v2-hw-8h-*.sh")):
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            for match in HW8_BOOL.finditer(line):
+                if match.group(2) != "true":
+                    bad.append(f"{path.name}:{lineno}: {line.strip()[:90]}")
+    assert not bad, "a check whose record is not its name:\n" + "\n".join(bad)
+
+
+def test_shell_scripts_parse_once_rendered():
+    install = load_install()
+    bad = []
+    for path, text in shell_scripts(install):
+        shell = "bash" if "bash" in text.split("\n", 1)[0] else "sh"
+        parsed = subprocess.run([shell, "-n"], input=text, text=True, capture_output=True, check=False)
+        if parsed.returncode != 0:
+            bad.append(f"{path.relative_to(REPO_ROOT)}: {parsed.stderr.strip().splitlines()[-1] if parsed.stderr else 'no message'}")
+    assert not bad, "\n".join(bad)
+
+
+def test_python_files_compile():
+    files = sorted(RAIL.glob("*.py")) + [RAIL / "selftest" / "fakesnap.py", RAIL / "assets" / "sink.py"]
+    for path in files:
+        compile(path.read_text(), str(path), "exec")  # SyntaxError names the file and the line
+
+
+def test_placeholders_are_in_the_schema():
+    install = load_install()
+    schema = set(re.findall(r"^(?:# )?(TG_HW_[A-Z0-9_]+)=", (RAIL / ".env.example").read_text(), re.M))
+    used = set(install.placeholders())
+    assert used, "no template carries a placeholder any more"
+    assert not [n for n in sorted(used) if "TG_HW_" + n not in schema], "a placeholder without a schema line in .env.example"
+    assert set(install.check(None)) == used
+
+
+def test_install_check_accepts_the_templates_without_a_lab():
+    check = subprocess.run(
+        [sys.executable, str(RAIL / "install.py"), "--check", "--no-env"], cwd=REPO_ROOT, capture_output=True, text=True, check=False
+    )
+    assert check.returncode == 0, check.stderr
+    assert "templates" in check.stdout
+
+
+def test_no_private_address_or_device_mac_is_committed():
+    bad = []
+    for path in committed_files():
+        if path.name == ".env.local":
+            bad.append(f"{path.relative_to(REPO_ROOT)}: the lab env is not ignored")
+            continue
+        for lineno, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            if match := RFC1918.search(line):
+                bad.append(f"{path.relative_to(RAIL)}:{lineno}: {match.group(0)}")
+            for match in MAC.finditer(line):
+                if not match.group(0).startswith("02:"):
+                    bad.append(f"{path.relative_to(RAIL)}:{lineno}: {match.group(0)}")
+    assert not bad, "\n".join(bad)
+
+
+@pytest.mark.skipif(not (RAIL / ".env.local").exists(), reason="no lab env on this host")
+def test_the_labs_own_values_stay_in_the_ignored_env():
+    install = load_install()
+    env = install.load_env(RAIL / ".env.local")
+    values = {key: env[key] for key in LAB_VALUES if len(env.get(key, "")) >= 4}
+    assert values, "the lab env names none of the lab's values"
+    bad = []
+    for path in committed_files():
+        text = path.read_text(errors="replace")
+        bad += [f"{path.relative_to(RAIL)}: {key}" for key, value in values.items() if value in text]
+    assert not bad, "\n".join(bad)

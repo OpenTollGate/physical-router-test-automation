@@ -44,7 +44,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# In the checkout the repo root is two up (scripts/hw-bench-lease). A copy installed elsewhere (the
+# tollgate-rs hardware rail renders one into its work directory) travels with lib/bench_lock.py rendered
+# beside it: there the script's own directory is the import root.
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE.parent if (_HERE.parent / "lib" / "bench_lock.py").is_file() else _HERE))
 
 from lib.bench_lock import (  # noqa: E402 - path setup above
     BenchBusy,
