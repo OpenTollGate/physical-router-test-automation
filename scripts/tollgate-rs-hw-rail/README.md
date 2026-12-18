@@ -3,7 +3,7 @@
 Scripts that test a tollgate-rs gateway on a physical OpenWrt router (the bench portal), with wire
 stand-in payers on the controller host and one payer on a mesh-only node reached over the radio. On top
 of the wire templates sits the **8-hour session rail**: a runner with one command per step and one
-script per experiment, so that an unattended session runs from a runbook and every experiment leaves
+script per experiment, so that an unattended session runs from [its runbook](SESSION-RUNBOOK.md) and every experiment leaves
 the same evidence (checks, numbers, a money line, a DIGEST, a verdict).
 
 The rail is a bench lane of this repository (PRTA): it installs nothing from a feed and verifies
@@ -28,6 +28,7 @@ of a physical run is ever published.
 | `tg-v2-hw-t1-x{5,6,7,8}-*.sh`, `tg-v2-hw-x*-analyze.py`, `tg-v2-hw-classdelta.py` | the wire measurements the experiments wrap: leaf queueing, renew lead, restart, restore; their analyzers |
 | `tg-v2-hw-{checks,t1-checks}.sh`, `assets/`, `probes/` | the lane's check lists; the samplers and the sink; read-only node probes |
 | `selftest.sh`, `selftest/` | dry runs of every part on this host without a router (stand-in nodes, a stand-in door) |
+| `SESSION-RUNBOOK.md` | the 8-hour session's runbook: every command in order, what to read after it, what the end of a run means, what to do when something else happens |
 
 ## Install, verify, dry-run
 
@@ -60,6 +61,10 @@ Exit codes of `wait`/`go`: 0 PASS, 1 FAIL, 2 ABORTED (a signal, `abort`, a lease
 precondition failed), 4 UNSURE (the rail failed a check of itself). Evidence of an experiment:
 `evidence/8h/<session>/NN-<id>/` — `checks.txt`, `numbers.txt`, `notes.txt`, `money.txt`, `raw/`,
 `DIGEST.txt`, `verdict.txt`.
+
+The session in order — what to read after each command, what the end of a run means, and what to do
+when something else happens — is [SESSION-RUNBOOK.md](SESSION-RUNBOOK.md). `go E16`, the closing drill,
+is its last run; `close` follows it.
 
 The safety chain is the plan's and needs no controller alive: a node's lease (20 min without a contact
 and the node puts itself back; a hard cap), the keepers (a contact every 300 s while the runner's
