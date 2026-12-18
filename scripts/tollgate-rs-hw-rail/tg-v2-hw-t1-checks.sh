@@ -87,11 +87,14 @@ ping_route() {  # the wire stand-in sits behind the gateway (macvlan vepa): the 
   [ "$MODE" = ns ] || return 0
   if [ "$1" = add ]; then
     ip route replace "$CLIENT/32" via "$GW" dev "$HOSTLEG" 2>/dev/null
-    ip netns exec tg-v2-buyer ip route replace "$CONTROLLER/32" via "$GW" 2>/dev/null
+    PINGSRC=$(ip route get "$CLIENT" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
   else
     ip route del "$CLIENT/32" via "$GW" dev "$HOSTLEG" 2>/dev/null
-    ip netns exec tg-v2-buyer ip route del "$CONTROLLER/32" via "$GW" 2>/dev/null
-  fi; }
+  fi
+  for a in "$CONTROLLER" ${PINGSRC:-}; do   # the replies take the way back through the portal for whoever sends the pings
+    if [ "$1" = add ]; then ip netns exec tg-v2-buyer ip route replace "$a/32" via "$GW" 2>/dev/null
+    else ip netns exec tg-v2-buyer ip route del "$a/32" via "$GW" 2>/dev/null; fi
+  done; }
 capacity() {  # what the path carries with no session (the plan's "the radio's capacity"): CODE BYTES SPEED
   echo "  (capacity: no buyer session, an unshaped ${CAPSEC:-8} s pull)"
   c_stop >/dev/null 2>&1

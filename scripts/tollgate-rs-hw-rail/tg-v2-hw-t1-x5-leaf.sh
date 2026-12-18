@@ -10,7 +10,8 @@
 # leaf, as the product ships). A buyer restart gets a fresh class with the default leaf, so the leaf is
 # grafted again after each restart that precedes an fq_codel measurement.
 #   tg-v2-hw-t1-x5-leaf.sh            results into <run dir>/x5/
-# Env: EVIDENCE (run dir; default CURRENT), DEMAND (10000000 B/s), PINGW (60 pings under load)
+# Env: EVIDENCE (run dir; default CURRENT), DEMAND (10000000 B/s), PINGW (60 pings under load),
+#      WAIT (180 s: how long a purchase may take), FWAIT (150 s: how long the floor may take)
 set -u
 SELF=$(readlink -f "${BASH_SOURCE[0]}"); R=${TG_HW_HOME:-/tmp/opencode}   # TG_HW_HOME: the rehearsal with stand-in scripts
 CC=$R/tg-v2-hw-clctl.sh; G=$R/tg-v2-hw-gwctl.sh; W=$R/tg-v2-hw-node.sh; CD=$R/tg-v2-hw-classdelta.py
@@ -19,6 +20,7 @@ EV="${EVIDENCE:-}"; [ -n "$EV" ] || EV=$(cat "$R/tg-v2-hw/evidence/t1/CURRENT" 2
 [ -n "$EV" ] && [ -d "$EV" ] || { echo "x5: no staged run directory (set EVIDENCE)" >&2; exit 2; }
 O=$EV/x5; mkdir -p "$O"
 DEMAND="${DEMAND:-10000000}"; WANT=$((DEMAND + DEMAND / 4)); PINGW="${PINGW:-60}"
+WAIT="${WAIT:-180}"; FWAIT="${FWAIT:-150}"
 say() { echo "$(date +%T) $*"; }
 die() { say "x5: $*" >&2; exit 1; }
 gwr() { TGN_TO="${TGN_TO:-60}" bash "$W" "$GW" run "$1" 2>&1; }
@@ -37,11 +39,14 @@ ping_buyer() { ping -i "${3:-0.2}" -c "$1" -W "${2:-2}" "$CLIENT" 2>/dev/null | 
 ping_route() {  # the wire stand-in sits behind the gateway (macvlan vepa): the controller reaches it through the portal
   if [ "$1" = add ]; then
     ip route replace "$CLIENT/32" via "$GW" dev "$HOSTLEG" 2>/dev/null
-    ip netns exec tg-v2-buyer ip route replace "$CONTROLLER/32" via "$GW" 2>/dev/null
+    PINGSRC=$(ip route get "$CLIENT" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
   else
     ip route del "$CLIENT/32" via "$GW" dev "$HOSTLEG" 2>/dev/null
-    ip netns exec tg-v2-buyer ip route del "$CONTROLLER/32" via "$GW" 2>/dev/null
-  fi; }
+  fi
+  for a in "$CONTROLLER" ${PINGSRC:-}; do   # the replies take the way back through the portal for whoever sends the pings
+    if [ "$1" = add ]; then ip netns exec tg-v2-buyer ip route replace "$a/32" via "$GW" 2>/dev/null
+    else ip netns exec tg-v2-buyer ip route del "$a/32" via "$GW" 2>/dev/null; fi
+  done; }
 pullbg() {  # SECONDS NAME: a download in the background, result into $O/pull-NAME.txt
   ( bash "$CC" pull "$1" 2>/dev/null | head -1 > "$O/pull-$2.txt" ) & PULL=$!; }
 pullend() { wait "$PULL" 2>/dev/null; cat "$O/pull-$1.txt" 2>/dev/null; }
@@ -58,7 +63,7 @@ load() {  # NAME LABEL: the saturated download with the leaf that is on the clas
   say "   $(dips "$m0" "$m1" "$1-load")"; wait "$PULL" 2>/dev/null; say "   the download: $(cat "$O/pull-$1.txt")"; }  # the wait must be in the main shell: inside $( ) a background job is nobody's child (the first run, 02:40 CET, did not wait and its restart cut the load pull)
 floor() {  # NAME LABEL [readd]: a buyer that buys nothing is held at the floor (T1 check 9); a download runs against it
   local n=$1 l
-  bash "$CC" restart 0 >/dev/null 2>&1; say "   buyer restarted wanting nothing: $(gwclass shaped_rate 4096 150)"
+  bash "$CC" restart 0 >/dev/null 2>&1; say "   buyer restarted wanting nothing: $(gwclass shaped_rate 4096 "$FWAIT")"
   if [ "${3:-}" = readd ]; then leaf add "$n-readd" >/dev/null; say "   fq_codel grafted under the fresh class: $(grep -c 'rc=0' "$O/tc-$n-readd.txt") of $(grep -c '^leaf' "$O/tc-$n-readd.txt")"; fi
   leaf dump "$n-floor-start" >/dev/null
   pullbg 110 "$n-floor"; sleep 12
@@ -70,7 +75,7 @@ floor() {  # NAME LABEL [readd]: a buyer that buys nothing is held at the floor 
   say "   mid-pull: $(grep -E '^class htb|^ backlog|^ Sent' "$O/tc-$n-floor-mid.txt" | tr -s ' ' | tr '\n' ';' | cut -c1-330)"
   say "   the floor download: $(cat "$O/pull-$n-floor.txt" 2>/dev/null)"
   say "   gateway at the end: shaped_rate=$(gpeer shaped_rate) access=$(gpeer access) budget=$(gpeer budget)"
-  bash "$CC" restart "$DEMAND" >/dev/null 2>&1; say "   buyer back at $DEMAND: $(gwclass shaped_rate "$WANT" 180)"; }
+  bash "$CC" restart "$DEMAND" >/dev/null 2>&1; say "   buyer back at $DEMAND: $(gwclass shaped_rate "$WANT" "$WAIT")"; }
 
 cat > "$O/x5-node.sh" <<'EOF'
 # x5 on the node: the shaping state, and a fair queue as the leaf of the payer's class (x5 makes one class per payer)
@@ -103,7 +108,7 @@ systemctl is-active --quiet tg-v2-buyer.scope 2>/dev/null && die "the wire buyer
 
 ping_route add
 bash "$CC" restart "$DEMAND" >/dev/null 2>&1
-say "purchase: $(gwclass shaped_rate "$WANT" 180) ($(date +%T))"
+say "purchase: $(gwclass shaped_rate "$WANT" "$WAIT") ($(date +%T))"
 idle=$(ping_buyer 20); say "idle, no download (20 pings): N p50 p95 max = $idle"; echo "$idle" > "$O/lat-idle.txt"
 leaf dump default-before | sed 's/^/   /'
 

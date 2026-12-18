@@ -37,11 +37,14 @@ gwclass() { bash "$G" wait "$1" "$2" "${3:-60}" 2>&1; }
 ping_route() {  # the wire stand-in sits behind the gateway (macvlan vepa): the controller reaches it through the portal
   if [ "$1" = add ]; then
     ip route replace "$CLIENT/32" via "$GW" dev "$HOSTLEG" 2>/dev/null
-    ip netns exec tg-v2-buyer ip route replace "$CONTROLLER/32" via "$GW" 2>/dev/null
+    PINGSRC=$(ip route get "$CLIENT" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
   else
     ip route del "$CLIENT/32" via "$GW" dev "$HOSTLEG" 2>/dev/null
-    ip netns exec tg-v2-buyer ip route del "$CONTROLLER/32" via "$GW" 2>/dev/null
-  fi; }
+  fi
+  for a in "$CONTROLLER" ${PINGSRC:-}; do   # the replies take the way back through the portal for whoever sends the pings
+    if [ "$1" = add ]; then ip netns exec tg-v2-buyer ip route replace "$a/32" via "$GW" 2>/dev/null
+    else ip netns exec tg-v2-buyer ip route del "$a/32" via "$GW" 2>/dev/null; fi
+  done; }
 mark() { gwr 'sh /tmp/tg-v2/x6-node.sh mark' | tail -1; }
 push() {  # FILE -> /tmp/tg-v2/<name> on the portal, read back by md5
   local b got; b=$(basename "$1")

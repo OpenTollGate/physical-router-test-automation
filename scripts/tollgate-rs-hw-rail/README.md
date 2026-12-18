@@ -84,7 +84,7 @@ plan v2 predicts, not a measured result.**
 | E6 | 12 | V1 | a payer back after its node restarted is charged nothing of its counter's history (finding 9) | yes |
 | E7 | 20 | V2 | a payer whose node went away is parked, not forgotten (finding 8) | yes (through E5) |
 | E8 | 16 | V3 | charged what its class delivered: no budget window runs out, ≈ 0 % at the floor (finding 6) | yes |
-| E9 | 12 | V4 | pings under load and at the floor; the old flow after a restart (findings 7, 10) | in progress |
+| E9 | 12 | V4 | pings under load and at the floor; the old flow after a restart (findings 7, 10) | yes |
 | B2 | 18 | V5 | E7 on the radio payer | yes (through E5) |
 | B3 | 15 | V0 → V5 | mesh latency idle and under load | planned |
 | E14 | 20 | V0 | the session's workload as a soak: samples, mesh latency | planned |
@@ -138,7 +138,17 @@ physics:
   stand-ins by design — x6 prints no `=>` line there, and E8 fails closed on it;
 - the wire is veth only, class recovery takes about a minute (the radio: seconds), and the stand-in
   radio payer has no upload path;
-- a gateway restarted from inside an experiment's unit dies with that unit.
+- a gateway restarted from inside an experiment's unit dies with that unit;
+- the stand-in gateway keeps a pfifo leaf under its classes whatever the variant says (its `tollgated`
+  is `faked`): E9's row "the gateway made fq_codel" FAILS on stand-ins, and with it the load row of
+  the gateway's own leaf (≈ 345 ms, as T1's dry-run on master); x5's own graft and the rest pass
+  (E9's rehearsal: 16 passed, 2 failed);
+- the stand-in's snapshot never reaches the floor, so x5's floor rows measure a download at the
+  class's rate — they PASS there without a floor behind them;
+- x5's and x7's pings leave by the host's own address on the leg (`TG_HW_CONTROLLER` on the bench):
+  the stand-in host has none by default. A rehearsal adds one, and the scripts route the payer's
+  replies to that address through the portal while the pings run; without it every row reads
+  `0 - - -`.
 
 A rehearsal that ends FAIL with only such lines is the expected stand-in result; the unit test
 `tests/unit/test_tg_v2_hw_rail.py` keeps the static guards (headers, executables, privacy, placeholders).
