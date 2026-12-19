@@ -1,0 +1,5 @@
+#!/bin/sh
+# modprobe inside a stand-in node: the node shares this host's kernel, and the host's modules are the
+# node's. A module the rail wants loaded is loaded on the host by selftest/parts/8h.sh (net up);
+# here there is nothing to do, and nothing may fail.
+exit 0

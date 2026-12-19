@@ -1660,6 +1660,34 @@ Operational notes:
 - Keep scenarios written against `Bench`-style abstractions: the M5 is a mint
   fixture, not a router — do not point router-only tests at it.
 
+## tollgate-rs hardware rail (bench portal, wire stand-ins, one radio payer)
+
+`scripts/tollgate-rs-hw-rail/` tests a built tollgate-rs `tollgated` on the bench
+portal with wire stand-in payers on the controller and one payer on a mesh-only
+node: the T0/T1 wire templates (rendered by `install.py` from the gitignored
+`.env.local`) and the 8-hour session rail (`tg-v2-hw-8h.sh`: `init → lock →
+preflight → stage → radio … → go <ID> … → close`), one script per experiment.
+Rules that are the rail's own:
+
+- `selftest.sh` first: it proves the plumbing on stand-ins, never the physics.
+  A rehearsal's FAIL lines that read a node's own state are the stand-ins' limit,
+  and no experiment counts as verified until it ran on the hardware and left its
+  evidence directory (`evidence/8h/<session>/NN-<id>/`: checks, numbers, money
+  line, DIGEST, verdict). The EXPECT headers state predictions until then.
+- A check fails closed: `hw8_range` and its kin record FAIL on an empty or
+  non-numeric value and still return 0 — read `checks.txt`, never a helper's exit
+  status. `hw8_bool NAME 1 false` passes whatever happened;
+  `tests/unit/test_tg_v2_hw_rail.py` refuses it — and an `hw8_bool` whose second
+  argument is not a status (it reads a number: a computed `true` FAILs the row).
+- Never `$?` after a condition: capture a command's status into a variable at
+  once (`floor_or_drop` in `tg-v2-hw-checks.sh` passed vacuously that way).
+- Never edit a rendered script while it runs: change the template, re-render
+  with `install.py` (it refuses while a rail unit is active), prove with
+  `--verify`.
+
+See `scripts/tollgate-rs-hw-rail/README.md`; the session itself runs from
+`SESSION-RUNBOOK.md` there.
+
 ## AI Agent Rules
 
 - **Bug reports filed by AI agents go to the upstream repo** ([OpenTollGate/tollgate-module-basic-go](https://github.com/OpenTollGate/tollgate-module-basic-go)). The former working fork (`Amperstrand/tollgate-module-basic-go`) was archived on 2026-10-11 after all content was verified merged upstream — its issue tracker is read-only, so filing there is no longer possible. Historical fork issue numbers (#1–#108) predate the upstream numbering and must not be conflated with it.

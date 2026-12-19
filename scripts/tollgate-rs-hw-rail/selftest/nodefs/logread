@@ -1,0 +1,3 @@
+#!/bin/sh
+# logread of a stand-in node: OpenWrt's ring buffer is not this host's journal. Nothing to show.
+exit 0

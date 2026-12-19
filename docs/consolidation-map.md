@@ -51,7 +51,7 @@ map never restates the commands.
 
 ## Workstream board
 
-Updated 2026-10-13. Statuses are facts about trackers, not aspirations.
+Updated 2026-12-18 (rows 19+; earlier rows as of 2026-10-13). Statuses are facts about trackers, not aspirations.
 
 | # | Workstream | Tracker | Venue | Status |
 |---|---|---|---|---|
@@ -73,6 +73,7 @@ Updated 2026-10-13. Statuses are facts about trackers, not aspirations.
 | 16 | Installer-contract lane wired per-rc into release-check + runbook | module [#925](https://github.com/OpenTollGate/tollgate-module-basic-go/pull/925) | module | **open — sign-off** |
 | 17 | Fail-closed outcomes for required tests (skip ≠ PASS, venue rule) | PRTA [#227](https://github.com/OpenTollGate/physical-router-test-automation/pull/227) | PRTA | **merged**; required-set curation is incremental |
 | 18 | Alpha-rig quick-test entry point (one-command cycle: feed artifact → setup → e2e suite, timed) + pytest rail | PRTA [#274](https://github.com/OpenTollGate/physical-router-test-automation/pull/274) + [#275](https://github.com/OpenTollGate/physical-router-test-automation/pull/275) | PRTA | **merged**; A/B cycles PASS (≈130 s full / 64 s steady), review-hardened, payment E2E over flat L2 proven |
+| 19 | tollgate-rs hardware rail — 8-hour bench session runner, all eighteen experiments of plan v2 (E0–E17) + stand-in selftest + the session's runbook | PRTA [#406](https://github.com/OpenTollGate/physical-router-test-automation/pull/406) | PRTA | **open — draft** (2026-12-19); rehearsed on stand-ins only, NOT RUN on hardware; the bench session is owed |
 
 ## Milestones ahead (smallest effective first)
 

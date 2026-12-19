@@ -1,0 +1,6 @@
+#!/bin/sh
+# reboot, poweroff, halt inside a stand-in node: refused. A stand-in is a namespace set on this host -- the
+# command would reach the host's own reboot -- and the lease's drills never get here (arm-drill's REBOOT is
+# `echo WOULD-REBOOT`). This is the stop sign for anything that tries: loud, and no effect.
+echo "stand-in: $(basename "$0"): REFUSED (a stand-in node is a set of namespaces on the controller; it never reboots)" >&2
+exit 1
