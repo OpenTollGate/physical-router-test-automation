@@ -13,7 +13,8 @@ stand-ins could not show.
 - `python3 scripts/tollgate-rs-hw-rail/install.py --verify` — the rendered rail is this checkout's (no
   line of drift). It does not look at binaries: the variants are in place by eye (`$R/tg-v2-hw/bin-arm`,
   `bin-arm-v1` … `bin-arm-v5`, `bin-mipsel`, `bin-mipsel-v5`).
-- `bash scripts/tollgate-rs-hw-rail/selftest.sh` is green on this host (≈ 25–30 min; nothing else running).
+- `bash scripts/tollgate-rs-hw-rail/selftest.sh` is green on this host (10 min on a quiet host, 30 on a
+  loaded one; nothing else running).
 - `labgrid-client who` — the portal's place is free (the runner locks that one; a hold left by an
   earlier session reads here).
 - The plan beside the rail: `tg-v2-8h-session-plan-v2.md` in `$R` — `init` notes its md5 in `session.txt`.

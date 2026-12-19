@@ -1677,14 +1677,16 @@ Rules that are the rail's own:
 - A check fails closed: `hw8_range` and its kin record FAIL on an empty or
   non-numeric value and still return 0 — read `checks.txt`, never a helper's exit
   status. `hw8_bool NAME 1 false` passes whatever happened;
-  `tests/unit/test_tg_v2_hw_rail.py` refuses it.
+  `tests/unit/test_tg_v2_hw_rail.py` refuses it — and an `hw8_bool` whose second
+  argument is not a status (it reads a number: a computed `true` FAILs the row).
 - Never `$?` after a condition: capture a command's status into a variable at
   once (`floor_or_drop` in `tg-v2-hw-checks.sh` passed vacuously that way).
 - Never edit a rendered script while it runs: change the template, re-render
   with `install.py` (it refuses while a rail unit is active), prove with
   `--verify`.
 
-See `scripts/tollgate-rs-hw-rail/README.md`.
+See `scripts/tollgate-rs-hw-rail/README.md`; the session itself runs from
+`SESSION-RUNBOOK.md` there.
 
 ## AI Agent Rules
 
