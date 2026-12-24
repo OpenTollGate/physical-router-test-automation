@@ -1,0 +1,25 @@
+schema_version = "profile.v1"
+id = "tollgate-backend"
+description = "a TollGate backend DUT: test deps, the service, rogue-DHCP off"
+
+# The test framework's on-router dependencies (lib/deploy.py TEST_DEPS,
+# minus luci/px5g which the tier suites never touch; a venue needing
+# them adds them in its own overlay profile).
+packages = ["curl", "socat", "nodogsplash", "jq"]
+
+# The backend binary and its procd init are CONTENT-ADDRESSED ARTIFACTS
+# delivered with the envelope (see docs/tollgate-provision.md); the
+# wallet reset and the mint pin are per-TEST fixtures, not desired
+# state, and stay in the venue's pre-tier step.
+
+[[services]]
+name = "tollgate-wrt"
+enabled = true
+running = true
+
+# Rogue-DHCP discipline: a backend DUT never serves DHCP/RA on a
+# shared segment (the bench rule; harmless on an isolated VM).
+[uci."dhcp.lan"]
+ignore = "1"
+ra = "disabled"
+dhcpv6 = "disabled"
