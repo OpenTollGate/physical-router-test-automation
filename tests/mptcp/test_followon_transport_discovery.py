@@ -38,6 +38,10 @@ _FOLLOWON_FIELDS = {
     "fips_scope",
     "mesh_underlay",
     "cvm_read_policy",
+    "brag_enabled",
+    "brag_geohash",
+    "brag_relays",
+    "wifistr_relays",
 }
 
 
@@ -113,6 +117,22 @@ def test_transport_status_reports_safe_fallback(router):
     if data.get("feasible") is False:
         assert data.get("mode") == "failover", "infeasible optional mode must report baseline fallback"
         assert data.get("reason")
+
+
+def test_brag_publish_status_is_opt_in_and_wifistr_refuses_while_disabled(router):
+    _schema_or_skip(router)
+    result = router.cli_command("publish", args=["status"], timeout=15)
+    if not result.get("success"):
+        pytest.skip(f"publish command not available: {result.get('error') or result.get('raw', '')[:120]}")
+    data = result.get("data") or {}
+    assert data.get("enabled") is False, "brag/wifistr publishing must be opt-in (disabled by default)"
+    assert data.get("brag_relays", 0) == 0
+    assert data.get("wifistr_relays", 0) == 0
+    refused = router.cli_command("publish", args=["wifistr", "HomeNet-PRTA"], timeout=15)
+    assert not refused.get("success"), f"publish wifistr succeeded while disabled: {refused}"
+    # No config mutation from a refused publish.
+    cfg = _config(router)
+    assert cfg.get("brag_enabled", False) in (False, None)
 
 
 def test_offline_stealth_suggestions_are_suggestion_only(router):
