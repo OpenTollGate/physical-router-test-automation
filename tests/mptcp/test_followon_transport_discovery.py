@@ -42,6 +42,11 @@ _FOLLOWON_FIELDS = {
     "brag_geohash",
     "brag_relays",
     "wifistr_relays",
+    "udp_carrier_enabled",
+    "udp_carrier_mode",
+    "udp_carrier_listen",
+    "udp_carrier_server",
+    "udp_carrier_target",
 }
 
 
