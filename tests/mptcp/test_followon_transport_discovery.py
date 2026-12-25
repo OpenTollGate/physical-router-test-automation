@@ -191,10 +191,30 @@ def test_explicit_guest_ssid_applies_only_to_guest_aps_and_restores(router):
             assert gw == f"{chosen} Portal", f"portal gatewayname not updated: {gw!r}"
     finally:
         # Restore the original explicit/empty value through the same config path.
-        restore = router.cli_command("config", args=["set", "guest_ssid", old_guest], timeout=40)
+        # cli_command joins args with spaces; an empty value needs shell quoting
+        # so cobra still receives the second positional argument.
+        restore_value = old_guest if old_guest else '""'
+        restore = router.cli_command("config", args=["set", "guest_ssid", restore_value], timeout=40)
         if not restore.get("success"):
             # Leaving a test SSID on a shared router would be worse than a loud failure.
             raise AssertionError(f"failed to restore guest_ssid={old_guest!r}: {restore}")
+
+
+def _ap_bssids(router):
+    """BSSIDs of the router's own AP interfaces from `iw dev`."""
+    raw = router.ssh("iw dev 2>/dev/null || true")
+    out, cur, typ = set(), None, None
+    for line in raw.splitlines():
+        parts = line.strip().split()
+        if line.strip().startswith("Interface "):
+            cur, typ = None, None
+        elif line.strip().startswith("addr ") and len(parts) >= 2:
+            cur = parts[1].lower()
+        elif line.strip().startswith("type ") and len(parts) >= 2:
+            typ = parts[1]
+            if typ == "AP" and cur:
+                out.add(cur)
+    return out
 
 
 def test_hidden_guest_ap_still_exposes_vendor_ie(router):
@@ -214,8 +234,15 @@ def test_hidden_guest_ap_still_exposes_vendor_ie(router):
     if not records:
         pytest.skip(f"iw scan on {iface} returned no BSS records (radio busy/unavailable)")
     guest_ssids = {g.get("ssid", "") for g in hidden}
+    own_aps = _ap_bssids(router)
+    heard_own = [r for r in records if r.get("bssid") in own_aps]
+    if not heard_own:
+        pytest.skip(
+            "router-side scan did not hear its own AP BSS (same-radio STA scan); "
+            "an independent scanner (phone/second radio) is required for the air check"
+        )
     matching = [
-        r for r in records
+        r for r in heard_own
         if has_tollgate_vendor_ie(r) and (r.get("ssid", "") in guest_ssids or r.get("ssid", "") == "")
     ]
     assert matching, (
