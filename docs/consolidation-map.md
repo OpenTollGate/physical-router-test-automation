@@ -73,6 +73,7 @@ Updated 2026-10-13. Statuses are facts about trackers, not aspirations.
 | 16 | Installer-contract lane wired per-rc into release-check + runbook | module [#925](https://github.com/OpenTollGate/tollgate-module-basic-go/pull/925) | module | **open — sign-off** |
 | 17 | Fail-closed outcomes for required tests (skip ≠ PASS, venue rule) | PRTA [#227](https://github.com/OpenTollGate/physical-router-test-automation/pull/227) | PRTA | **merged**; required-set curation is incremental |
 | 18 | Alpha-rig quick-test entry point (one-command cycle: feed artifact → setup → e2e suite, timed) + pytest rail | PRTA [#274](https://github.com/OpenTollGate/physical-router-test-automation/pull/274) + [#275](https://github.com/OpenTollGate/physical-router-test-automation/pull/275) | PRTA | **merged**; A/B cycles PASS (≈130 s full / 64 s steady), review-hardened, payment E2E over flat L2 proven |
+| 19 | Follow-on acceptance: vendor-IE hidden guest, stealth suggestion/apply, transport-mode fallback, CVM read-tier contract | this PR (`tests/mptcp/test_followon_transport_discovery.py`, `tests/unit/test_followon_schema_helpers.py`) | PRTA | **open**; unit helper lane 4/4 green, router lane feature-detected (hardware sign-off pending follow-on artifact) |
 
 ## Milestones ahead (smallest effective first)
 
