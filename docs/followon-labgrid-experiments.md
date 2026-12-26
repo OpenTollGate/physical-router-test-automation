@@ -48,5 +48,18 @@ requires genuinely disjoint paths; shared bottleneck must be refused.
 - PRTA follow-on router lane on GL-MT3000: **6 passed, 1 skipped**. Hidden-SSID
   on-air vendor-IE check skipped because router-side scan did not hear its own
   AP BSS; router monitor interface could not be tuned (`Resource busy`) and T14
-  unprivileged `nmcli` does not expose raw IEs. An independent scanner is still
-  required for the air assertion. Router rolled back to pinned `f1a68d17`.
+  unprivileged `nmcli` does not expose raw IEs.
+
+## x280 independent scanner finding (2026-12-26)
+
+x280 (`wlp59s0`, `sudo iw dev wlp59s0 scan freq 5200`) is an independent radio
+and does hear GL-MT3000's hidden 5 GHz guest BSS (`94:83:c4:8c:59:c2`). With the
+follow-on artifact deployed, UCI and `/var/run/hostapd-phy1.conf` both contained
+the TollGate `vendor_elements` (`dd4d21212101...`) and the AP was hidden, but
+the x280 scan block contained **no `Vendor specific` IE** — even for a minimal
+test IE `dd0411223301`. The installed `wpad-basic-mbedtls` binary on GL-MT3000
+only exposes `ap_vendor_elements`/`set_vendor_elements` strings (no full
+`vendor_elements` support). Therefore the on-air vendor-IE assertion currently
+fails on this image/package; full `wpad` (or a build with vendor-elements
+support) is required before claiming the hidden-SSID vendor-IE behavior. Router
+was rolled back to pinned `f1a68d17` and original config/UCI restored.

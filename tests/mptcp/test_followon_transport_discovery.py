@@ -17,6 +17,9 @@ is reported as skipped, never as PASS.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+
 import pytest
 
 from lib.followon_schema import (
@@ -217,6 +220,25 @@ def _ap_bssids(router):
     return out
 
 
+def _scan_records(router):
+    """Scan via an independent host when configured, else the router itself.
+
+    TOLLGATE_FOLLOWON_SCANNER_CMD can be e.g.
+      ssh -o BatchMode=yes x280 'sudo -n iw dev wlp59s0 scan freq 5200'
+    An external scanner hears the router's own hidden BSS (same-radio scans do
+    not), so this is the real on-air path when one is available.
+    """
+    external = os.environ.get("TOLLGATE_FOLLOWON_SCANNER_CMD", "").strip()
+    if external:
+        proc = subprocess.run(external, shell=True, capture_output=True, text=True, timeout=45)
+        return parse_iw_scan_vendor_ies(proc.stdout), external
+    iface = _first_scan_station(router)
+    if not iface:
+        return [], ""
+    raw = router.ssh(f"iw dev {iface} scan 2>/dev/null || true", timeout=30)
+    return parse_iw_scan_vendor_ies(raw), f"router:{iface}"
+
+
 def test_hidden_guest_ap_still_exposes_vendor_ie(router):
     _schema_or_skip(router)
     guests = _guest_sections(router)
@@ -226,20 +248,18 @@ def test_hidden_guest_ap_still_exposes_vendor_ie(router):
     if not any("21212101" in g.get("vendor_elements", "").lower() for g in hidden):
         pytest.skip("no TollGate vendor_elements persisted on guest AP (emitter not deployed)")
 
-    iface = _first_scan_station(router)
-    if not iface:
-        pytest.skip("no station/monitor interface available for a hardware iw scan")
-    raw = router.ssh(f"iw dev {iface} scan 2>/dev/null || true", timeout=30)
-    records = parse_iw_scan_vendor_ies(raw)
+    records, scanner = _scan_records(router)
+    if not scanner:
+        pytest.skip("no station/monitor interface available and TOLLGATE_FOLLOWON_SCANNER_CMD unset")
     if not records:
-        pytest.skip(f"iw scan on {iface} returned no BSS records (radio busy/unavailable)")
+        pytest.skip(f"iw scan via {scanner} returned no BSS records (radio busy/unavailable)")
     guest_ssids = {g.get("ssid", "") for g in hidden}
     own_aps = _ap_bssids(router)
     heard_own = [r for r in records if r.get("bssid") in own_aps]
     if not heard_own:
         pytest.skip(
-            "router-side scan did not hear its own AP BSS (same-radio STA scan); "
-            "an independent scanner (phone/second radio) is required for the air check"
+            f"scan via {scanner} did not hear the router's own AP BSS "
+            "(same-radio router scan or out of range); an independent scanner is required"
         )
     matching = [
         r for r in heard_own
