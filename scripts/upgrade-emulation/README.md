@@ -29,7 +29,9 @@ fresh V2-keyset wallets).
 
 Host: **ai-legion-small** (not ai-legion — that box is reserved by the #110 soak
 while it runs). VM: OpenWrt 24.10.1 x86_64 from
-`~/tollgate-virtual-lab/images/openwrt-base.qcow2`, 10.99.99.1/24 behind NAT
+`~/tollgate-virtual-lab/images/openwrt-base.qcow2` *(as recorded — BELOW the minimum supported
+release 25.12.7 of 2026-12-25: this emulation is bound to that baked base image; a 25.12.7
+base is a re-bake, not a pin)*, 10.99.99.1/24 behind NAT
 (host 10.99.99.2). Build with tmbg `packaging/local-build-ipk.sh` + the pinned
 toolchain from `packaging/build-inputs.json` (go1.25.8 + upx 5.2.1 via
 `scripts/fetch-upx.sh`).

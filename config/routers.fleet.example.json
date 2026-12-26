@@ -1,5 +1,5 @@
 {
-  "_comment": "Private-inventory example. Copy to config/routers.json (gitignored) and never add secrets. The MT6000 is deliberately absent.",
+  "_comment": "Private-inventory example. Copy to config/routers.json (gitignored) and never add secrets. The MT6000 is deliberately absent. MINIMUM OPENWRT (owner ruling 2026-12-25): 25.12.7. The openwrtVersion values here are the RECORDED state of these units (25.12.5) — below the minimum: preflight reports them ready for no router lane, the session gate refuses them (exit status 10) and scripts/build-firmware.py refuses to build for them, unless PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set. Upgrade the units, then update the record.",
   "default": "e750-lab",
   "routers": {
     "e750-lab": {

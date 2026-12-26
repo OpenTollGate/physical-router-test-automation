@@ -108,6 +108,11 @@ tar --zstd -xf openwrt-imagebuilder-*.tar.zst && cd openwrt-imagebuilder-*/
 time make image PROFILE=dlink_covr-x1860-a1 PACKAGES="nodogsplash jq"
 ```
 
+> **Recorded on 25.12.5 — below the minimum** supported release 25.12.7 (owner ruling
+> 2026-12-25). The datapoint below stands as the record of that build. For a current build the
+> 25.12.7 ImageBuilder exists (`openwrt-imagebuilder-25.12.7-ramips-mt7621.Linux-x86_64.tar.zst`,
+> `942550b7…` in the release's `sha256sums`); the timings were not re-measured on it.
+
 ## One-time host prep (ai-legion-small)
 
 Stable bench-NIC addressing so NetworkManager never strands the rig

@@ -10,7 +10,9 @@ cause was resolved by prior worker; do not re-debug SSH auth.
   tests/browser/. Working dir for commands: tests/browser/.
 - Laptop: enp0s31f6 = 192.168.1.200/24 (router br-lan). WiFi wlp58s0 =
   internet. sudo NOPASSWD. sshpass installed.
-- Router: GL-MT3000 at 192.168.1.1, OpenWrt 24.10.4, root SSH password:
+- Router: GL-MT3000 at 192.168.1.1, OpenWrt 24.10.4 *(as recorded for this task — BELOW the
+  minimum supported release 25.12.7 of 2026-12-25: a browser spec judging its image refuses
+  such a target unless `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is set; flash 25.12.7 first)*, root SSH password:
   password. Internet via laptop NAT (working).
 - Wizard binary alpha16 at /tmp/net4sats-wizard (14.6 MB). Run
   `sha256sum /tmp/net4sats-wizard` and `/tmp/net4sats-wizard --version`
