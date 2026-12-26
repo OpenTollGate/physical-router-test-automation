@@ -179,6 +179,33 @@ def test_validate_mainline_filename_refuses_a_release_below_the_minimum():
     assert len(cf.validate_mainline_filename(old)) == 2
 
 
+def test_verify_image_refuses_a_sha256_mismatch(tmp_path):
+    image = _mainline_copy(tmp_path, b"not the real image")
+    problems = cf.verify_cudy_image(image, expected_sha256=cf.MAINLINE_IMAGE_SHA256)
+    assert len(problems) == 1 and "sha256" in problems[0] and "refusing to flash" in problems[0]
+
+
+def test_verify_image_refuses_a_size_mismatch(tmp_path):
+    image = _mainline_copy(tmp_path, b"short")
+    problems = cf.verify_cudy_image(image, expected_sha256=_sha(image), expected_size=cf.MAINLINE_IMAGE_SIZE)
+    assert len(problems) == 1 and "size" in problems[0]
+
+
+def test_verify_image_accepts_the_real_bytes_when_the_hash_is_supplied(tmp_path):
+    image = _transitional_copy(tmp_path, b"exactly these bytes")
+    assert cf.verify_cudy_image(
+        image, expected_sha256=_sha(image), filename_validator=cf.validate_transitional_filename
+    ) == []
+    mainline = _mainline_copy(tmp_path, b"exactly these bytes")
+    assert cf.verify_cudy_image(
+        mainline, expected_sha256=_sha(mainline), filename_validator=cf.validate_mainline_filename
+    ) == []
+
+
+def test_verify_image_reports_a_missing_file(tmp_path):
+    assert "does not exist" in cf.verify_cudy_image(str(tmp_path / "nope.bin"), expected_sha256="0" * 64)[0]
+
+
 def test_verify_transitional_and_mainline_pin_both_real_hashes():
     """The two hashes the docs publish are the two the code pins."""
     assert cf.TRANSITIONAL_IMAGE_SHA256 == "8ee579d1b970488ee06f47964ac27ef88bc627b563cea00b88f1cb3a2917ec64"
