@@ -128,8 +128,39 @@ def test_wipe_refuses_an_image_whose_name_is_below_the_minimum(stubs):
     image = stubs.tmp / "openwrt-25.12.5-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin"
     done = _wipe(stubs, "--image", str(image))
     assert done.returncode == 1
-    assert "OpenWrt 25.12.5 on the router at 192.0.2.1 (image openwrt-25.12.5-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin) is below" in done.stderr
+    assert _refusal(image.name) in done.stderr
     assert stubs.calls() == []
+
+
+def test_wipe_refuses_an_image_whose_name_carries_no_release_before_the_fetch(stubs):
+    """A local name such as fw.bin could never be listed in the official sums either: refused by
+    the gate, before the release sha256sums is fetched — not one curl."""
+    image = stubs.tmp / "fw.bin"
+    image.write_bytes(b"x")
+    done = _wipe(stubs, "--image", str(image), "--commit")
+    assert done.returncode == 1
+    assert _refusal("fw.bin") in done.stderr
+    assert stubs.calls() == []
+
+
+def test_wipe_keeps_the_listing_check_for_a_named_release_the_sums_do_not_list(stubs):
+    """A name that carries a release at the minimum passes the gate and goes on to the official
+    sha256sums, where a local build is not listed: that refusal is the script's own, unchanged."""
+    image = stubs.tmp / "openwrt-25.12.7-mybuild.bin"
+    image.write_bytes(b"x")
+    done = _wipe(stubs, "--image", str(image))
+    assert done.returncode == 1 and "FAIL: cannot fetch" in done.stderr  # reached the official sums
+    assert "Refusing. To proceed anyway" not in done.stderr
+    assert [c.split()[0] for c in stubs.calls()] == ["curl"]
+
+
+def test_wipe_override_on_a_no_release_name_warns_and_goes_on_to_the_listing_check(stubs):
+    image = stubs.tmp / "fw.bin"
+    image.write_bytes(b"x")
+    done = _wipe(stubs, "--image", str(image), **OVERRIDE_ENV)
+    assert done.stderr.startswith(f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway. image 'fw.bin'")
+    assert "FAIL: cannot fetch" in done.stderr
+    assert [c.split()[0] for c in stubs.calls()] == ["curl"]
 
 
 def test_wipe_passes_at_the_minimum_and_goes_on_to_fetch_the_release_sums(stubs):

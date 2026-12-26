@@ -15,7 +15,8 @@ install — policy identical, choices differ"** (`t_a05094ad`, board
   gate, which refuses a below-minimum device (exit status 10) *before* `test_03` flashes anything:
   so this e2e cannot be what upgrades such a bench. Flash it with `scripts/fresh-flash.py --flash`
   first (no session gate; it flashes the pinned 25.12.7 image and verifies the board), then run
-  the e2e. `install-path-e2e.py --flash-and-run` says the same and refuses before taking the lock.
+  the e2e. `install-path-e2e.py --flash-and-run` says the same: under the bench lock, after one
+  read-only release probe, it refuses before the wallet probe and before its pytest session starts.
 * unit coverage: `tests/unit/test_install_paths.py`, `test_fresh_flash.py`,
   `test_bench_lock.py`
 

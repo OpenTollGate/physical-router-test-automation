@@ -554,7 +554,7 @@ def _openwrt_minimum_gate(router: Router) -> None:
 
     The minimum is 25.12.7 (owner ruling 2026-12-25; the rule lives in
     :mod:`lib.openwrt_minimum`).  One sentence names the device's version, the
-    minimum and the override, and the session stops with exit status 3 — before
+    minimum and the override, and the session stops with exit status 10 — before
     anything has been written to the device.  With
     ``PRTA_ALLOW_UNSUPPORTED_OPENWRT=1`` set the same sentence is a WARNING and
     the session continues.  A device that does not answer the probe is not judged

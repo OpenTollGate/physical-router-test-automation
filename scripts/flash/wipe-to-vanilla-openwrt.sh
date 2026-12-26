@@ -15,6 +15,10 @@
 #    --ip <addr>            router address (default 192.168.1.1)
 #    --password <pw>        root password (else you are prompted, or set ROUTER_PW)
 #    --image <file>         use a local sysupgrade .bin instead of downloading
+#                           (judged by its name first: below the minimum, or a name
+#                           that carries no release -> refused before anything is
+#                           fetched; it must still be listed in the official
+#                           sha256sums for --version)
 #    --version <ver>        OpenWrt release to install (default 25.12.7, the minimum
 #                             supported release — an earlier one is refused unless
 #                             PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set)
@@ -258,12 +262,13 @@ require_supported_image() {
 
 # --- the minimum supported OpenWrt (owner ruling 2026-12-25) -----------------
 # Judged before anything is fetched or staged: the release this run installs
-# (--version), and — when the --image filename names one — that release too.
-# (An official file for another release fails the sha256 check below anyway.)
+# (--version), and the --image by its name — a name below the minimum, or one
+# that carries no release, is refused here.  A named release that passes still
+# has to be listed in the official sha256sums for $VERSION below: a local build
+# or another release's official file stops there, as before.
 require_supported_openwrt "$VERSION" "the router at $IP" || exit 1
 if [ -n "$IMAGE" ]; then
-  IMG_VER="$(openwrt_image_version "$IMAGE")"
-  [ -z "$IMG_VER" ] || require_supported_openwrt "$IMG_VER" "the router at $IP (image $(basename "$IMAGE"))" || exit 1
+  require_supported_image "$IMAGE" || exit 1
 fi
 
 # ---------------------------------------------------------------- image

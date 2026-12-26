@@ -207,7 +207,7 @@ before the first write:
 | `scripts/offline/install-offline.sh` | the router's `DISTRIB_RELEASE` | `REFUSED(11)` |
 | `scripts/rig-flash.sh` — in-place, from-scratch, switch-upgrade | the version each lane is asked to flash | exit 1, the unit untouched (`download` is not gated: it writes no device) |
 | `scripts/bench/bench-cycle.sh` | the lane image by its name, before the lock and the teardown trap | exit 2, nothing sent to the router |
-| `scripts/flash/wipe-to-vanilla-openwrt.sh` | `--version`, and the release the `--image` filename names | exit 1, before anything is fetched or staged |
+| `scripts/flash/wipe-to-vanilla-openwrt.sh` | `--version`, and `--image` by its name (a name that carries no release too) | exit 1, before anything is fetched or staged — the listing check against the official `sha256sums` is unchanged for a named release that passes |
 | `scripts/build-firmware.py` | the inventory-declared version | exit 1 before the public image builder is asked, and before `--flash` |
 | `scripts/uboot-recover.py` | the image by its name | exit 1, before the host interface is re-addressed and before the upload |
 | `scripts/flash-routers.mjs` | the image, before the watcher starts | throws the refusal; no router is seen, none is flashed |
@@ -224,7 +224,8 @@ that install a package, set uci, restart a service or switch radios on a device 
 firmware are not gated standalone yet (under pytest they sit behind the session gate):
 `scripts/deploy.sh`, `scripts/deploy-configwizzard.sh`, `scripts/deploy-configwizzard-release.sh`,
 `scripts/deploy-local-vm.sh`, `scripts/provision-router.sh`, `scripts/provision-local-lab.sh`,
-`scripts/local-compile-to-router.sh`, `scripts/install-fleet-keys.py`, `scripts/quiesce-router.py`,
+`scripts/local-compile-to-router.sh`, `scripts/make-film.py` (deploys the portal SPA to the router and
+restarts uhttpd), `scripts/install-fleet-keys.py`, `scripts/quiesce-router.py`,
 `scripts/fee-hotpatch.sh`, `scripts/release-matrix.py`, `scripts/release-test.sh`,
 `scripts/release-validate.sh`, `scripts/release/tag-pre18.sh`, `scripts/extensive-test.sh`,
 `scripts/test-config-save-e2e.sh`, `scripts/router-vm-smoke.sh`, `scripts/run-local-tests.sh`,
