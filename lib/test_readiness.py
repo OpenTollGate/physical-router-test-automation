@@ -108,6 +108,15 @@ class ReadinessReport:
     def failed_checks(self) -> list[Check]:
         return [c for c in self.checks if not c.passed]
 
+    @property
+    def refused_by_minimum(self) -> bool:
+        """Did the device fail the minimum-OpenWrt check?
+
+        Nothing is written to such a device — not by :meth:`fix`, not by the
+        retry in :func:`ensure_ready`: it is not a device under test.
+        """
+        return any(c.name == "openwrt_minimum" and not c.passed for c in self.checks)
+
     def summary(self) -> str:
         lines = [f"Readiness: {'READY ✅' if self.ready else 'NOT READY ❌'}"]
         for c in self.checks:
@@ -116,19 +125,27 @@ class ReadinessReport:
         return "\n".join(lines)
 
     def fix(self) -> None:
-        """Attempt to reach ready state from current state."""
+        """Attempt to reach ready state from current state.
+
+        A device that failed the minimum-OpenWrt check gets NOTHING written:
+        no other check's fix runs on it (they start services, commit uci and
+        deauth clients — on a device that is not a device under test).  It
+        needs a flash to >= the minimum, which is not a readiness fix.
+        """
         log.info("Attempting to fix readiness issues...")
+        if self.refused_by_minimum:
+            log.error(
+                "  NOT fixing anything: the device is below the minimum OpenWrt %s (or names no "
+                "stable release). Flash it to >= %s, or set %s=1 for a deliberate exception.",
+                om.MINIMUM_OPENWRT,
+                om.MINIMUM_OPENWRT,
+                om.ALLOW_UNSUPPORTED_ENV,
+            )
+            return
         for check in self.failed_checks:
             log.info(f"  Fixing: {check.name}")
             if check.name == "router_ssh":
                 pass  # can't fix — need physical access
-            elif check.name == "openwrt_minimum":
-                # not a readiness fix: the device needs a flash to >= the minimum
-                log.error(
-                    "  cannot fix: flash the device to OpenWrt >= %s, or set %s=1 deliberately",
-                    om.MINIMUM_OPENWRT,
-                    om.ALLOW_UNSUPPORTED_ENV,
-                )
             elif check.name == "tollgate_running":
                 _ssh(self.router_ip, "/etc/init.d/tollgate-wrt start", self.password)
                 time.sleep(10)
@@ -174,13 +191,24 @@ def ensure_ready(
     auto_fix: bool = True,
     max_fix_attempts: int = 2,
 ) -> ReadinessReport:
-    """Check readiness, optionally fix issues, return final report."""
+    """Check readiness, optionally fix issues, return final report.
+
+    A device below the minimum OpenWrt is reported NOT READY and nothing is
+    written to it: neither :meth:`ReadinessReport.fix` nor the retry below
+    runs on it.  (This function is reached without the pytest session gate —
+    ``tests/scenarios/test_net4sats_ux.py`` calls it from a module fixture
+    with its own ``ROUTER_IP`` — so this is the one gate on that path.)
+    """
 
     for attempt in range(max_fix_attempts + 1):
         report = _check_ready(router_ip, password, phone_mac)
 
         if report.ready:
             log.info("Router + phone ready for testing ✅")
+            return report
+
+        if report.refused_by_minimum:
+            log.error("Device below the minimum OpenWrt — not ready, and nothing was written:\n%s", report.summary())
             return report
 
         if attempt < max_fix_attempts and auto_fix:
