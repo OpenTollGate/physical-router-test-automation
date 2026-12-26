@@ -40,6 +40,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -256,8 +257,12 @@ def _judge(
         subject=subject,
     )
     if result.standing != SUPPORTED and result.overridden:
-        # an override is said out loud: no caller can proceed on it silently
+        # An override is said out loud: no caller can proceed on it silently.
+        # The log for scripts, and Python's warnings channel for pytest — a
+        # passing session swallows captured output, but prints its warnings
+        # summary, so the exception is on screen in every run.
         log.warning(result.verdict)
+        warnings.warn(result.verdict, UserWarning, stacklevel=3)
     return result
 
 

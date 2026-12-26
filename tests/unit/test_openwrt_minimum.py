@@ -154,7 +154,9 @@ def test_a_supported_device_has_nothing_to_say():
 
 
 def test_the_override_passes_and_warns(caplog):
-    with caplog.at_level("WARNING", logger="lib.openwrt_minimum"):
+    with caplog.at_level("WARNING", logger="lib.openwrt_minimum"), pytest.warns(
+        UserWarning, match="proceeding anyway"
+    ) as recorded:
         standing = om.evaluate("24.10.2", device="router alpha", env=ENV)
     assert standing.supported
     assert standing.standing == om.OLDER  # the fact does not change, only the verdict
@@ -163,6 +165,10 @@ def test_the_override_passes_and_warns(caplog):
         f"OpenWrt 24.10.2 on router alpha is below the minimum supported release 25.12.7 {RULING}."
     )
     assert standing.verdict in caplog.text  # said out loud, never silent
+    # ... and on Python's warnings channel, where a passing pytest session
+    # still prints it (captured output would be swallowed)
+    assert str(recorded[0].message) == standing.verdict
+    assert recorded[0].filename == __file__
     assert om.require_supported("SNAPSHOT", env=ENV).overridden
 
 
