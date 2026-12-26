@@ -39,6 +39,14 @@
 set -euo pipefail
 trap 'rm -rf "${overlay_dir:-}" 2>/dev/null || true' EXIT
 
+# The minimum supported OpenWrt (owner ruling 2026-12-25): the shared shell gate
+# (scripts/lib/openwrt-minimum.sh). Every lane judges the version it is asked to
+# flash BEFORE its first write to the unit; PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is
+# the deliberate exception (it warns and continues).
+readonly OPENWRT_MINIMUM_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/lib" && pwd)/openwrt-minimum.sh"
+# shellcheck source=lib/openwrt-minimum.sh
+. "$OPENWRT_MINIMUM_LIB"
+
 readonly IMAGE_DIR="${RIG_IMAGE_DIR:-$HOME/rig-flash-images}"
 readonly SOPS_KEY="${SOPS_AGE_KEY_FILE:-$HOME/.config/age/keys.txt}"
 readonly SECRETS="${RIG_SECRETS:-$HOME/conwrt-bench/secrets/secrets.json}"
@@ -241,6 +249,7 @@ verify_unit() {
 
 cmd_in_place() {
   local unit="$1" version="${2:-24.10.8}" ip img overlay_dir backup
+  require_supported_openwrt "$version" "unit $unit (in-place)" || exit 1
   ip="$(unit_ip "$unit")"; img="$IMAGE_DIR/$(image_name "$version")"
   verify_local_image "$version"
 
@@ -284,6 +293,7 @@ cmd_from_scratch() {
   # sysupgrade -n with the same overlay. Requires --confirm.
   local unit="${1:-}" version="${2:-24.10.8}"
   [ "${3:-}" = "--confirm" ] || { echo "from-scratch is recovery-only: pass --confirm (see docs/rig-flash.md)"; exit 2; }
+  require_supported_openwrt "$version" "unit $unit (from-scratch)" || exit 1
   local port ip bootip img initramfs
   port="$(unit_port "$unit")"; ip="$(unit_ip "$unit")"; bootip="$(unit_bootip "$unit")"
   img="$IMAGE_DIR/$(image_name "$version")"; initramfs="$IMAGE_DIR/$(initramfs_name "$version")"
@@ -353,6 +363,7 @@ cmd_switch_upgrade() {
       *) echo "unknown flag: $a" >&2; exit 2 ;;
     esac
   done
+  require_supported_openwrt "$version" "the lab switch (switch-upgrade)" || exit 1
   $confirm || { echo "REFUSED: this reboots the lab switch (cold-cycles every PD). Pass --confirm after the checklist in docs/rig-flash.md"; exit 2; }
   command -v herdr >/dev/null && herdr agent get phone 2>/dev/null | grep -q '"agent_status":"working"' \
     && { echo "REFUSED: herdr agent 'phone' is working (E2E in progress — a switch reboot kills its serial feed)"; exit 2; }

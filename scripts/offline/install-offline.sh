@@ -84,50 +84,178 @@ word_in() { # word_in <word> <space-separated list>
 }
 
 # >>> openwrt minimum >>>
-# The minimum supported OpenWrt on a device under test is 25.12.7 (owner ruling
-# 2026-12-25: earlier releases lack its security updates and are not supported).
-# This is the POSIX-shell copy of lib/openwrt_minimum.py, which holds this one to
-# the Python rule case for case (tests/unit/test_openwrt_minimum.py).  Change
-# both, in one commit.
+# Refused alike: anything below the minimum, and a version that names no stable
+# release (SNAPSHOT, -rc1, a git-describe string; an image name that carries no
+# release). A track with fewer numbers than the minimum ("25", "25.12") is its
+# newest stable release.
 #
-#   openwrt_standing VERSION      prints: supported | older | no-release
-#
-# A track with fewer numbers than the minimum ("25", "25.12") is its newest
-# stable release; anything with a suffix ("-rc1", "-SNAPSHOT") or no leading
-# number ("snapshot", a git-describe string) names no stable release.
-TGOFFLINE_MIN_OPENWRT="25.12.7"
-TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT="PRTA_ALLOW_UNSUPPORTED_OPENWRT"
+#   openwrt_standing VERSION                      prints: supported | older | no-release
+#   openwrt_image_version FILENAME                prints the release an image filename names
+#   openwrt_reason VERSION [DEVICE]               prints why a version is not supported
+#                                                 (nothing, rc 1, when it is supported)
+#   openwrt_refusal VERSION [DEVICE]              the sentence to refuse with
+#   openwrt_override_warning VERSION [DEVICE]     the same sentence as a warning
+#   require_supported_openwrt VERSION [DEVICE]    the gate: rc 1 + the refusal on stderr;
+#                                                 the WARNING + rc 0 under the override
+#   openwrt_image_reason FILENAME                 the four image forms of the above
+#   openwrt_image_refusal FILENAME
+#   openwrt_image_override_warning FILENAME
+#   require_supported_image FILENAME
+OPENWRT_MIN_SUPPORTED="25.12.7"
+OPENWRT_ALLOW_UNSUPPORTED="PRTA_ALLOW_UNSUPPORTED_OPENWRT"
+OPENWRT_RULING="owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here"
 
 openwrt_standing() {
-    tg_v="$1"
-    tg_v="${tg_v#"${tg_v%%[![:space:]]*}"}"   # trimmed on both sides, as the Python rule trims
-    tg_v="${tg_v%"${tg_v##*[![:space:]]}"}"
-    tg_nums=""
+    owrt_v="$1"
+    owrt_v="${owrt_v#"${owrt_v%%[![:space:]]*}"}"   # trimmed on both sides, as the Python rule trims
+    owrt_v="${owrt_v%"${owrt_v##*[![:space:]]}"}"
+    owrt_nums=""
     while :; do
-        tg_d="${tg_v%%[!0-9]*}"
-        [ -n "$tg_d" ] || break
+        owrt_d="${owrt_v%%[!0-9]*}"
+        [ -n "$owrt_d" ] || break
         # a component is a u32 (length first: the shell's arithmetic may wrap)
-        if [ "${#tg_d}" -gt 10 ] || [ "$tg_d" -gt 4294967295 ]; then
+        if [ "${#owrt_d}" -gt 10 ] || [ "$owrt_d" -gt 4294967295 ]; then
             printf 'no-release\n'
             return 0
         fi
-        tg_nums="$tg_nums $tg_d"
-        tg_v="${tg_v#"$tg_d"}"
-        case "$tg_v" in
-            .[0-9]*) tg_v="${tg_v#.}" ;;
+        owrt_nums="$owrt_nums $owrt_d"
+        owrt_v="${owrt_v#"$owrt_d"}"
+        case "$owrt_v" in
+            .[0-9]*) owrt_v="${owrt_v#.}" ;;
             *) break ;;
         esac
     done
-    [ -n "$tg_nums" ] || { printf 'no-release\n'; return 0; }
-    tg_i=0
-    for tg_have in $tg_nums; do
-        tg_i=$((tg_i + 1))
-        case "$tg_i" in 1) tg_want=25 ;; 2) tg_want=12 ;; 3) tg_want=7 ;; *) break ;; esac
-        if [ "$tg_have" -lt "$tg_want" ]; then printf 'older\n'; return 0; fi
-        [ "$tg_have" -gt "$tg_want" ] && break
+    [ -n "$owrt_nums" ] || { printf 'no-release\n'; return 0; }
+    owrt_i=0
+    # shellcheck disable=SC2086  # the components are meant to be split
+    for owrt_have in $owrt_nums; do
+        owrt_i=$((owrt_i + 1))
+        case "$owrt_i" in 1) owrt_want=25 ;; 2) owrt_want=12 ;; 3) owrt_want=7 ;; *) break ;; esac
+        if [ "$owrt_have" -lt "$owrt_want" ]; then printf 'older\n'; return 0; fi
+        if [ "$owrt_have" -gt "$owrt_want" ]; then break; fi
     done
-    if [ -n "$tg_v" ]; then printf 'no-release\n'; else printf 'supported\n'; fi
+    if [ -n "$owrt_v" ]; then printf 'no-release\n'; else printf 'supported\n'; fi
     return 0
+}
+
+openwrt_image_version() {
+    # The release an OpenWrt image FILENAME names ('' when it names none):
+    # openwrt-25.12.7-<target>-... -> 25.12.7; openwrt-25.12.7-rc1-... -> 25.12.7-rc1;
+    # a snapshot (no release in the name) and a date-named build -> ''.
+    owrt_name="$(printf '%s' "${1##*/}" | tr 'A-Z' 'a-z')"
+    case "$owrt_name" in
+        openwrt-[0-9]*) owrt_rest="${owrt_name#openwrt-}" ;;
+        *) printf '\n'; return 0 ;;
+    esac
+    owrt_ver=""
+    while :; do
+        owrt_d="${owrt_rest%%[!0-9]*}"
+        case "$owrt_d" in ''|???*) break ;; esac      # a component is one or two digits
+        owrt_ver="${owrt_ver:+$owrt_ver.}$owrt_d"
+        owrt_rest="${owrt_rest#"$owrt_d"}"
+        case "$owrt_rest" in
+            .[0-9]*) owrt_rest="${owrt_rest#.}" ;;
+            *) break ;;
+        esac
+    done
+    case "$owrt_ver" in
+        ''|*.*) ;;
+        *) printf '\n'; return 0 ;;                  # a single number is a date-named build, not a release
+    esac
+    case "$owrt_rest" in
+        -rc[0-9]*)
+            owrt_rc="${owrt_rest#-rc}"
+            owrt_rc="${owrt_rc%%[!0-9]*}"
+            owrt_rest="${owrt_rest#-rc$owrt_rc}"
+            owrt_ver="$owrt_ver-rc$owrt_rc"
+            ;;
+        -rc*) printf '\n'; return 0 ;;                # "-rc" with no number behind it: not a release
+    esac
+    case "$owrt_rest" in
+        -*) printf '%s\n' "$owrt_ver" ;;
+        *) printf '\n' ;;
+    esac
+    return 0
+}
+
+openwrt_reason() {
+    owrt_reason_s="$(openwrt_standing "${1:-}")"
+    [ "$owrt_reason_s" = supported ] && return 1
+    owrt_reason_on="${2:+ on $2}"
+    if [ "$owrt_reason_s" = older ]; then
+        printf 'OpenWrt %s%s is below the minimum supported release %s (%s).\n' \
+            "$1" "$owrt_reason_on" "$OPENWRT_MIN_SUPPORTED" "$OPENWRT_RULING"
+    else
+        printf "OpenWrt version '%s'%s names no stable release, so it cannot be shown to be at least the minimum supported release %s.\n" \
+            "$1" "$owrt_reason_on" "$OPENWRT_MIN_SUPPORTED"
+    fi
+    return 0
+}
+
+openwrt_refusal() {
+    printf '%s Refusing. To proceed anyway, set %s=1: it warns and continues.\n' \
+        "$(openwrt_reason "$@")" "$OPENWRT_ALLOW_UNSUPPORTED"
+}
+
+openwrt_override_warning() {
+    printf 'WARNING: %s=1 is set: proceeding anyway. %s\n' \
+        "$OPENWRT_ALLOW_UNSUPPORTED" "$(openwrt_reason "$@")"
+}
+
+openwrt_image_reason() {
+    owrt_img_file="${1##*/}"
+    owrt_img_v="$(openwrt_image_version "$owrt_img_file")"
+    if [ -n "$owrt_img_v" ]; then
+        owrt_img_subject="image '$owrt_img_file' (OpenWrt $owrt_img_v)"
+        owrt_img_judged="$owrt_img_v"
+    else
+        owrt_img_subject="image '$owrt_img_file'"
+        owrt_img_judged="$owrt_img_file"
+    fi
+    owrt_img_s="$(openwrt_standing "$owrt_img_judged")"
+    [ "$owrt_img_s" = supported ] && return 1
+    if [ "$owrt_img_s" = older ]; then
+        printf '%s is below the minimum supported release %s (%s).\n' \
+            "$owrt_img_subject" "$OPENWRT_MIN_SUPPORTED" "$OPENWRT_RULING"
+    else
+        printf '%s names no stable release, so it cannot be shown to be at least the minimum supported release %s.\n' \
+            "$owrt_img_subject" "$OPENWRT_MIN_SUPPORTED"
+    fi
+    return 0
+}
+
+openwrt_image_refusal() {
+    printf '%s Refusing. To proceed anyway, set %s=1: it warns and continues.\n' \
+        "$(openwrt_image_reason "$@")" "$OPENWRT_ALLOW_UNSUPPORTED"
+}
+
+openwrt_image_override_warning() {
+    printf 'WARNING: %s=1 is set: proceeding anyway. %s\n' \
+        "$OPENWRT_ALLOW_UNSUPPORTED" "$(openwrt_image_reason "$@")"
+}
+
+require_supported_openwrt() {
+    owrt_gate_s="$(openwrt_standing "${1:-}")"
+    [ "$owrt_gate_s" = supported ] && return 0
+    if [ "${PRTA_ALLOW_UNSUPPORTED_OPENWRT:-}" = 1 ]; then
+        openwrt_override_warning "$@" >&2
+        return 0
+    fi
+    openwrt_refusal "$@" >&2
+    return 1
+}
+
+require_supported_image() {
+    owrt_gate_file="${1##*/}"
+    owrt_gate_v="$(openwrt_image_version "$owrt_gate_file")"
+    owrt_gate_s="$(openwrt_standing "${owrt_gate_v:-$owrt_gate_file}")"
+    [ "$owrt_gate_s" = supported ] && return 0
+    if [ "${PRTA_ALLOW_UNSUPPORTED_OPENWRT:-}" = 1 ]; then
+        openwrt_image_override_warning "$owrt_gate_file" >&2
+        return 0
+    fi
+    openwrt_image_refusal "$owrt_gate_file" >&2
+    return 1
 }
 # <<< openwrt minimum <<<
 
@@ -454,20 +582,18 @@ case "$pm" in
 esac
 
 # --- the minimum supported OpenWrt (owner ruling 2026-12-25) -----------------
-tg_standing="$(openwrt_standing "${rel_ver:-}")"
-if [ "$tg_standing" = older ]; then
-    tg_why="OpenWrt ${rel_ver:-} is below the minimum supported release $TGOFFLINE_MIN_OPENWRT (owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here)."
-elif [ "$tg_standing" = no-release ]; then
-    tg_why="OpenWrt version '${rel_ver:-}' names no stable release, so it cannot be shown to be at least the minimum supported release $TGOFFLINE_MIN_OPENWRT."
-fi
-if [ -z "${tg_why:-}" ]; then
-    gate_pass openwrt_minimum "OpenWrt ${rel_ver} is at or above the minimum $TGOFFLINE_MIN_OPENWRT"
+# The same gate every flasher uses (openwrt_refusal / openwrt_override_warning
+# above): a router below 25.12.7, or naming no stable release, gets nothing
+# staged — unless PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set, and then it is a
+# WARNING in the gate table.
+if [ "$(openwrt_standing "${rel_ver:-}")" = supported ]; then
+    gate_pass openwrt_minimum "OpenWrt ${rel_ver} is at or above the minimum $OPENWRT_MIN_SUPPORTED"
 elif [ "${PRTA_ALLOW_UNSUPPORTED_OPENWRT:-}" = 1 ]; then
-    tg_why="WARNING: $TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT=1 is set: proceeding anyway. $tg_why"
+    tg_why="$(openwrt_override_warning "${rel_ver:-}")"
     echo "$tg_why" >&2
     gate_pass openwrt_minimum "$tg_why"
 else
-    tg_why="$tg_why Refusing. To proceed anyway, set $TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT=1: it warns and continues."
+    tg_why="$(openwrt_refusal "${rel_ver:-}")"
     gate_fail openwrt_minimum "$tg_why"
     echo "REFUSED(11): $tg_why"
     echo "REFUSED(11): $tg_why" >&2

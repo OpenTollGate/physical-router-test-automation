@@ -1,5 +1,5 @@
 {
-  "_comment": "Bench lanes for the TBMG trust pipeline. 'router' is the IP as seen FROM THE GATEWAY (cobrador). 'image'/'pkg' are gateway-local paths (omit to skip that step). Keep in sync with the PRTA registry (config/routers.json).",
+  "_comment": "Bench lanes for the TBMG trust pipeline. 'router' is the IP as seen FROM THE GATEWAY (cobrador). 'image'/'pkg' are gateway-local paths (omit to skip that step). Keep in sync with the PRTA registry (config/routers.json). MINIMUM OPENWRT (owner ruling 2026-12-25, 25.12.7): scripts/bench/bench-cycle.sh judges the image by its name before anything is written to the router. Lane 24/ipk's image is below the minimum and lane 25/apk's image name carries no release, so BOTH flashes are refused by default: point a lane at the official release-named 25.12.7 image on the gateway, or set PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 for a deliberate exception.",
   "lanes": [
     {
       "lane": "24/ipk",

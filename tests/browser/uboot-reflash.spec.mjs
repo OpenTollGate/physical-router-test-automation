@@ -31,7 +31,7 @@
  * Do not report this as a working flasher until that run has happened.
  *
  * Run (only when the operator confirms the box is in U-Boot mode):
- *   UBOOT_IMAGE=~/img/openwrt-25.12.5-mediatek-filogic-glinet_gl-mt6000-squashfs-sysupgrade.bin \
+ *   UBOOT_IMAGE=~/img/openwrt-25.12.7-mediatek-filogic-glinet_gl-mt6000-squashfs-sysupgrade.bin \
  *   UBOOT_IMAGE_SHA256=<sha256> \
  *   REFLASH_CONFIRM=I_KNOW_THIS_WIPES_THE_ROUTER \
  *   UBOOT_DUMP=1 \
@@ -41,6 +41,7 @@ import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { requireSupportedImage } from '../../scripts/lib/openwrt-minimum.mjs';
 
 const UBOOT_URL = process.env.UBOOT_URL || 'http://192.168.1.1/';
 const IMAGE = process.env.UBOOT_IMAGE || '';
@@ -76,6 +77,17 @@ async function classifyDevice(requestApi) {
 }
 
 test.describe.configure({ mode: 'serial' });
+
+// The minimum supported OpenWrt (owner ruling 2026-12-25): the image is judged by
+// its name before anything is sent to the device — before even the first request
+// of the preflight. An image below 25.12.7, or one that names no stable release,
+// fails every test here with the one sentence and nothing is uploaded.
+// PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 (exactly 1) warns and the spec proceeds.
+// (This spec runs outside pytest's session gate, like every browser spec, so it
+// carries the same gate itself.)
+test.beforeAll(() => {
+  if (IMAGE) requireSupportedImage(IMAGE, { device: 'the device in U-Boot recovery' });
+});
 
 test('1. preflight — device is POSITIVELY in U-Boot recovery mode', async ({ request }) => {
   const d = await classifyDevice(request);

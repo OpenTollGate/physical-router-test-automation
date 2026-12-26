@@ -61,9 +61,12 @@ NO_RELEASE = "no-release"
 
 #: an OpenWrt component is a u32; anything larger names no release
 _U32_MAX = 4294967295
-#: ``openwrt-<release>-<target>-…`` — the release is dotted-decimal, plus ``-rc<N>``
-#: on a release candidate (which names no stable release)
-_IMAGE_VERSION_RE = re.compile(r"^openwrt-(\d+(?:\.\d+)*)(-rc\d+)?(?=-)", re.IGNORECASE)
+#: ``openwrt-<release>-<target>-…`` — the release is dotted-decimal (two components
+#: or more, each one or two digits: ``25.12.7``), plus ``-rc<N>`` on a release
+#: candidate (which names no stable release).  A date-named build
+#: (``openwrt-20251226-x.bin``) and a snapshot (no release in the name) match
+#: nothing: a name that carries no release is judged like a snapshot.
+_IMAGE_VERSION_RE = re.compile(r"^openwrt-((?:\d{1,2}\.)+\d{1,2})(-rc\d+)?(?=-)", re.IGNORECASE)
 _OPENWRT_TOKEN_RE = re.compile(r"openwrt\s+([^|\s]+)", re.IGNORECASE)
 _RELEASE_FIELD_RE = re.compile(r"DISTRIB_RELEASE=['\"]?([^'\"|\n]*)")
 
@@ -146,12 +149,16 @@ def image_version(filename: str) -> str:
 
     ``openwrt-25.12.7-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin``
     → ``25.12.7``; ``openwrt-25.12.7-rc1-…`` → ``25.12.7-rc1``; a snapshot
-    (``openwrt-mediatek-filogic-…``, no release in the name) → ``''``.
+    (``openwrt-mediatek-filogic-…``, no release in the name) and a date-named
+    build (``openwrt-20251226-x.bin``) → ``''``.
     """
     match = _IMAGE_VERSION_RE.match(os.path.basename(filename or ""))
     if not match:
         return ""
-    return "".join(part for part in match.groups() if part)
+    if match.group(2) is None and match.string[match.end(1):].startswith("-rc"):
+        # "-rc" with no number behind it: not a release name this rule can read
+        return ""
+    return match.group(1) + (match.group(2) or "")
 
 
 def version_from_device_output(text: str) -> str:
@@ -241,6 +248,21 @@ class OpenWrtStanding:
         )
 
 
+def _say_override_warning(message: str) -> None:
+    """Say a used override out loud: the log, and Python's warnings channel.
+
+    The warning is emitted under a ``default`` filter of its own, so a
+    ``-W error`` on the interpreter or pytest's command line cannot turn the
+    deliberate override into an error — it proceeds, and it is still on
+    screen (a passing pytest session swallows captured output but prints its
+    warnings summary).
+    """
+    log.warning(message)
+    with warnings.catch_warnings():
+        warnings.simplefilter("default", UserWarning)
+        warnings.warn(message, UserWarning, stacklevel=4)  # the caller of evaluate()
+
+
 def _judge(
     version: str,
     standing_of: str,
@@ -257,12 +279,7 @@ def _judge(
         subject=subject,
     )
     if result.standing != SUPPORTED and result.overridden:
-        # An override is said out loud: no caller can proceed on it silently.
-        # The log for scripts, and Python's warnings channel for pytest — a
-        # passing session swallows captured output, but prints its warnings
-        # summary, so the exception is on screen in every run.
-        log.warning(result.verdict)
-        warnings.warn(result.verdict, UserWarning, stacklevel=3)
+        _say_override_warning(result.verdict)
     return result
 
 
@@ -283,8 +300,10 @@ def require_supported(
     return standing
 
 
-#: pytest's exit status when the session gate (``tests/conftest.py``) refuses
-SESSION_REFUSED_EXIT_STATUS = 3
+#: pytest's exit status when the session gate (``tests/conftest.py``) refuses.
+#: 10: outside pytest's own 0–5 (5 = no tests collected), so a refused device is
+#: never mistaken for an internal error or an empty run.
+SESSION_REFUSED_EXIT_STATUS = 10
 
 
 def session_gate_verdict(
@@ -315,6 +334,20 @@ def image_standing(
     version = image_version(base)
     subject = f"image {base!r} (OpenWrt {version})" if version else f"image {base!r}"
     return _judge(version, openwrt_standing(version or base), subject=subject, env=env)
+
+
+def require_supported_image(
+    filename: str, *, env: Mapping[str, str] | None = None
+) -> OpenWrtStanding:
+    """Like :func:`image_standing`, but raise :class:`UnsupportedOpenWrt` when refused.
+
+    The form a flasher calls before its first write: ``scripts/uboot-recover.py``,
+    and — by filename — every image a script is asked to upload.
+    """
+    standing = image_standing(filename, env=env)
+    if not standing.supported:
+        raise UnsupportedOpenWrt(standing.verdict)
+    return standing
 
 
 def image_refusals(filename: str, *, env: Mapping[str, str] | None = None) -> list[str]:

@@ -41,6 +41,13 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 
+# The minimum supported OpenWrt (owner ruling 2026-12-25) lives in lib/openwrt_minimum.py.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from lib import openwrt_minimum as om  # noqa: E402
+
 
 UBOOT_IP = "192.168.1.1"
 UBOOT_LED_PATTERN = "blue flashes 6x then solid white"
@@ -1024,6 +1031,17 @@ def main() -> int:
 
     if not os.path.isfile(args.image):
         print(f"ERROR: image not found: {args.image}", file=sys.stderr)
+        return 1
+
+    # The minimum supported OpenWrt (owner ruling 2026-12-25): the image is judged
+    # by its name before the host interface is re-addressed and before anything is
+    # uploaded to the bootloader. PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 (exactly 1) is the
+    # deliberate exception: it warns and the run proceeds.
+    log(f"Device:     {profile.description} (in U-Boot recovery)")
+    try:
+        om.require_supported_image(args.image)
+    except om.UnsupportedOpenWrt as exc:
+        print(f"REFUSING: {exc}", file=sys.stderr)
         return 1
 
     interface = args.interface or auto_detect_interface()

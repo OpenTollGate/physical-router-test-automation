@@ -18,10 +18,15 @@
 # Env:  TOLLGATE_LUCI_PASSWORD  (default: benchpw2026)
 #       BENCH_SSH_OPTS          (extra ssh opts)
 #
-# Exit: 0 ok; 2 usage; 3 lock busy; 10 flash; 20 install; 30 smoke.
+# Exit: 0 ok; 2 usage (also: an image below the minimum OpenWrt 25.12.7 — refused
+#      before anything is written); 3 lock busy; 10 flash; 20 install; 30 smoke.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+
+# The minimum supported OpenWrt (owner ruling 2026-12-25): the shared shell gate.
+# shellcheck source=../lib/openwrt-minimum.sh
+. "$HERE/../lib/openwrt-minimum.sh"
 PW="${TOLLGATE_LUCI_PASSWORD:-benchpw2026}"
 SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
           -o ConnectTimeout=10 -o PreferredAuthentications=password
@@ -55,6 +60,15 @@ done
 
 [ -n "$ROUTER" ] && [ -n "$LANE" ] || usage
 case "$LANE" in 24/ipk|25/apk|otg) ;; *) echo "bad --lane: $LANE" >&2; exit 2 ;; esac
+
+# ── 0. the minimum supported OpenWrt ────────────────────────────────────────
+# The image is judged by its name before anything else happens here — no lock,
+# no teardown trap, nothing sent to the router: a refused flash leaves the box
+# exactly as it is. PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is the deliberate exception
+# (scripts/lib/openwrt-minimum.sh warns, and the flash proceeds).
+if [ "$NO_FLASH" = 0 ] && [ -n "$IMAGE" ]; then
+  require_supported_image "$IMAGE" || { echo "[bench] REFUSED: nothing was flashed, nothing was written to $ROUTER" >&2; exit 2; }
+fi
 # A destructive flash requires an explicit acknowledgement.
 if [ "$NO_FLASH" = 0 ] && [ -n "$IMAGE" ] && [ "$CONFIRM" != "WIPE" ]; then
   echo "refusing: a clean flash wipes config; pass --confirm WIPE" >&2; exit 2

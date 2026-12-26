@@ -10,7 +10,9 @@ the gate is wired in.
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -24,10 +26,19 @@ from lib import test_readiness
 pytestmark = [pytest.mark.story("P6")]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SHELL_SCRIPT = REPO_ROOT / "scripts" / "offline" / "install-offline.sh"
+#: the shared POSIX copy of the rule, and the two scripts that inline it
+#: (a release bundle's entry point and a curl-piped one-liner must be self-contained)
+SHELL_LIB = REPO_ROOT / "scripts" / "lib" / "openwrt-minimum.sh"
+SHELL_SCRIPTS = (
+    REPO_ROOT / "scripts" / "offline" / "install-offline.sh",
+    REPO_ROOT / "scripts" / "flash" / "wipe-to-vanilla-openwrt.sh",
+)
+SHELL_SCRIPT = SHELL_SCRIPTS[0]
+NODE_LIB = REPO_ROOT / "scripts" / "lib" / "openwrt-minimum.mjs"
+MARKER_A, MARKER_B = "# >>> openwrt minimum >>>", "# <<< openwrt minimum <<<"
 ENV = {om.ALLOW_UNSUPPORTED_ENV: "1"}
 
-#: how a version stands against the minimum — the ONE table both copies answer to
+#: how a version stands against the minimum — the ONE table every copy answers to
 STANDING_CASES = [
     # at or above
     ("25.12.7", om.SUPPORTED),
@@ -62,6 +73,28 @@ STANDING_CASES = [
     ("25.12.7-r", om.NO_RELEASE),
     ("25.12.", om.NO_RELEASE),
     ("25.12..7", om.NO_RELEASE),
+    ("0000000025.12.7", om.SUPPORTED),
+    ("25.12.7-SNAPSHOT", om.NO_RELEASE),
+    ("99999999999.1", om.NO_RELEASE),
+    ("25.11.9", om.OLDER),
+]
+
+#: the release an image FILENAME names — the ONE table every copy answers to.
+#: A date-named build and a name that carries no release name none.
+IMAGE_CASES = [
+    ("openwrt-25.12.7-mediatek-filogic-glinet_gl-mt6000-squashfs-sysupgrade.bin", "25.12.7"),
+    ("openwrt-24.10.1-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin", "24.10.1"),
+    ("openwrt-25.12.7-rc1-mediatek-filogic-x.bin", "25.12.7-rc1"),
+    ("OpenWrt-25.12.7-x86-64-generic-ext4-combined.img.gz", "25.12.7"),
+    ("/any/where/openwrt-25.12.70-x.bin", "25.12.70"),
+    ("openwrt-20251226-x.bin", ""),  # a date-named build carries no release
+    ("openwrt-mediatek-filogic-cudy_wr3000-v1-sysupgrade.bin", ""),  # a snapshot
+    ("openwrt-25.12.700-x.bin", ""),
+    ("openwrt-025.12.7-x.bin", ""),
+    ("openwrt-25.12.7.bin", ""),
+    ("openwrt-25.12.7-rc-mediatek-x.bin", ""),
+    ("bench-mt3000-25-sysupgrade.bin", ""),
+    ("fw.bin", ""),
 ]
 
 RULING = "(owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here)"
@@ -223,6 +256,20 @@ def test_device_release_probe_tells_no_answer_from_no_release():
     assert om.device_release_probe("DISTRIB_RELEASE=\nDISTRIB_DESCRIPTION=x\n") == ""
 
 
+def test_a_date_named_image_carries_no_release():
+    """`openwrt-20251226-x.bin` names a date, not a release: refused like a snapshot."""
+    assert om.image_version("openwrt-20251226-x.bin") == ""
+    assert om.image_refusals("openwrt-20251226-x.bin") == [
+        "image 'openwrt-20251226-x.bin' names no stable release, so it cannot be shown to be at "
+        f"least the minimum supported release 25.12.7. {TAIL}"
+    ]
+
+
+@pytest.mark.parametrize(("filename", "expected"), IMAGE_CASES)
+def test_image_version(filename, expected):
+    assert om.image_version(filename) == expected
+
+
 def test_session_gate_verdict():
     good = "DISTRIB_RELEASE=25.12.7\nDISTRIB_DESCRIPTION=OpenWrt 25.12.7 r1-2\n"
     old = "DISTRIB_RELEASE=24.10.1\nDISTRIB_DESCRIPTION=OpenWrt 24.10.1 r1-2\n"
@@ -236,7 +283,12 @@ def test_session_gate_verdict():
     assert om.session_gate_verdict(old, env=ENV).startswith(
         f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway."
     )
-    assert om.SESSION_REFUSED_EXIT_STATUS == 3
+    assert om.SESSION_REFUSED_EXIT_STATUS == 10
+
+
+def test_the_refusal_exit_status_is_outside_pytest_s_own_codes():
+    """pytest owns 0–5 (3 = internal error, 5 = no tests collected): a refused device is neither."""
+    assert om.SESSION_REFUSED_EXIT_STATUS > 5
 
 
 # ---------------------------------------------------------------------------
@@ -425,40 +477,146 @@ def test_image_version_and_refusals():
 
 
 # ---------------------------------------------------------------------------
-# the POSIX-shell copy — held to the Python rule, case for case
+# the override survives -W error (a test setting must never silence a deliberate override)
 # ---------------------------------------------------------------------------
 
 
-def _shell_standing(cases: list[str]) -> list[str]:
-    script = SHELL_SCRIPT.read_text()
-    start = script.index("# >>> openwrt minimum >>>")
-    end = script.index("# <<< openwrt minimum <<<")
-    function = script[start:end]
-    program = function + "\nfor v in \"$@\"; do openwrt_standing \"$v\"; done\n"
+def test_the_override_proceeds_under_W_error():
+    program = (
+        "import warnings\n"
+        "from lib import openwrt_minimum as om\n"
+        "warnings.simplefilter('error')\n"
+        "s = om.require_supported('24.10.1', device='router alpha', env={'PRTA_ALLOW_UNSUPPORTED_OPENWRT': '1'})\n"
+        "print('PROCEEDED', s.supported)\n"
+    )
     done = subprocess.run(
-        ["sh", "-c", program, "openwrt-minimum", *cases], capture_output=True, text=True, timeout=30
+        [sys.executable, "-W", "error", "-c", program],
+        capture_output=True, text=True, timeout=60, cwd=str(REPO_ROOT),
     )
     assert done.returncode == 0, done.stderr
-    return done.stdout.splitlines()
+    assert "PROCEEDED True" in done.stdout
+    assert done.stderr.startswith(f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway.")
+    assert "UserWarning: WARNING: PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set" in done.stderr  # still a warning
 
 
-def test_the_shell_copy_agrees_with_python_case_for_case():
-    cases = [version for version, _ in STANDING_CASES]
-    shell = _shell_standing(cases)
-    assert shell == [expected for _, expected in STANDING_CASES]
+# ---------------------------------------------------------------------------
+# the POSIX-shell copy — the shared lib, inlined byte for byte where a script
+# must stay self-contained, and held to the Python rule case for case
+# ---------------------------------------------------------------------------
 
 
-def test_the_shell_copy_carries_the_same_minimum_and_override():
-    text = SHELL_SCRIPT.read_text()
-    assert 'TGOFFLINE_MIN_OPENWRT="25.12.7"' in text
-    assert f'TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT="{om.ALLOW_UNSUPPORTED_ENV}"' in text
-    assert text.count("openwrt_standing") >= 3  # documented, defined, and called by the gate
+def _block(path: Path) -> str:
+    text = path.read_text()
+    return text[text.index(MARKER_A):text.index(MARKER_B) + len(MARKER_B)]
+
+
+def _shell_run(
+    program: str, *cases: str, shell: str = "sh", env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    environment = {"PATH": os.environ.get("PATH", ""), **(env or {})}
+    return subprocess.run(
+        [shell, "-c", program, "openwrt-minimum", *cases],
+        capture_output=True, text=True, timeout=30, env=environment,
+    )
+
+
+def _lib(program: str) -> str:
+    return f". '{SHELL_LIB}'\n{program}\n"
+
+
+def test_the_two_self_contained_scripts_inline_the_lib_block_byte_for_byte():
+    lib = _block(SHELL_LIB)
+    assert lib.count("openwrt_standing() {") == 1 and "require_supported_image() {" in lib
+    for script in SHELL_SCRIPTS:
+        assert script.read_text().count(MARKER_A) == 1 and script.read_text().count(MARKER_B) == 1
+        assert _block(script) == lib, f"{script.name} does not carry the lib's block byte for byte"
+
+
+@pytest.mark.parametrize("shell", ["sh", "bash"])
+def test_the_shell_copy_agrees_with_python_case_for_case(shell):
+    lib = _block(SHELL_LIB)
+    # "   " would collapse through argv: both copies judge it exactly as ""
+    cases = [version for version, _ in STANDING_CASES if version.strip()]
+    done = _shell_run(lib + '\nfor v in "$@"; do openwrt_standing "$v"; done\n', *cases, shell=shell)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [expected for version, expected in STANDING_CASES if version.strip()]
+
+
+@pytest.mark.parametrize("shell", ["sh", "bash"])
+def test_the_shell_image_version_agrees_with_python(shell):
+    program = _lib('for v in "$@"; do openwrt_image_version "$v"; done')
+    done = _shell_run(program, *[filename for filename, _ in IMAGE_CASES], shell=shell)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split("\n")[:-1] == [expected for _, expected in IMAGE_CASES]
+
+
+@pytest.mark.parametrize("shell", ["sh", "bash"])
+def test_the_shell_sentences_are_the_python_sentences(shell):
+    env = {om.ALLOW_UNSUPPORTED_ENV: "1"}
+    done = _shell_run(
+        _lib(
+            'openwrt_refusal 24.10.2 "unit alpha"; '
+            'openwrt_override_warning 24.10.2 "unit alpha"; '
+            'openwrt_refusal SNAPSHOT "unit alpha"; '
+            'openwrt_image_refusal openwrt-24.10.1-mediatek-filogic-x-squashfs-sysupgrade.bin; '
+            'openwrt_image_refusal openwrt-20251226-x.bin; '
+            'openwrt_image_override_warning bench-25.bin'
+        ),
+        shell=shell,
+        env=env,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == [
+        om.evaluate("24.10.2", device="unit alpha").verdict,
+        f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway. {om.reason_text('24.10.2', device='unit alpha')}",
+        om.evaluate("SNAPSHOT", device="unit alpha").verdict,
+        om.image_standing("openwrt-24.10.1-mediatek-filogic-x-squashfs-sysupgrade.bin").verdict,
+        om.image_standing("openwrt-20251226-x.bin").verdict,
+        f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway. "
+        + om.reason_text("bench-25.bin", subject="image 'bench-25.bin'"),
+    ]
+    assert done.stdout.endswith("\n")  # every sentence is newline-terminated
+
+
+@pytest.mark.parametrize("shell", ["sh", "bash"])
+def test_the_shell_gate_refuses_warns_and_passes(shell):
+    lib = _block(SHELL_LIB)
+    program = lib + """
+require_supported_openwrt 25.12.7 "unit alpha"; echo "supported rc=$?"
+require_supported_openwrt 24.10.1 "unit alpha"; echo "older rc=$?"
+require_supported_openwrt SNAPSHOT "unit alpha"; echo "no-release rc=$?"
+require_supported_image fw.bin; echo "image rc=$?"
+require_supported_image openwrt-25.12.7-x-squashfs-sysupgrade.bin; echo "image-ok rc=$?"
+"""
+    refused = _shell_run(program, shell=shell)
+    assert refused.stdout.splitlines() == ["supported rc=0", "older rc=1", "no-release rc=1", "image rc=1", "image-ok rc=0"]
+    assert refused.stderr.count("Refusing. To proceed anyway, set") == 3
+    for value in ("true", "1 ", "yes", "01", ""):
+        override = _shell_run(program, shell=shell, env={om.ALLOW_UNSUPPORTED_ENV: value})
+        assert override.stdout == refused.stdout, value
+    override = _shell_run(program, shell=shell, env={om.ALLOW_UNSUPPORTED_ENV: "1"})
+    assert override.stdout.splitlines() == ["supported rc=0", "older rc=0", "no-release rc=0", "image rc=0", "image-ok rc=0"]
+    assert override.stderr.count("WARNING: PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set: proceeding anyway.") == 3
+    assert "Refusing." not in override.stderr
+
+
+def test_the_lib_carries_the_same_minimum_and_override_as_python():
+    text = SHELL_LIB.read_text()
+    assert f'OPENWRT_MIN_SUPPORTED="{om.MINIMUM_OPENWRT}"' in text
+    assert f'OPENWRT_ALLOW_UNSUPPORTED="{om.ALLOW_UNSUPPORTED_ENV}"' in text
+    assert om.RULING_NOTE in text
+    assert "exit" not in _block(SHELL_LIB)  # a sourced lib returns; the caller decides how to stop
+
+
+# ---------------------------------------------------------------------------
+# install-offline.sh's own gate block, run with stub gate recorders
+# ---------------------------------------------------------------------------
 
 
 def _shell_gate(rel_ver: str, override: str = "") -> tuple[int, str, str]:
     """Run install-offline.sh's own gate block (with stub gate recorders) for a release."""
     script = SHELL_SCRIPT.read_text()
-    function = script[script.index("# >>> openwrt minimum >>>"):script.index("# <<< openwrt minimum <<<")]
+    function = _block(SHELL_SCRIPT)
     start = script.index("# --- the minimum supported OpenWrt")
     gate = script[start:script.index("# ------------------------------------------------------------------ 1. keepalive FIRST")]
     assert gate.rstrip().endswith("fi")
@@ -503,7 +661,7 @@ def test_the_shell_gate_refuses_a_router_below_the_minimum(release, reason):
 
 
 @pytest.mark.parametrize("release", ["24.10.1", "SNAPSHOT"])
-def test_the_shell_gate_override_passes_and_warns(release, caplog):
+def test_the_shell_gate_override_passes_and_warns(release):
     rc, out, err = _shell_gate(release, override="1")
     assert rc == 0
     assert out.startswith("PASS\topenwrt_minimum\tWARNING: PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set: proceeding anyway. ")
@@ -514,3 +672,66 @@ def test_the_shell_gate_override_passes_and_warns(release, caplog):
 @pytest.mark.parametrize("value", ["true", "yes", "1 ", "2", ""])
 def test_the_shell_gate_override_is_exactly_1(value):
     assert _shell_gate("24.10.1", override=value)[0] == 11
+
+
+# ---------------------------------------------------------------------------
+# the Node copy — scripts/lib/openwrt-minimum.mjs, held to the same tables
+# ---------------------------------------------------------------------------
+
+
+def _node(program: str, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["node", "--input-type=module", "-e", program, *args],
+        capture_output=True, text=True, timeout=60,
+        env={**os.environ, om.ALLOW_UNSUPPORTED_ENV: "", **(env or {})},
+    )
+
+
+def test_the_node_copy_agrees_with_python_case_for_case():
+    if shutil.which("node") is None:
+        pytest.skip("node is not on PATH")
+    program = f"""
+import {{ openwrtStanding, imageVersion, evaluate, imageStanding }} from '{NODE_LIB.as_uri()}';
+const [versions, images] = process.argv.slice(1).map(JSON.parse);
+const out = {{
+  standing: versions.map((v) => openwrtStanding(v)),
+  image: images.map((v) => imageVersion(v)),
+  older: evaluate('24.10.2', {{ device: 'unit alpha', env: {{}} }}).verdict,
+  none: evaluate('SNAPSHOT', {{ device: 'unit alpha', env: {{}} }}).verdict,
+  imageOlder: imageStanding('openwrt-24.10.1-x-squashfs-sysupgrade.bin', {{ env: {{}} }}).verdict,
+  imageNone: imageStanding('openwrt-20251226-x.bin', {{ env: {{}} }}).verdict,
+  override: evaluate('24.10.2', {{ device: 'unit alpha', env: {{ PRTA_ALLOW_UNSUPPORTED_OPENWRT: '1' }} }}).verdict,
+  overrideNo: evaluate('24.10.2', {{ device: 'unit alpha', env: {{ PRTA_ALLOW_UNSUPPORTED_OPENWRT: 'true' }} }}).supported,
+}};
+process.stdout.write(JSON.stringify(out));
+"""
+    # "   " would collapse through argv: both copies judge it exactly as ""
+    versions = json.dumps([version for version, _ in STANDING_CASES if version.strip()])
+    images = json.dumps([filename for filename, _ in IMAGE_CASES])
+    done = _node(program, versions, images)
+    assert done.returncode == 0, done.stderr
+    got = json.loads(done.stdout)
+    assert got["standing"] == [expected for version, expected in STANDING_CASES if version.strip()]
+    assert got["image"] == [expected for _, expected in IMAGE_CASES]
+    assert got["older"] == om.evaluate("24.10.2", device="unit alpha", env={}).verdict
+    assert got["none"] == om.evaluate("SNAPSHOT", device="unit alpha", env={}).verdict
+    assert got["override"] == om.evaluate("24.10.2", device="unit alpha", env=ENV).verdict
+    assert got["imageOlder"] == om.image_standing("openwrt-24.10.1-x-squashfs-sysupgrade.bin", env={}).verdict
+    assert got["imageNone"] == om.image_standing("openwrt-20251226-x.bin", env={}).verdict
+    assert got["overrideNo"] is False
+
+
+def test_the_node_copy_throws_the_refusal_and_warns_under_the_override():
+    if shutil.which("node") is None:
+        pytest.skip("node is not on PATH")
+    lib = NODE_LIB.as_uri()
+    refused = _node(f"import {{ requireSupportedImage }} from '{lib}'; requireSupportedImage('openwrt-25.12.0-x.bin');")
+    assert refused.returncode != 0
+    assert om.image_standing("openwrt-25.12.0-x.bin", env={}).verdict in refused.stderr
+    warned = _node(
+        f"import {{ requireSupportedImage }} from '{lib}'; requireSupportedImage('openwrt-25.12.0-x.bin'); "
+        "process.stdout.write('PROCEEDED');",
+        env={om.ALLOW_UNSUPPORTED_ENV: "1"},
+    )
+    assert (warned.returncode, warned.stdout) == (0, "PROCEEDED")
+    assert om.image_standing("openwrt-25.12.0-x.bin", env=ENV).verdict in warned.stderr

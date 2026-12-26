@@ -22,6 +22,13 @@ import time
 import urllib.request
 import tempfile
 
+# The minimum supported OpenWrt (owner ruling 2026-12-25) lives in lib/openwrt_minimum.py.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from lib import openwrt_minimum as om  # noqa: E402
+
 ASU_URL = "https://sysupgrade.openwrt.org/api/v1/build"
 SSH_KEY_CANDIDATES = [
     "~/.ssh/id_ed25519.pub",
@@ -262,6 +269,21 @@ def bail(msg):
     sys.exit(1)
 
 
+def require_supported_version(router: dict, env: dict[str, str] | None = None) -> om.OpenWrtStanding:
+    """The minimum supported OpenWrt (25.12.7), applied to what the inventory declares.
+
+    Called before the build is submitted and before anything is flashed: an entry
+    naming an earlier release (or none) is refused by name — it never reaches the
+    public image builder — unless PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set (the
+    same sentence is then a warning, and the build proceeds).
+    """
+    return om.require_supported(
+        router["openwrtVersion"],
+        device=f"router {router['id']} (inventory openwrtVersion)",
+        env=os.environ if env is None else env,
+    )
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="Build OpenWrt firmware with test credentials")
@@ -273,6 +295,12 @@ def main():
     args = parser.parse_args()
 
     router = load_router_config(args.router)
+
+    # The minimum supported OpenWrt, before the build request and before any flash.
+    try:
+        require_supported_version(router)
+    except om.UnsupportedOpenWrt as exc:
+        bail(str(exc))
 
     key_path = find_ssh_key(args.key)
     ssh_key = read_and_strip_key(key_path)

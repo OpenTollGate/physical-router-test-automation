@@ -5,7 +5,7 @@
  *   1. Open the GL-iNet admin panel (http://192.168.8.1)
  *   2. Log in (Endo enters his router password — this is the ONE manual step)
  *   3. Navigate to More Settings → Advanced → Upgrade
- *   4. Upload the OpenWrt 25.12.0 sysupgrade image
+ *   4. Upload the OpenWrt 25.12.7 sysupgrade image (the minimum supported release)
  *   5. Untick "Keep settings" (clean flash)
  *   6. Confirm flash
  *
@@ -17,10 +17,15 @@
  * Run: ROUTER_PASSWORD=<password> npx playwright test glinet-flash.spec.mjs
  */
 import { test, expect } from '@playwright/test';
+import { requireSupportedImage } from '../../scripts/lib/openwrt-minimum.mjs';
 
 const ROUTER_IP = process.env.ROUTER_IP || '192.168.8.1';
 const ROUTER_PASSWORD = process.env.ROUTER_PASSWORD || '';
-const FIRMWARE_PATH = process.env.FIRMWARE_PATH || '/tmp/openwrt-25.12.0-mt6000-sysupgrade.bin';
+// The official release filename (openwrt-25.12.7-mediatek-filogic-
+// glinet_gl-mt6000-squashfs-sysupgrade.bin, in the release's sha256sums): the
+// minimum supported OpenWrt (owner ruling 2026-12-25). This spec runs outside
+// pytest's session gate, so it carries the same gate itself, below.
+const FIRMWARE_PATH = process.env.FIRMWARE_PATH || '/tmp/openwrt-25.12.7-mediatek-filogic-glinet_gl-mt6000-squashfs-sysupgrade.bin';
 
 test.use({
     actionTimeout: 15000,
@@ -31,7 +36,16 @@ test.use({
     ignoreHTTPSErrors: true,
 });
 
-test('GL-iNet MT6000 — login and flash OpenWrt 25.12.0', async ({ page }) => {
+// The minimum supported OpenWrt (owner ruling 2026-12-25): the image is judged
+// by its name before the browser — let alone the router — is touched. A build
+// below 25.12.7, or one that names no stable release, fails here with the one
+// sentence and nothing is uploaded. PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 (exactly 1)
+// is the deliberate exception: it warns and the spec proceeds.
+test.beforeAll(() => {
+    requireSupportedImage(FIRMWARE_PATH, { device: 'the GL-MT6000 about to be flashed' });
+});
+
+test('GL-iNet MT6000 — login and flash OpenWrt 25.12.7', async ({ page }) => {
 
     // ── Step 1: Open the GL-iNet admin panel ──
     await test.step('Open GL-iNet admin panel', async () => {
@@ -161,7 +175,7 @@ test('GL-iNet MT6000 — login and flash OpenWrt 25.12.0', async ({ page }) => {
         await page.screenshot({ path: 'screenshots/glinet-07-flashing.png' });
 
         // Wait for the flash to complete (router will reboot, page will go offline)
-        console.log('Firmware flash initiated. Router will reboot to OpenWrt 25.12.0...');
+        console.log('Firmware flash initiated. Router will reboot to OpenWrt 25.12.7...');
     });
 });
 

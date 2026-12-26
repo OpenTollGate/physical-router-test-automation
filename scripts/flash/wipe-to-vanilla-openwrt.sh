@@ -15,7 +15,9 @@
 #    --ip <addr>            router address (default 192.168.1.1)
 #    --password <pw>        root password (else you are prompted, or set ROUTER_PW)
 #    --image <file>         use a local sysupgrade .bin instead of downloading
-#    --version <ver>        OpenWrt release to install (default 25.12.7, the minimum)
+#    --version <ver>        OpenWrt release to install (default 25.12.7, the minimum
+#                             supported release — an earlier one is refused unless
+#                             PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set)
 #    --commit               actually flash. WITHOUT this, nothing is written:
 #                           the image is staged, sha256-verified and given to
 #                           `sysupgrade -T`, which only TESTS the image.
@@ -77,6 +79,192 @@ elif command -v shasum >/dev/null 2>&1; then SHASUM="shasum -a 256"
 else die "need sha256sum or shasum"; fi
 
 SSHPASS_BIN="$(command -v sshpass || true)"
+
+# >>> openwrt minimum >>>
+# Refused alike: anything below the minimum, and a version that names no stable
+# release (SNAPSHOT, -rc1, a git-describe string; an image name that carries no
+# release). A track with fewer numbers than the minimum ("25", "25.12") is its
+# newest stable release.
+#
+#   openwrt_standing VERSION                      prints: supported | older | no-release
+#   openwrt_image_version FILENAME                prints the release an image filename names
+#   openwrt_reason VERSION [DEVICE]               prints why a version is not supported
+#                                                 (nothing, rc 1, when it is supported)
+#   openwrt_refusal VERSION [DEVICE]              the sentence to refuse with
+#   openwrt_override_warning VERSION [DEVICE]     the same sentence as a warning
+#   require_supported_openwrt VERSION [DEVICE]    the gate: rc 1 + the refusal on stderr;
+#                                                 the WARNING + rc 0 under the override
+#   openwrt_image_reason FILENAME                 the four image forms of the above
+#   openwrt_image_refusal FILENAME
+#   openwrt_image_override_warning FILENAME
+#   require_supported_image FILENAME
+OPENWRT_MIN_SUPPORTED="25.12.7"
+OPENWRT_ALLOW_UNSUPPORTED="PRTA_ALLOW_UNSUPPORTED_OPENWRT"
+OPENWRT_RULING="owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here"
+
+openwrt_standing() {
+    owrt_v="$1"
+    owrt_v="${owrt_v#"${owrt_v%%[![:space:]]*}"}"   # trimmed on both sides, as the Python rule trims
+    owrt_v="${owrt_v%"${owrt_v##*[![:space:]]}"}"
+    owrt_nums=""
+    while :; do
+        owrt_d="${owrt_v%%[!0-9]*}"
+        [ -n "$owrt_d" ] || break
+        # a component is a u32 (length first: the shell's arithmetic may wrap)
+        if [ "${#owrt_d}" -gt 10 ] || [ "$owrt_d" -gt 4294967295 ]; then
+            printf 'no-release\n'
+            return 0
+        fi
+        owrt_nums="$owrt_nums $owrt_d"
+        owrt_v="${owrt_v#"$owrt_d"}"
+        case "$owrt_v" in
+            .[0-9]*) owrt_v="${owrt_v#.}" ;;
+            *) break ;;
+        esac
+    done
+    [ -n "$owrt_nums" ] || { printf 'no-release\n'; return 0; }
+    owrt_i=0
+    # shellcheck disable=SC2086  # the components are meant to be split
+    for owrt_have in $owrt_nums; do
+        owrt_i=$((owrt_i + 1))
+        case "$owrt_i" in 1) owrt_want=25 ;; 2) owrt_want=12 ;; 3) owrt_want=7 ;; *) break ;; esac
+        if [ "$owrt_have" -lt "$owrt_want" ]; then printf 'older\n'; return 0; fi
+        if [ "$owrt_have" -gt "$owrt_want" ]; then break; fi
+    done
+    if [ -n "$owrt_v" ]; then printf 'no-release\n'; else printf 'supported\n'; fi
+    return 0
+}
+
+openwrt_image_version() {
+    # The release an OpenWrt image FILENAME names ('' when it names none):
+    # openwrt-25.12.7-<target>-... -> 25.12.7; openwrt-25.12.7-rc1-... -> 25.12.7-rc1;
+    # a snapshot (no release in the name) and a date-named build -> ''.
+    owrt_name="$(printf '%s' "${1##*/}" | tr 'A-Z' 'a-z')"
+    case "$owrt_name" in
+        openwrt-[0-9]*) owrt_rest="${owrt_name#openwrt-}" ;;
+        *) printf '\n'; return 0 ;;
+    esac
+    owrt_ver=""
+    while :; do
+        owrt_d="${owrt_rest%%[!0-9]*}"
+        case "$owrt_d" in ''|???*) break ;; esac      # a component is one or two digits
+        owrt_ver="${owrt_ver:+$owrt_ver.}$owrt_d"
+        owrt_rest="${owrt_rest#"$owrt_d"}"
+        case "$owrt_rest" in
+            .[0-9]*) owrt_rest="${owrt_rest#.}" ;;
+            *) break ;;
+        esac
+    done
+    case "$owrt_ver" in
+        ''|*.*) ;;
+        *) printf '\n'; return 0 ;;                  # a single number is a date-named build, not a release
+    esac
+    case "$owrt_rest" in
+        -rc[0-9]*)
+            owrt_rc="${owrt_rest#-rc}"
+            owrt_rc="${owrt_rc%%[!0-9]*}"
+            owrt_rest="${owrt_rest#-rc$owrt_rc}"
+            owrt_ver="$owrt_ver-rc$owrt_rc"
+            ;;
+        -rc*) printf '\n'; return 0 ;;                # "-rc" with no number behind it: not a release
+    esac
+    case "$owrt_rest" in
+        -*) printf '%s\n' "$owrt_ver" ;;
+        *) printf '\n' ;;
+    esac
+    return 0
+}
+
+openwrt_reason() {
+    owrt_reason_s="$(openwrt_standing "${1:-}")"
+    [ "$owrt_reason_s" = supported ] && return 1
+    owrt_reason_on="${2:+ on $2}"
+    if [ "$owrt_reason_s" = older ]; then
+        printf 'OpenWrt %s%s is below the minimum supported release %s (%s).\n' \
+            "$1" "$owrt_reason_on" "$OPENWRT_MIN_SUPPORTED" "$OPENWRT_RULING"
+    else
+        printf "OpenWrt version '%s'%s names no stable release, so it cannot be shown to be at least the minimum supported release %s.\n" \
+            "$1" "$owrt_reason_on" "$OPENWRT_MIN_SUPPORTED"
+    fi
+    return 0
+}
+
+openwrt_refusal() {
+    printf '%s Refusing. To proceed anyway, set %s=1: it warns and continues.\n' \
+        "$(openwrt_reason "$@")" "$OPENWRT_ALLOW_UNSUPPORTED"
+}
+
+openwrt_override_warning() {
+    printf 'WARNING: %s=1 is set: proceeding anyway. %s\n' \
+        "$OPENWRT_ALLOW_UNSUPPORTED" "$(openwrt_reason "$@")"
+}
+
+openwrt_image_reason() {
+    owrt_img_file="${1##*/}"
+    owrt_img_v="$(openwrt_image_version "$owrt_img_file")"
+    if [ -n "$owrt_img_v" ]; then
+        owrt_img_subject="image '$owrt_img_file' (OpenWrt $owrt_img_v)"
+        owrt_img_judged="$owrt_img_v"
+    else
+        owrt_img_subject="image '$owrt_img_file'"
+        owrt_img_judged="$owrt_img_file"
+    fi
+    owrt_img_s="$(openwrt_standing "$owrt_img_judged")"
+    [ "$owrt_img_s" = supported ] && return 1
+    if [ "$owrt_img_s" = older ]; then
+        printf '%s is below the minimum supported release %s (%s).\n' \
+            "$owrt_img_subject" "$OPENWRT_MIN_SUPPORTED" "$OPENWRT_RULING"
+    else
+        printf '%s names no stable release, so it cannot be shown to be at least the minimum supported release %s.\n' \
+            "$owrt_img_subject" "$OPENWRT_MIN_SUPPORTED"
+    fi
+    return 0
+}
+
+openwrt_image_refusal() {
+    printf '%s Refusing. To proceed anyway, set %s=1: it warns and continues.\n' \
+        "$(openwrt_image_reason "$@")" "$OPENWRT_ALLOW_UNSUPPORTED"
+}
+
+openwrt_image_override_warning() {
+    printf 'WARNING: %s=1 is set: proceeding anyway. %s\n' \
+        "$OPENWRT_ALLOW_UNSUPPORTED" "$(openwrt_image_reason "$@")"
+}
+
+require_supported_openwrt() {
+    owrt_gate_s="$(openwrt_standing "${1:-}")"
+    [ "$owrt_gate_s" = supported ] && return 0
+    if [ "${PRTA_ALLOW_UNSUPPORTED_OPENWRT:-}" = 1 ]; then
+        openwrt_override_warning "$@" >&2
+        return 0
+    fi
+    openwrt_refusal "$@" >&2
+    return 1
+}
+
+require_supported_image() {
+    owrt_gate_file="${1##*/}"
+    owrt_gate_v="$(openwrt_image_version "$owrt_gate_file")"
+    owrt_gate_s="$(openwrt_standing "${owrt_gate_v:-$owrt_gate_file}")"
+    [ "$owrt_gate_s" = supported ] && return 0
+    if [ "${PRTA_ALLOW_UNSUPPORTED_OPENWRT:-}" = 1 ]; then
+        openwrt_image_override_warning "$owrt_gate_file" >&2
+        return 0
+    fi
+    openwrt_image_refusal "$owrt_gate_file" >&2
+    return 1
+}
+# <<< openwrt minimum <<<
+
+# --- the minimum supported OpenWrt (owner ruling 2026-12-25) -----------------
+# Judged before anything is fetched or staged: the release this run installs
+# (--version), and — when the --image filename names one — that release too.
+# (An official file for another release fails the sha256 check below anyway.)
+require_supported_openwrt "$VERSION" "the router at $IP" || exit 1
+if [ -n "$IMAGE" ]; then
+  IMG_VER="$(openwrt_image_version "$IMAGE")"
+  [ -z "$IMG_VER" ] || require_supported_openwrt "$IMG_VER" "the router at $IP (image $(basename "$IMAGE"))" || exit 1
+fi
 
 # ---------------------------------------------------------------- image
 SUMSURL="https://downloads.openwrt.org/releases/${VERSION}/targets/${TARGET}/sha256sums"
