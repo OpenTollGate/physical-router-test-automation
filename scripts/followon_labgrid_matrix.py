@@ -75,7 +75,8 @@ def build_commands(topology: str) -> list[list[str]]:
         ns = f"tg-{node}"
         cmds.append(["ip", "netns", "add", ns])
         cmds.append(["ip", "-n", ns, "link", "set", "lo", "up"])
-        cmds.append(["ip", "netns", "exec", ns, "sysctl", "-qw", "net.ipv4.ip_forward=1"])
+        # /proc write works in minimal containers where procps/sysctl is absent.
+        cmds.append(["ip", "netns", "exec", ns, "sh", "-c", "echo 1 > /proc/sys/net/ipv4/ip_forward"])
     # Give each endpoint a stable /30 on the link; veth pairs are named from the link.
     for idx, link in enumerate(spec["links"]):
         va, vb = f"v{idx}a", f"v{idx}b"
@@ -88,6 +89,7 @@ def build_commands(topology: str) -> list[list[str]]:
         cmds.append(["ip", "-n", link.ns_b, "link", "set", vb, "up"])
         for ns, dev in ((link.ns_a, va), (link.ns_b, vb)):
             cmds.append([
+                "ip", "netns", "exec", ns,
                 "tc", "qdisc", "replace", "dev", dev, "root", "netem",
                 "rate", f"{link.rate_mbit}mbit", "delay", f"{link.delay_ms}ms",
                 "loss", f"{link.loss_pct}%",
