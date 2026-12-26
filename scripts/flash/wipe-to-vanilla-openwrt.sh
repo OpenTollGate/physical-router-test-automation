@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================================
 #  wipe-to-vanilla-openwrt.sh — reset a GL.iNet GL-MT3000 back to VANILLA
-#  OpenWrt 25.12.5 (mediatek/filogic), no TollGate, no leftovers.
+#  OpenWrt 25.12.7 (the minimum supported release; mediatek/filogic), no TollGate, no leftovers.
 #
 #  USAGE (the point of this file — one line from any machine):
 #    bash <(curl -fsSL https://raw.githubusercontent.com/felixfelix-bot/physical-router-test-automation/main/scripts/flash/wipe-to-vanilla-openwrt.sh)
@@ -15,7 +15,7 @@
 #    --ip <addr>            router address (default 192.168.1.1)
 #    --password <pw>        root password (else you are prompted, or set ROUTER_PW)
 #    --image <file>         use a local sysupgrade .bin instead of downloading
-#    --version <ver>        OpenWrt release to install (default 25.12.5)
+#    --version <ver>        OpenWrt release to install (default 25.12.7, the minimum)
 #    --commit               actually flash. WITHOUT this, nothing is written:
 #                           the image is staged, sha256-verified and given to
 #                           `sysupgrade -T`, which only TESTS the image.
@@ -45,7 +45,7 @@ set -euo pipefail
 IP="192.168.1.1"
 PASSWORD="${ROUTER_PW:-}"
 IMAGE=""
-VERSION="25.12.5"
+VERSION="25.12.7"
 COMMIT=0
 ALLOW_NONEMPTY=0
 KEEP_CONFIG=0

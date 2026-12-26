@@ -16,6 +16,13 @@
 # (latest 24.10.x, verified available for ipq40xx/ap3915i). Rollback image:
 # 24.10.2 (the pre-flash version), kept in IMAGE_DIR.
 #
+# Minimum OpenWrt (owner ruling 2026-12-25): 25.12.7. The AP3915i golden and
+# rollback pins below are BELOW that minimum and are left where they are on
+# purpose: 25.12.x images do not flash-boot on this U-Boot family (conwrt
+# AGENTS.md, "AP3915i No-Serial Flash"), so moving them is a bench lane's work,
+# not a pin edit. A unit on them is refused by the PRTA session gate unless
+# PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set. The switch lane defaults to 25.12.7.
+#
 # Safety canon (~/conwrt-bench/docs/BENCH-CANON.md):
 #   - DHCP-disabled overlay is MANDATORY: the APs sit flat on the 192.168.13.0/24
 #     lab L2 via the stock switch; a default-config OpenWrt AP would be a rogue
@@ -49,6 +56,8 @@ declare -A PINNED_INITRAMFS=(
 # GS1900-8HP #1 (OpenWrt lab switch) image pins — realtek/rtl838x.
 readonly SW_BOARD="zyxel,gs1900-8hp-a1"
 declare -A PINNED_SW_SYSUPGRADE=(
+  # 25.12.7 (the minimum): sha256 read from the release's sha256sums on 2026-12-26
+  [25.12.7]="8f32e8fa86acf1101cf9076d91cc653f888bcfeaa06791e0a89ae1e10ebd7dde"
   [25.12.5]="$(grep 'gs1900-8hp-a1-squashfs-sysupgrade' "$HOME/rig-flash-images/sha256sums-25.12.5-rtl838x" 2>/dev/null | cut -d' ' -f1)"
   [25.12.1]="$(grep 'gs1900-8hp-a1-squashfs-sysupgrade' "$HOME/rig-flash-images/sha256sums-25.12.1-rtl838x" 2>/dev/null | cut -d' ' -f1)"
 )
@@ -336,7 +345,7 @@ cmd_switch_upgrade() {
   # sysupgrade (NO -n) preserves /etc AND the overlay — including the
   # Amperstrand realtek-poe fork package (userspace apk pkg) — verified
   # post-upgrade. Kernel-pinned kmods would NOT survive; gate below.
-  local version="25.12.5" confirm=false a
+  local version="25.12.7" confirm=false a
   for a in "$@"; do
     case "$a" in
       --confirm) confirm=true ;;
@@ -423,7 +432,7 @@ main() {
     download)     cmd_download "$@" ;;
     from-scratch) cmd_from_scratch "$@" ;;
     switch-upgrade) cmd_switch_upgrade "$@" ;;
-    *) sed -n '2,20p' "$0"; echo "usage: $0 {in-place|verify|download|from-scratch} <alpha|beta> [version] [--confirm]"; echo "       $0 switch-upgrade [25.12.5] --confirm"; exit 2 ;;
+    *) sed -n '2,20p' "$0"; echo "usage: $0 {in-place|verify|download|from-scratch} <alpha|beta> [version] [--confirm]"; echo "       $0 switch-upgrade [25.12.7] --confirm"; exit 2 ;;
   esac
 }
 

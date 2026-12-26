@@ -116,7 +116,9 @@ def load_router_config(router_id):
 
     target = router.get("openwrtTarget")
     profile = router.get("openwrtProfile")
-    version = router.get("openwrtVersion", "24.10.1")
+    # 25.12.7 is the minimum supported release (owner ruling 2026-12-25); an
+    # inventory entry may name a later one, and the session gate judges the device
+    version = router.get("openwrtVersion", "25.12.7")
 
     if not target or not profile:
         bail(f"Router '{router_id}' is missing openwrtTarget or openwrtProfile in config. See docs/firmware-build-flash.md.")

@@ -11,7 +11,7 @@
       "tollgateSsidPrefix": "TollGate-",
       "captiveSsidPrefixes": ["TollGate-", "Net4sats-"],
       "privateSsidPrefix": "c08r4d0r",
-      "openwrtVersion": "24.10.1",
+      "openwrtVersion": "25.12.7",
       "openwrtTarget": "mediatek/filogic",
       "openwrtProfile": "glinet_gl-mt3000"
     }

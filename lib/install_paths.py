@@ -67,7 +67,7 @@ POLICY_MIN_RELEASE_DEFAULT = "v0.6.0-alpha4-pre17"
 #: module names it by release (``31-admin-board-not-guest-reachable.nft`` today).
 POLICY_GUARD_PATH_ENV = "TOLLGATE_POLICY_GUARD_PATH"
 
-#: arch of the bench GL-MT3000 (OpenWrt 25.12.5, mediatek/filogic)
+#: arch of the bench GL-MT3000 (OpenWrt 25.12.7, mediatek/filogic)
 BENCH_ARCH = "aarch64_cortex-a53"
 
 ARTIFACT_FORMATS = ("apk", "ipk")
@@ -137,9 +137,11 @@ INSTALLER_SCRIPT_URL = (
 
 OPKG_SKIP_REASON = (
     "router image uses opkg (OpenWrt <= 24.10): the direct-install scenario for an opkg image "
-    "installs the .ipk. The pinned bench image is apk-only (OpenWrt 25.12.x), where an .ipk is "
-    "NOT installable — apk rejects v2 packages with 'ERROR: v2 package format error' (exit 99). "
-    "Recorded as an explicit skip with this reason; never treated as a pass."
+    "installs the .ipk. The pinned bench image is apk-only (OpenWrt >= 25.12.7, the minimum "
+    "supported release), where an .ipk is NOT installable — apk rejects v2 packages with "
+    "'ERROR: v2 package format error' (exit 99). Recorded as an explicit skip with this "
+    "reason; never treated as a pass. An opkg image is below the minimum by definition: the "
+    "session gate refuses it unless PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set."
 )
 
 

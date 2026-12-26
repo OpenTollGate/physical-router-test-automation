@@ -170,7 +170,7 @@ MOCK_VERSION_MSG = "\n".join([
     "build_time: 2026-07-01T00:00:00Z",
     "go_version: go1.22.0",
     "rust_version: rustc 1.80.0",
-    "openwrt: OpenWrt 23.05.3",
+    "openwrt: OpenWrt 25.12.7",
 ])
 
 # Mock tollgate status (CLI socket JSON)

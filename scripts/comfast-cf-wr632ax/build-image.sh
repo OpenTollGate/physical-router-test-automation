@@ -46,7 +46,7 @@
 #   SSH               ssh binary to use             (default: ssh)
 #   SCP               scp binary to use             (default: scp)
 #   REMOTE_DIR        scratch dir on the build host (default tg-build, under $HOME)
-#   OPENWRT_RELEASE   (default 25.12.5)
+#   OPENWRT_RELEASE   (default 25.12.7)
 #   TOLLGATE_RELEASE  (default v0.6.0-alpha4-pre19)
 #   TOLLGATE_ASSET    (default tollgate-wrt_0.6.0_alpha4_pre19_aarch64_cortex-a53.apk)
 #   TOLLGATE_REPO     (default FreedomTechFeed/packages)
@@ -54,7 +54,7 @@
 #   OUT_DIR           local artifact dir (default $HOME/artifacts/comfast-cf-wr632ax)
 set -euo pipefail
 
-OPENWRT_RELEASE="${OPENWRT_RELEASE:-25.12.5}"
+OPENWRT_RELEASE="${OPENWRT_RELEASE:-25.12.7}"
 TOLLGATE_RELEASE="${TOLLGATE_RELEASE:-v0.6.0-alpha4-pre19}"
 TOLLGATE_ASSET="${TOLLGATE_ASSET:-tollgate-wrt_0.6.0_alpha4_pre19_aarch64_cortex-a53.apk}"
 TOLLGATE_REPO="${TOLLGATE_REPO:-FreedomTechFeed/packages}"

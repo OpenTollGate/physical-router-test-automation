@@ -8,7 +8,7 @@ e750-lab:
   target: ath79/nand
   profile: glinet_gl-e750
   package_formats: [apk, ipk]
-  openwrt_versions: ["24.10.x", "25.x"]
+  openwrt_versions: ["25.12.7 or later"]
   wifi_2g: true
   wifi_5g: false
   wifi_6g: false
