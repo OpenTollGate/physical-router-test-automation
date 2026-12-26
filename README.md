@@ -11,15 +11,23 @@ target, not a test-matrix leg.
 
 It is enforced, not only stated. Before anything is written to the device, the session gate
 reads the release the device reports and **refuses** below the minimum — and refuses a build
-that names no stable release (`SNAPSHOT`, `-rc`, a git-describe string) — with one message:
+that names no stable release (`SNAPSHOT`, `-rc`, a git-describe string, an image whose name
+carries no release) — with one message, and the session stops with **exit status 10**:
 
 ```
 OpenWrt 24.10.1 on the router 192.168.1.1 is below the minimum supported release 25.12.7 (owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here). Refusing. To proceed anyway, set PRTA_ALLOW_UNSUPPORTED_OPENWRT=1: it warns and continues.
 ```
 
 `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is for a deliberate exception (a bench unit still waiting for
-its upgrade), never a lane's default. The rule lives in `lib/openwrt_minimum.py`; where it is
-wired in, and how each version string is read, is in
+its upgrade), never a lane's default. **Every flasher** — `scripts/fresh-flash.py`, the Cudy
+stage-2 script, the install-path e2e, the offline installer, `scripts/rig-flash.sh`,
+`scripts/bench/bench-cycle.sh`, `scripts/flash/wipe-to-vanilla-openwrt.sh`,
+`scripts/build-firmware.py --flash`, `scripts/uboot-recover.py`, `scripts/flash-routers.mjs` and
+the three browser flashers — judges the image or version it is asked to flash before its first
+write. The rule lives in `lib/openwrt_minimum.py`, with a shell copy
+(`scripts/lib/openwrt-minimum.sh`) and a Node copy (`scripts/lib/openwrt-minimum.mjs`). Where it
+is wired in, what is deliberately not gated yet (the scripts that configure a device without
+flashing it — a named follow-up), and how each version string is read, is in
 [docs/engineering-policy.md](docs/engineering-policy.md) ("Minimum supported OpenWrt").
 
 ## Testing Venues

@@ -515,6 +515,87 @@ def test_uboot_recover_override_warns_and_proceeds(uboot_recover, monkeypatch, c
 
 
 # ---------------------------------------------------------------------------
+# scripts/install-path-e2e.py --flash-and-run — it cannot be what upgrades a bench
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def e2e(monkeypatch):
+    module = _load("prta_install_path_e2e", REPO_ROOT / "scripts/install-path-e2e.py")
+    import lib.bench_lock as bench_lock
+
+    class _FakeLock:
+        path = str(REPO_ROOT / "not-a-real-bench.lock")
+
+        def __init__(self, *args, **kwargs):
+            self.holder = SimpleNamespace(raw="stand-in")
+
+        def acquire(self):
+            return None
+
+        def release(self):
+            return None
+
+        def child_env(self):
+            return dict(os.environ)
+
+    def no_pytest(*args, **kwargs):
+        raise AssertionError("the bench phase's pytest session must not start")
+
+    monkeypatch.setattr(bench_lock, "BenchLock", _FakeLock)
+    monkeypatch.setattr(bench_lock, "bench_lock_cli", lambda: None)
+    monkeypatch.setattr(module.subprocess, "call", no_pytest)
+    monkeypatch.setenv("TOLLGATE_ENABLE_SYSUPGRADE_FLASHING", "true")
+    monkeypatch.setenv(om.ALLOW_UNSUPPORTED_ENV, "")
+    monkeypatch.delenv("TOLLGATE_FRESH_FLASH_IMAGE", raising=False)
+    return module
+
+
+def _e2e_bench(e2e, monkeypatch, release: str) -> list[str]:
+    asked: list[str] = []
+
+    def ssh_rc(host, command, *, timeout=20):
+        asked.append(command)
+        if command == e2e.ip.openwrt_release_command():
+            return f"OpenWrt {release} r1-2|aarch64_cortex-a53|mediatek/filogic", 0
+        return "", 255  # the wallet probe does not answer: its own gate then refuses
+
+    monkeypatch.setattr(e2e, "_ssh_rc", ssh_rc)
+    args = e2e.build_parser().parse_args(
+        ["--flash-and-run", "--host", TEST_IP, "--ln-address", "nobody@example.invalid"]
+    )
+    assert e2e.flash_and_run(args) == e2e.EXIT_CHECK_FAILED
+    return asked
+
+
+@pytest.mark.parametrize("release", ["25.12.5", "24.10.8", "SNAPSHOT"])
+def test_flash_and_run_refuses_a_bench_below_the_minimum_before_the_wallet_or_pytest(e2e, monkeypatch, capsys, release):
+    asked = _e2e_bench(e2e, monkeypatch, release)
+    assert asked == [e2e.ip.openwrt_release_command()]  # one read-only probe; no wallet probe, no flash
+    out = capsys.readouterr().out
+    assert "REFUSING: this phase cannot upgrade a bench below the minimum" in out
+    assert om.evaluate(release, device=f"the bench {TEST_IP}").verdict in out  # the one sentence, verbatim
+    assert "scripts/fresh-flash.py (it has no session gate)" in out
+
+
+def test_flash_and_run_passes_a_bench_at_the_minimum_to_the_wallet_gate(e2e, monkeypatch, capsys):
+    asked = _e2e_bench(e2e, monkeypatch, "25.12.7")
+    assert e2e.ip.openwrt_release_command() in asked
+    assert e2e.ff.WALLET_BALANCE_COMMAND in asked  # past the minimum, on to its own next gate
+    out = capsys.readouterr().out
+    assert "cannot upgrade a bench below the minimum" not in out
+    assert "REFUSING TO FLASH" in out  # the wallet stand-in did not answer
+
+
+def test_flash_and_run_override_warns_and_passes_to_the_wallet_gate(e2e, monkeypatch, capsys, caplog):
+    monkeypatch.setenv(om.ALLOW_UNSUPPORTED_ENV, "1")
+    asked = _e2e_bench(e2e, monkeypatch, "25.12.6")
+    assert e2e.ff.WALLET_BALANCE_COMMAND in asked
+    assert "cannot upgrade a bench below the minimum" not in capsys.readouterr().out
+    assert f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway. OpenWrt 25.12.6 on" in caplog.text
+
+
+# ---------------------------------------------------------------------------
 # the map: every script that writes firmware to a device calls the gate
 # ---------------------------------------------------------------------------
 

@@ -561,10 +561,13 @@ def dry_run(args: argparse.Namespace) -> int:
             run.facts["bench_installed"] = version_out.strip()
 
             # how the bench's CURRENT release stands against the minimum.  This
-            # dry run flashes nothing: the bench phase's first act is the fresh
-            # flash of the pinned image (25.12.7), so a bench found below the
-            # minimum is reported, not failed — and the post-flash board check
-            # (lib.fresh_flash.fresh_image_ready_violations) is the refusal.
+            # dry run flashes nothing, so a bench found below the minimum is
+            # reported, not failed.  But do not read that as "the e2e will
+            # upgrade it": the bench phase runs its own pytest session, whose
+            # gate refuses a below-minimum bench (exit status 10) BEFORE
+            # test_03 flashes anything.  The door for such a bench is
+            # scripts/fresh-flash.py — no session gate, it flashes the pinned
+            # 25.12.7 image — and only then this e2e.
             standing = om.evaluate(
                 om.version_from_device_output(release),
                 device=f"the bench {args.host}",
@@ -574,8 +577,12 @@ def dry_run(args: argparse.Namespace) -> int:
                 "bench-openwrt-minimum",
                 True,
                 (standing.verdict or f"OpenWrt {standing.version} is at or above the minimum")
-                + " — informational: the bench phase flashes the pinned "
-                f"{om.MINIMUM_OPENWRT} image before anything is judged on it",
+                + (f" — informational: the bench is at or above the minimum, so the e2e's own "
+                   f"session gate lets it flash the pinned {om.MINIMUM_OPENWRT} image"
+                   if standing.supported and standing.standing == om.SUPPORTED else
+                   " — informational here, but the bench phase CANNOT upgrade this bench: its own "
+                   "pytest session is refused by the session gate before the first flash. Flash it "
+                   "with scripts/fresh-flash.py first (no session gate)"),
                 evidence={
                     "version": standing.version,
                     "standing": standing.standing,
@@ -645,7 +652,10 @@ def flash_and_run(args: argparse.Namespace) -> int:
       3. refuses unless ``TOLLGATE_ENABLE_SYSUPGRADE_FLASHING=true``;
       4. takes the bench lock for the whole window (the test module holds it too,
          but the operator sees the refusal here first);
-      5. checks the router wallet is EMPTY before it lets pytest flash anything;
+      5. checks the bench already runs OpenWrt >= 25.12.7 — this phase's own
+         pytest session is refused by the session gate before it flashes, so it
+         cannot be what upgrades a below-minimum bench (that door is
+         ``scripts/fresh-flash.py``) — and that the router wallet is EMPTY;
       6. runs the reused happy-path suite as part of the same pytest session.
     """
     from lib.bench_lock import BenchBusy as _BenchBusy
@@ -710,6 +720,20 @@ def flash_and_run(args: argparse.Namespace) -> int:
 
     try:
         print(f"[install-paths] holding {lock.path} as {lock.holder.raw}")
+
+        # 4b. the bench must already be at or above the minimum ----------------
+        # The pytest session this phase starts is refused by its own gate before
+        # test_03 flashes anything, so saying so here saves an hour of lock.
+        release, _ = _ssh_rc(args.host, ip.openwrt_release_command())
+        bench = om.evaluate(
+            om.version_from_device_output(release), device=f"the bench {args.host}", env=os.environ
+        )
+        if not bench.supported:
+            print("[install-paths] REFUSING: this phase cannot upgrade a bench below the minimum — "
+                  "its own pytest session is refused by the session gate before the first flash.")
+            print(f"[install-paths] {bench.verdict}")
+            print("[install-paths] The door for this bench: scripts/fresh-flash.py (it has no session gate).")
+            return EXIT_CHECK_FAILED
 
         # 5. wallet gate (a flash destroys money) ---------------------------
         if not args.skip_wallet_gate:

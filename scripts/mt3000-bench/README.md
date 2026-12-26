@@ -1,7 +1,10 @@
 # mt3000-bench — the single-owner bench lock and the artifact-naming deploy helper
 
 The bench **GL-MT3000 @192.168.1.1** (OpenWrt 25.12.5 *as recorded — below the minimum
-25.12.7 of 2026-12-25; flash `lib/fresh_flash.py`'s pinned 25.12.7 image*, `aarch64_cortex-a53`, apk-tools 3)
+25.12.7 of 2026-12-25*, `aarch64_cortex-a53`, apk-tools 3). A bench in that recorded state is
+**refused by the session gate (exit status 10)**, so the install-path e2e cannot be what upgrades
+it: the door is **`scripts/fresh-flash.py --flash`** (no session gate; it flashes the pinned
+25.12.7 image and verifies the board), and only then the e2e.
 is reached over this host's `enp0s31f6` (`192.168.1.200/24`). It **drops ICMP** — judge
 liveness by TCP ports, never `ping`.
 

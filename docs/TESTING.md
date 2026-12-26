@@ -195,7 +195,8 @@ default, and refuses a build that names no stable release.
 | 22.03.x | ❌ Refused | NDS iptables-nft bug (issue #398) besides |
 | `SNAPSHOT`, `-rc`, git-describe | ❌ Refused | names no stable release, so the floor cannot be verified |
 
-On refusal the session stops (exit status 3) with one message:
+On refusal the session stops (**exit status 10**, outside pytest's own 0–5) with one message,
+and every flasher outside pytest says the same sentence before its first write:
 
 ```
 OpenWrt 24.10.1 on the router 192.168.1.1 is below the minimum supported release 25.12.7 (owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here). Refusing. To proceed anyway, set PRTA_ALLOW_UNSUPPORTED_OPENWRT=1: it warns and continues.

@@ -1,14 +1,20 @@
 # Rig Flash Runbook — AP3915i dual-router rig (alpha + beta)
 
-> **Below the minimum.** The minimum supported OpenWrt is **25.12.7** (owner ruling
-> 2026-12-25). The AP3915i **golden (24.10.8) and rollback (24.10.2) pins on this page are below
-> it and were not moved**: 25.12.x images do not flash-boot on this U-Boot family (conwrt
-> `AGENTS.md`, "AP3915i No-Serial Flash"), so moving them is a bench lane's work with the serial
-> console attached, not a pin edit. A unit on them is refused by the PRTA session gate (exit
-> status 3) unless `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is set — a deliberate exception while the
-> upgrade lane is open. The **switch lane now defaults to 25.12.7** (`zyxel_gs1900-8hp-a1`,
-> sha256 `8f32e8fa…`, read from the release's `sha256sums` on 2026-12-26); the 25.12.5 upgrade
-> text below is the record of the staged plan.
+> **Below the minimum — and every lane on this page gates before its first write.** The minimum
+> supported OpenWrt is **25.12.7** (owner ruling 2026-12-25). `rig-flash.sh` now refuses a version
+> below it (or one naming no stable release) before the unit is touched, in-place, from-scratch and
+> switch-upgrade alike; `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is the deliberate exception (it warns and
+> continues). `download` is not gated: it writes no device.
+>
+> The AP3915i **golden (24.10.8) and rollback (24.10.2) pins are below the minimum and were not
+> moved.** Not because of a kernel-version limit — the hardware record (conwrt's model JSON and the
+> bench dossier) says on the TFTP path (`tftpboot` + `bootm`) both release lines boot; on the flash path (`sf read` + `bootm`) 25.12.6 and 25.12.7 boot from flash at load address 0x83600000 — the old “6.12 fails via sf read” result came from a unit whose CFG1 `boot_openwrt` still loads to 0x88000000, an address on which the 24.10.8 image fails too. What stays true: units whose CFG1 `boot_openwrt` still
+> loads to 0x88000000, or that depend on `run boot_net`, flash-boot **no** release. Moving this pin
+> to 25.12.7 is a bench rehearsal (25.12.7 ipq40xx sysupgrade `ab72e7c1…`, 9,699,920 bytes) that
+> verifies each unit's load address first. A unit left on these pins is refused by the PRTA session
+> gate (exit status 10) as well. The **switch lane defaults to 25.12.7** (`zyxel_gs1900-8hp-a1`,
+> sha256 `8f32e8fa…`, read from the release's `sha256sums` on 2026-12-26); the 25.12.5 upgrade text
+> below is the record of the staged plan, and the 25.12.5 / 25.12.1 pins are refused by default.
 
 Operational doc for `scripts/rig-flash.sh`: bringing both Extreme WS-AP3915i
 (router-alpha, router-beta) to the bench-golden OpenWrt version, plus the

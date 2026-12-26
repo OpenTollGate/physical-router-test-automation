@@ -16,11 +16,16 @@
 # (latest 24.10.x, verified available for ipq40xx/ap3915i). Rollback image:
 # 24.10.2 (the pre-flash version), kept in IMAGE_DIR.
 #
-# Minimum OpenWrt (owner ruling 2026-12-25): 25.12.7. The AP3915i golden and
-# rollback pins below are BELOW that minimum and are left where they are on
-# purpose: 25.12.x images do not flash-boot on this U-Boot family (conwrt
-# AGENTS.md, "AP3915i No-Serial Flash"), so moving them is a bench lane's work,
-# not a pin edit. A unit on them is refused by the PRTA session gate unless
+# Minimum OpenWrt (owner ruling 2026-12-25): 25.12.7, and every lane below
+# judges the version it is asked to flash BEFORE its first write. The AP3915i
+# golden and rollback pins are BELOW that minimum and are left where they are
+# on purpose. The hardware record (conwrt's model JSON and the bench dossier):
+# on the TFTP path (`tftpboot` + `bootm`) both release lines boot; on the flash path (`sf read` + `bootm`) 25.12.6 and 25.12.7 boot from flash at load address 0x83600000 — the old “6.12 fails via sf read” result came from a unit whose CFG1 `boot_openwrt` still loads to 0x88000000, an address on which the 24.10.8 image fails too. What stays true: a unit whose CFG1 boot_openwrt
+# still loads to 0x88000000, or one that depends on `run boot_net`, flash-boots
+# no release. Moving this pin to 25.12.7 is therefore a bench rehearsal (ipq40xx
+# sysupgrade ab72e7c1..., 9,699,920 bytes) that verifies each unit's load
+# address first — a bench lane's work, not a pin edit. Until then a lane on
+# these pins is refused here by default (and by the PRTA session gate) unless
 # PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set. The switch lane defaults to 25.12.7.
 #
 # Safety canon (~/conwrt-bench/docs/BENCH-CANON.md):
