@@ -1,0 +1,476 @@
+"""Unit tests for :mod:`lib.openwrt_minimum` — OpenWrt 25.12.7 is the minimum.
+
+Owner ruling, 2026-12-25: *"we should focus on 25.12.7 or later since it has
+important security updates in effect making any previous version no longer
+interesting"*.  These tests hold the rule to itself: one standing, one sentence
+and one override wherever PRTA judges a device or an image — the Python module,
+the POSIX-shell copy in ``scripts/offline/install-offline.sh``, and every place
+the gate is wired in.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from lib import fresh_flash as ff
+from lib import openwrt_minimum as om
+from lib import test_readiness
+
+pytestmark = [pytest.mark.story("P6")]
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SHELL_SCRIPT = REPO_ROOT / "scripts" / "offline" / "install-offline.sh"
+ENV = {om.ALLOW_UNSUPPORTED_ENV: "1"}
+
+#: how a version stands against the minimum — the ONE table both copies answer to
+STANDING_CASES = [
+    # at or above
+    ("25.12.7", om.SUPPORTED),
+    ("25.12.8", om.SUPPORTED),
+    ("25.13.0", om.SUPPORTED),
+    ("26.0.0", om.SUPPORTED),
+    ("25.12.7.1", om.SUPPORTED),
+    (" 25.12.7 ", om.SUPPORTED),
+    ("25.12", om.SUPPORTED),  # a bare track is its newest stable release
+    ("25", om.SUPPORTED),
+    ("0000000025.12.7", om.SUPPORTED),
+    # below
+    ("25.12.6", om.OLDER),
+    ("25.12.0", om.OLDER),
+    ("24.10.1", om.OLDER),
+    ("24.10.2", om.OLDER),
+    ("24.10.x", om.OLDER),
+    ("23.05.3", om.OLDER),
+    ("6.6.93", om.OLDER),
+    ("24.10", om.OLDER),
+    ("24", om.OLDER),
+    ("24.10.2-SNAPSHOT", om.OLDER),
+    # names no stable release
+    ("SNAPSHOT", om.NO_RELEASE),
+    ("snapshot", om.NO_RELEASE),
+    ("25.12.7-rc1", om.NO_RELEASE),
+    ("25.13.0-rc1", om.NO_RELEASE),
+    ("r28572-5a2996e1a5", om.NO_RELEASE),
+    ("", om.NO_RELEASE),
+    ("   ", om.NO_RELEASE),
+    ("99999999999", om.NO_RELEASE),  # not a u32
+    ("25.12.7-r", om.NO_RELEASE),
+    ("25.12.", om.NO_RELEASE),
+    ("25.12..7", om.NO_RELEASE),
+]
+
+RULING = "(owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here)"
+TAIL = f"Refusing. To proceed anyway, set {om.ALLOW_UNSUPPORTED_ENV}=1: it warns and continues."
+
+
+# ---------------------------------------------------------------------------
+# the rule itself
+# ---------------------------------------------------------------------------
+
+
+def test_the_minimum_is_25_12_7():
+    assert om.MINIMUM_OPENWRT == "25.12.7"
+    assert om.MINIMUM_COMPONENTS == (25, 12, 7)
+    assert om.ALLOW_UNSUPPORTED_ENV == "PRTA_ALLOW_UNSUPPORTED_OPENWRT"
+
+
+@pytest.mark.parametrize(("version", "expected"), STANDING_CASES)
+def test_openwrt_standing(version, expected):
+    assert om.openwrt_standing(version) == expected
+
+
+@pytest.mark.parametrize(
+    "version", ["25.12.7", "25.12.8", "26.1.0", "25.13", "25.12.7.3", "25", " 25.12.7"]
+)
+def test_25_12_7_and_later_are_accepted(version):
+    assert om.evaluate(version).supported
+    assert om.require_supported(version).standing == om.SUPPORTED
+
+
+@pytest.mark.parametrize("version", ["24.10.0", "24.10.1", "24.10.2", "24.10.4", "24.10.8", "24.10.x", "24.10"])
+def test_every_24_10_is_refused(version):
+    with pytest.raises(om.UnsupportedOpenWrt, match="is below the minimum supported release 25.12.7"):
+        om.require_supported(version, device="router alpha")
+
+
+@pytest.mark.parametrize("version", ["25.12.0", "25.12.1", "25.12.4", "25.12.5", "25.12.6"])
+def test_25_12_0_to_25_12_6_are_refused(version):
+    with pytest.raises(om.UnsupportedOpenWrt, match="is below the minimum supported release 25.12.7"):
+        om.require_supported(version)
+
+
+@pytest.mark.parametrize("version", ["SNAPSHOT", "snapshot", "25.12.7-rc1", "r28572-5a2996e1a5", ""])
+def test_a_version_that_names_no_stable_release_is_refused(version):
+    with pytest.raises(om.UnsupportedOpenWrt, match="names no stable release"):
+        om.require_supported(version)
+    assert om.evaluate(version).standing == om.NO_RELEASE
+
+
+# ---------------------------------------------------------------------------
+# the sentence — one, everywhere
+# ---------------------------------------------------------------------------
+
+
+def test_the_refusal_for_a_device_below_the_minimum():
+    refusal = om.evaluate("24.10.2", device="router alpha").verdict
+    assert refusal == (
+        f"OpenWrt 24.10.2 on router alpha is below the minimum supported release 25.12.7 {RULING}. {TAIL}"
+    )
+    with pytest.raises(om.UnsupportedOpenWrt) as excinfo:
+        om.require_supported("24.10.2", device="router alpha")
+    assert str(excinfo.value) == refusal
+
+
+def test_the_refusal_for_a_build_that_names_no_release():
+    refusal = om.evaluate("SNAPSHOT", device="router alpha").verdict
+    assert refusal == (
+        "OpenWrt version 'SNAPSHOT' on router alpha names no stable release, so it cannot be shown "
+        f"to be at least the minimum supported release 25.12.7. {TAIL}"
+    )
+
+
+def test_the_message_names_the_version_the_minimum_and_the_override():
+    for version in ("24.10.1", "25.12.6", "SNAPSHOT", "25.12.7-rc1"):
+        refusal = om.evaluate(version, device="router beta").verdict
+        assert version in refusal
+        assert "25.12.7" in refusal
+        assert f"{om.ALLOW_UNSUPPORTED_ENV}=1" in refusal
+        assert "Refusing." in refusal
+
+
+def test_a_supported_device_has_nothing_to_say():
+    assert om.evaluate("25.12.7", device="router alpha").verdict == ""
+    assert om.evaluate("25.12.7").supported
+
+
+# ---------------------------------------------------------------------------
+# the override — exactly 1, and loud
+# ---------------------------------------------------------------------------
+
+
+def test_the_override_passes_and_warns(caplog):
+    with caplog.at_level("WARNING", logger="lib.openwrt_minimum"):
+        standing = om.evaluate("24.10.2", device="router alpha", env=ENV)
+    assert standing.supported
+    assert standing.standing == om.OLDER  # the fact does not change, only the verdict
+    assert standing.verdict == (
+        f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway. "
+        f"OpenWrt 24.10.2 on router alpha is below the minimum supported release 25.12.7 {RULING}."
+    )
+    assert standing.verdict in caplog.text  # said out loud, never silent
+    assert om.require_supported("SNAPSHOT", env=ENV).overridden
+
+
+@pytest.mark.parametrize("value", ["", "true", "yes", "1 ", " 1", "01", "2", "0"])
+def test_the_override_is_exactly_1(monkeypatch, value):
+    monkeypatch.setenv(om.ALLOW_UNSUPPORTED_ENV, value)
+    assert not om.override_set()
+    with pytest.raises(om.UnsupportedOpenWrt):
+        om.require_supported("24.10.2")
+
+
+def test_the_override_reads_os_environ_by_default(monkeypatch):
+    monkeypatch.delenv(om.ALLOW_UNSUPPORTED_ENV, raising=False)
+    assert not om.evaluate("24.10.2").supported
+    monkeypatch.setenv(om.ALLOW_UNSUPPORTED_ENV, "1")
+    assert om.evaluate("24.10.2").supported
+    assert om.override_set({}) is False  # an explicit env wins over os.environ
+
+
+# ---------------------------------------------------------------------------
+# reading what a device reports
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # the probe
+        ("DISTRIB_RELEASE=25.12.7\nDISTRIB_DESCRIPTION=OpenWrt 25.12.7 r1-2\n", "25.12.7"),
+        ("DISTRIB_RELEASE=SNAPSHOT\nDISTRIB_DESCRIPTION=OpenWrt SNAPSHOT r1-2\n", "SNAPSHOT"),
+        ("DISTRIB_RELEASE=\nDISTRIB_DESCRIPTION=Custom build\n", ""),
+        # /etc/openwrt_release itself
+        ("DISTRIB_ID='OpenWrt'\nDISTRIB_RELEASE='24.10.1'\nDISTRIB_ARCH='aarch64_cortex-a53'\n", "24.10.1"),
+        # the description forms preflight / fresh_flash record
+        ("glinet,gl-mt3000\nOpenWrt 25.12.7 r28572-5a2996e1a5|aarch64_cortex-a53|mediatek/filogic", "25.12.7"),
+        ("OpenWrt SNAPSHOT r34567-abcdef12|aarch64_cortex-a53|mediatek/filogic", "SNAPSHOT"),
+        ("OpenWrt 25.12.7-rc1 r1-2|aarch64_cortex-a53", "25.12.7-rc1"),
+        # an inventory declaration
+        ("24.10.1", "24.10.1"),
+        ("24.10.x or 25.x", "24.10.x"),
+        ("24.10.1|aarch64_cortex-a53|mediatek/filogic", "24.10.1"),
+        ("", ""),
+    ],
+)
+def test_version_from_device_output(text, expected):
+    assert om.version_from_device_output(text) == expected
+
+
+def test_device_release_probe_tells_no_answer_from_no_release():
+    assert om.device_release_probe("") is None
+    assert om.device_release_probe("Permission denied") is None
+    assert om.device_release_probe("DISTRIB_RELEASE=\nDISTRIB_DESCRIPTION=x\n") == ""
+
+
+def test_session_gate_verdict():
+    good = "DISTRIB_RELEASE=25.12.7\nDISTRIB_DESCRIPTION=OpenWrt 25.12.7 r1-2\n"
+    old = "DISTRIB_RELEASE=24.10.1\nDISTRIB_DESCRIPTION=OpenWrt 24.10.1 r1-2\n"
+    assert om.session_gate_verdict(good, device="router alpha") is None
+    # a device that did not answer the probe is not this gate's finding
+    assert om.session_gate_verdict(None) is None
+    assert om.session_gate_verdict("") is None
+    refusal = om.session_gate_verdict(old, device="router alpha")
+    assert refusal.startswith("OpenWrt 24.10.1 on router alpha is below the minimum supported release")
+    assert refusal.endswith(TAIL)
+    assert om.session_gate_verdict(old, env=ENV).startswith(
+        f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway."
+    )
+    assert om.SESSION_REFUSED_EXIT_STATUS == 3
+
+
+# ---------------------------------------------------------------------------
+# the session gate (tests/conftest.py): refuses before anything is written
+# ---------------------------------------------------------------------------
+
+
+def _conftest():
+    for module in list(sys.modules.values()):
+        path = (getattr(module, "__file__", "") or "").replace(os.sep, "/")
+        if path.endswith("/tests/conftest.py"):
+            return module
+    raise AssertionError("tests/conftest.py is not loaded")
+
+
+class _FakeRouter:
+    def __init__(self, output: str, host: str = "192.0.2.1") -> None:
+        self.output = output
+        self.host = host
+        self.commands: list[str] = []
+
+    def ssh(self, cmd: str, timeout: int = 30) -> str:
+        self.commands.append(cmd)
+        return self.output
+
+
+def test_session_gate_refuses_a_device_below_the_minimum(monkeypatch):
+    monkeypatch.delenv(om.ALLOW_UNSUPPORTED_ENV, raising=False)
+    monkeypatch.delenv("TOLLGATE_ROUTER_ID", raising=False)
+    router = _FakeRouter("DISTRIB_RELEASE=24.10.1\nDISTRIB_DESCRIPTION=OpenWrt 24.10.1 r1-2\n")
+    with pytest.raises(pytest.exit.Exception) as excinfo:
+        _conftest()._openwrt_minimum_gate(router)
+    assert excinfo.value.returncode == om.SESSION_REFUSED_EXIT_STATUS
+    assert str(excinfo.value) == (
+        f"OpenWrt 24.10.1 on the router 192.0.2.1 is below the minimum supported release 25.12.7 "
+        f"{RULING}. {TAIL}"
+    )
+    assert router.commands == [om.DEVICE_RELEASE_COMMAND]  # one read-only probe, nothing else
+
+
+def test_session_gate_refuses_a_snapshot_build(monkeypatch):
+    monkeypatch.delenv(om.ALLOW_UNSUPPORTED_ENV, raising=False)
+    monkeypatch.setenv("TOLLGATE_ROUTER_ID", "alpha")
+    router = _FakeRouter("DISTRIB_RELEASE=SNAPSHOT\nDISTRIB_DESCRIPTION=OpenWrt SNAPSHOT r1-2\n")
+    with pytest.raises(pytest.exit.Exception, match="OpenWrt version 'SNAPSHOT' on alpha names no stable release"):
+        _conftest()._openwrt_minimum_gate(router)
+
+
+def test_session_gate_lets_a_device_at_the_minimum_through(monkeypatch):
+    monkeypatch.delenv(om.ALLOW_UNSUPPORTED_ENV, raising=False)
+    router = _FakeRouter("DISTRIB_RELEASE=25.12.7\nDISTRIB_DESCRIPTION=OpenWrt 25.12.7 r1-2\n")
+    _conftest()._openwrt_minimum_gate(router)  # no exit
+
+
+def test_session_gate_override_warns_and_continues(monkeypatch, capsys):
+    monkeypatch.setenv(om.ALLOW_UNSUPPORTED_ENV, "1")
+    router = _FakeRouter("DISTRIB_RELEASE=24.10.1\nDISTRIB_DESCRIPTION=OpenWrt 24.10.1 r1-2\n")
+    _conftest()._openwrt_minimum_gate(router)  # no exit
+    assert f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway." in capsys.readouterr().out
+
+
+def test_session_gate_does_not_judge_a_device_that_did_not_answer(monkeypatch, capsys):
+    monkeypatch.delenv(om.ALLOW_UNSUPPORTED_ENV, raising=False)
+    _conftest()._openwrt_minimum_gate(_FakeRouter(""))  # unreachable: no exit here
+    assert "***" not in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# wired in: fresh_flash (the image + the flashed board)
+# ---------------------------------------------------------------------------
+
+
+def test_the_bench_image_is_the_25_12_7_release_image():
+    assert ff.BENCH_IMAGE_FILENAME == (
+        "openwrt-25.12.7-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin"
+    )
+    # sha256 read from the release's own sha256sums (mediatek/filogic), 2026-12-26
+    assert ff.BENCH_IMAGE_SHA256 == "c8c4f1c4279828b687b16914c5e61fc15de9b4f906611e7a51c566b309e3ce23"
+    assert ff.UPSTREAM_SUMS_URL == "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/sha256sums"
+    assert ff.BENCH_IMAGE_URL.endswith("/" + ff.BENCH_IMAGE_FILENAME)
+    assert ff.validate_image_filename(ff.BENCH_IMAGE_FILENAME) == []
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "openwrt-25.12.6-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin",
+        "openwrt-25.12.5-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin",
+        "openwrt-24.10.1-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin",
+        "openwrt-25.12.7-rc1-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin",
+        "openwrt-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin",
+    ],
+)
+def test_an_image_below_the_minimum_is_refused_by_name(filename):
+    problems = ff.validate_image_filename(filename)
+    assert len(problems) == 1, problems
+    assert problems[0].endswith(TAIL)
+    assert ff.image_standing(filename).supported is False
+    assert ff.validate_image_filename(filename, env=ENV) == []  # the override waives it
+
+
+def test_the_image_refusal_wording():
+    refusal = ff.validate_image_filename(
+        "openwrt-24.10.1-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin"
+    )[0]
+    assert refusal == (
+        "image 'openwrt-24.10.1-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin' "
+        f"(OpenWrt 24.10.1) is below the minimum supported release 25.12.7 {RULING}. {TAIL}"
+    )
+
+
+def test_image_shape_problems_are_still_reported_under_the_override():
+    problems = ff.validate_image_filename(
+        "openwrt-24.10.1-mediatek-filogic-glinet_gl-mt6000-squashfs-sysupgrade.bin", env=ENV
+    )
+    assert problems == ["image filename 'openwrt-24.10.1-mediatek-filogic-glinet_gl-mt6000-squashfs-sysupgrade.bin' "
+                        "is missing the required token 'gl-mt3000'"]
+
+
+@pytest.mark.parametrize(
+    "release", ["OpenWrt 25.12.7 r28572-5a2996e1a5", "OpenWrt 25.13.0 r1-2", "OpenWrt 26.0.0 r1-2"]
+)
+def test_post_flash_board_at_or_above_the_minimum_is_ready(release):
+    assert ff.fresh_image_ready_violations(f"glinet,gl-mt3000\n{release}|aarch64_cortex-a53") == []
+
+
+@pytest.mark.parametrize("release", ["OpenWrt 24.10.1 r1-2", "OpenWrt 25.12.5 r33051-f5dae5ece4", "OpenWrt SNAPSHOT r1-2"])
+def test_post_flash_board_below_the_minimum_is_a_violation(release):
+    problems = ff.fresh_image_ready_violations(f"glinet,gl-mt3000\n{release}|aarch64_cortex-a53")
+    assert len(problems) == 1
+    assert "the flashed board" in problems[0]
+    assert problems[0].endswith(TAIL)
+
+
+def test_post_flash_board_under_the_override_warns_on_stderr(capsys):
+    board = "glinet,gl-mt3000\nOpenWrt 24.10.1 r1-2|aarch64_cortex-a53"
+    assert ff.fresh_image_ready_violations(board, env=ENV) == []
+    err = capsys.readouterr().err
+    assert err.startswith(f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway.")
+    assert "OpenWrt 24.10.1 on the flashed board" in err
+
+
+# ---------------------------------------------------------------------------
+# wired in: readiness (lib/test_readiness.py)
+# ---------------------------------------------------------------------------
+
+
+def test_readiness_check_passes_at_the_minimum():
+    check = test_readiness.openwrt_minimum_check("DISTRIB_RELEASE=25.12.7\nDISTRIB_DESCRIPTION=x\n")
+    assert check.name == "openwrt_minimum"
+    assert check.passed
+    assert check.detail == "OpenWrt 25.12.7 is at or above the minimum 25.12.7"
+
+
+@pytest.mark.parametrize("release", ["24.10.1", "24.10.8", "25.12.6", "SNAPSHOT", ""])
+def test_readiness_check_fails_below_the_minimum(release):
+    check = test_readiness.openwrt_minimum_check(
+        f"DISTRIB_RELEASE={release}\nDISTRIB_DESCRIPTION=x\n", device="the router at 192.0.2.1"
+    )
+    assert not check.passed
+    assert check.detail.endswith(TAIL)
+
+
+def test_readiness_check_under_the_override_passes_with_the_warning():
+    check = test_readiness.openwrt_minimum_check("DISTRIB_RELEASE=24.10.1\n", env=ENV)
+    assert check.passed
+    assert check.detail.startswith(f"WARNING: {om.ALLOW_UNSUPPORTED_ENV}=1 is set: proceeding anyway.")
+
+
+# ---------------------------------------------------------------------------
+# wired in: images by filename (cudy stage 2 uses the same helper)
+# ---------------------------------------------------------------------------
+
+
+def test_image_version_and_refusals():
+    assert om.image_version("openwrt-25.12.7-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin") == "25.12.7"
+    assert om.image_version("openwrt-mediatek-filogic-cudy_wr3000-v1-sysupgrade.bin") == ""
+    assert om.image_version("/any/where/openwrt-25.12.7-x86-64-generic-ext4-combined.img.gz") == "25.12.7"
+    assert om.image_version("openwrt-25.12.7-rc1-mediatek-filogic-x-squashfs-sysupgrade.bin") == "25.12.7-rc1"
+    assert om.image_refusals("openwrt-25.12.7-mediatek-filogic-x-squashfs-sysupgrade.bin") == []
+    assert om.image_refusals("openwrt-24.10.1-mediatek-filogic-x-squashfs-sysupgrade.bin", env=ENV) == []
+    assert om.image_refusals("x/y/openwrt-25.12.6-x-squashfs-sysupgrade.bin")[0].endswith(TAIL)
+    assert om.image_refusals("openwrt-mediatek-filogic-x-sysupgrade.bin")[0].startswith(
+        "image 'openwrt-mediatek-filogic-x-sysupgrade.bin' names no stable release"
+    )
+
+
+# ---------------------------------------------------------------------------
+# the POSIX-shell copy — held to the Python rule, case for case
+# ---------------------------------------------------------------------------
+
+
+def _shell_standing(cases: list[str]) -> list[str]:
+    script = SHELL_SCRIPT.read_text()
+    start = script.index("# >>> openwrt minimum >>>")
+    end = script.index("# <<< openwrt minimum <<<")
+    function = script[start:end]
+    program = function + "\nfor v in \"$@\"; do openwrt_standing \"$v\"; done\n"
+    done = subprocess.run(
+        ["sh", "-c", program, "openwrt-minimum", *cases], capture_output=True, text=True, timeout=30
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout.splitlines()
+
+
+def test_the_shell_copy_agrees_with_python_case_for_case():
+    cases = [version for version, _ in STANDING_CASES]
+    shell = _shell_standing(cases)
+    assert shell == [expected for _, expected in STANDING_CASES]
+
+
+def test_the_shell_copy_carries_the_same_minimum_and_override():
+    text = SHELL_SCRIPT.read_text()
+    assert 'TGOFFLINE_MIN_OPENWRT="25.12.7"' in text
+    assert f'TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT="{om.ALLOW_UNSUPPORTED_ENV}"' in text
+    assert text.count("openwrt_standing") >= 3  # documented, defined, and called by the gate
+
+
+@pytest.mark.parametrize(
+    ("version", "standing", "sentence"),
+    [
+        ("24.10.1", "older", f"OpenWrt 24.10.1 is below the minimum supported release 25.12.7 {RULING}."),
+        ("SNAPSHOT", "no-release", "OpenWrt version 'SNAPSHOT' names no stable release, so it cannot be shown to be "
+         "at least the minimum supported release 25.12.7."),
+    ],
+)
+def test_the_shell_copy_builds_the_same_sentence(version, standing, sentence):
+    """The gate's own words, as install-offline.sh assembles them."""
+    script = SHELL_SCRIPT.read_text()
+    start = script.index("# --- the minimum supported OpenWrt")
+    block = script[start:script.index("# ------------------------------------------------------------------ 1. keepalive FIRST")]
+    assert block.rstrip().endswith("fi")
+    assert 'tg_standing="$(openwrt_standing "${rel_ver:-}")"' in block
+    assert block.index('tg_standing" = older ]') < block.index('tg_standing" = no-release ]')
+    assert "is below the minimum supported release $TGOFFLINE_MIN_OPENWRT (owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here)." in block
+    assert "names no stable release, so it cannot be shown to be at least the minimum supported release $TGOFFLINE_MIN_OPENWRT." in block
+    assert "Refusing. To proceed anyway, set $TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT=1: it warns and continues." in block
+    assert 'WARNING: $TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT=1 is set: proceeding anyway. $tg_why' in block
+    assert '[ "${PRTA_ALLOW_UNSUPPORTED_OPENWRT:-}" = 1 ]' in block
+    assert "exit 11" in block
+    # and the sentence it assembles is the Python one, word for word
+    assert om.reason_text(version) == sentence
+    assert om.openwrt_standing(version) == standing

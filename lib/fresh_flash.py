@@ -1,14 +1,19 @@
 """Fresh-flash prerequisite for the install-path scenarios.
 
-The dual-install-path coverage needs a *clean* OpenWrt 25.12.x image: the whole
-point is that a bare package install and the installer path both produce the
-same policy on a freshly flashed router, with no state carried over.
+The dual-install-path coverage needs a *clean* OpenWrt image — 25.12.7 or later,
+the minimum supported release (:mod:`lib.openwrt_minimum`): the whole point is
+that a bare package install and the installer path both produce the same policy
+on a freshly flashed router, with no state carried over.
 
 Flashing is destructive, so this module is deliberately paranoid:
 
-* the image must look like an OpenWrt **25.12.x mediatek/filogic
-  glinet_gl-mt3000 sysupgrade** image, and its sha256 must match the upstream
-  ``sha256sums``;
+* the image must look like an OpenWrt **mediatek/filogic glinet_gl-mt3000
+  sysupgrade** image at or above the minimum (an image below 25.12.7, or one
+  that names no stable release, is refused with the one minimum sentence unless
+  ``PRTA_ALLOW_UNSUPPORTED_OPENWRT=1`` is set), and its sha256 must match the
+  upstream ``sha256sums``;
+* after the flash the board must report a release at or above the minimum —
+  the same judgement, the same sentence;
 * ``sysupgrade -n`` (never keep config) is the only flash mode this harness
   issues;
 * the router wallet must be **empty** — ``/etc/tollgate/ecash`` holds real
@@ -27,17 +32,23 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-#: the image the bench was flashed with (OpenWrt 25.12.5 / mediatek-filogic)
-BENCH_IMAGE_FILENAME = "openwrt-25.12.5-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin"
-BENCH_IMAGE_SHA256 = "1ffa6526ea099878e0fc520dc0473e95202c1a470b3eabcd2cd40e9c8eaab8c6"
+from lib import openwrt_minimum as om
+
+#: the image the bench is flashed with: OpenWrt 25.12.7 (the minimum supported
+#: release) / mediatek-filogic.  sha256 read from the release's own
+#: ``sha256sums`` on 2026-12-26 (``UPSTREAM_SUMS_URL``).
+BENCH_IMAGE_FILENAME = "openwrt-25.12.7-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin"
+BENCH_IMAGE_SHA256 = "c8c4f1c4279828b687b16914c5e61fc15de9b4f906611e7a51c566b309e3ce23"
 BENCH_IMAGE_URL = (
-    "https://downloads.openwrt.org/releases/25.12.5/targets/mediatek/filogic/"
+    "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/"
     + BENCH_IMAGE_FILENAME
 )
 UPSTREAM_SUMS_URL = (
-    "https://downloads.openwrt.org/releases/25.12.5/targets/mediatek/filogic/sha256sums"
+    "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/sha256sums"
 )
 
 #: a local copy of the image used by the bench phase (if present)
@@ -47,7 +58,7 @@ LOCAL_IMAGE_CANDIDATES = (
 )
 
 REQUIRED_IMAGE_TOKENS = (
-    "openwrt-25.12",  # OpenWrt 25.12.x release
+    "openwrt-",  # an OpenWrt release image — the release itself is judged below
     "mediatek-filogic",  # target
     "gl-mt3000",  # device
     "sysupgrade",
@@ -71,7 +82,11 @@ class FlashRefused(RuntimeError):
 
 
 class ImageInvalid(FlashRefused):
-    """The candidate image is not the OpenWrt 25.12.x image this harness expects."""
+    """The candidate image is not the OpenWrt >= 25.12.7 image this harness expects."""
+
+
+#: how the release an image filename names stands against the minimum
+image_standing = om.image_standing
 
 
 # ---------------------------------------------------------------------------
@@ -79,8 +94,18 @@ class ImageInvalid(FlashRefused):
 # ---------------------------------------------------------------------------
 
 
-def validate_image_filename(filename: str) -> list[str]:
-    """Return the list of problems with an image filename ([] means OK)."""
+def validate_image_filename(
+    filename: str, *, env: Mapping[str, str] | None = None
+) -> list[str]:
+    """Return the list of problems with an image filename ([] means OK).
+
+    Shape first (tokens, suffix), then the minimum: an image naming a release
+    below 25.12.7, or no stable release at all, is a problem — the one sentence
+    from :mod:`lib.openwrt_minimum`, naming the image's release, the minimum and
+    the override.  With ``PRTA_ALLOW_UNSUPPORTED_OPENWRT=1`` set it is not a
+    problem; the warning is logged (and :func:`verify_image` repeats it on
+    stderr), and the shape and sha256 checks still apply.
+    """
     base = os.path.basename(filename or "").lower()
     problems = [
         f"image filename {os.path.basename(filename or '')!r} is missing the required token {token!r}"
@@ -89,11 +114,9 @@ def validate_image_filename(filename: str) -> list[str]:
     ]
     if not base.endswith(".bin"):
         problems.append(f"image filename {os.path.basename(filename or '')!r} does not end in .bin")
-    if not re.search(r"openwrt-25\.12(\.|$)", base):
-        problems.append(
-            f"image filename {os.path.basename(filename or '')!r} is not an OpenWrt 25.12.x image "
-            "(the apk-based target this harness validates)"
-        )
+    standing = image_standing(filename, env=env)
+    if not standing.supported:
+        problems.append(standing.verdict)
     return problems
 
 
@@ -119,13 +142,19 @@ def expected_sha_from_upstream_sums(sums_text: str, filename: str) -> str | None
     return None
 
 
-def verify_image(path: str, expected_sha256: str | None = None) -> list[str]:
+def verify_image(
+    path: str, expected_sha256: str | None = None, *, env: Mapping[str, str] | None = None
+) -> list[str]:
     """Validate name + sha256 of a candidate image; [] means ready to flash."""
     from lib.install_paths import sha256_file
 
-    problems = validate_image_filename(path)
+    problems = validate_image_filename(path, env=env)
     if problems:
         return problems
+    standing = image_standing(path, env=env)
+    if standing.verdict:
+        # the override was used: say so where the operator looks, not only in the log
+        print(standing.verdict, file=sys.stderr)
     expected = (expected_sha256 or BENCH_IMAGE_SHA256).lower()
     actual = sha256_file(path)
     if actual != expected:
@@ -365,14 +394,30 @@ def board_identity_command() -> str:
     )
 
 
-def fresh_image_ready_violations(board_output: str, *, expect_arch: str = "aarch64_cortex-a53") -> list[str]:
-    """After the flash: the board must be the MT3000 on OpenWrt 25.12.x, arch-correct."""
+def fresh_image_ready_violations(
+    board_output: str,
+    *,
+    expect_arch: str = "aarch64_cortex-a53",
+    env: Mapping[str, str] | None = None,
+) -> list[str]:
+    """After the flash: the board must be the MT3000 on OpenWrt >= 25.12.7, arch-correct.
+
+    The release the flashed board *reports* is judged by
+    :mod:`lib.openwrt_minimum` — below the minimum, or naming no stable release,
+    is a violation with the one sentence.  Under the override the violation is
+    waived and the warning is printed on stderr.
+    """
     problems: list[str] = []
     text = board_output or ""
     if "gl-mt3000" not in text.lower():
         problems.append(f"post-flash board is not glinet,gl-mt3000: {text.strip()[:120]!r}")
-    if "25.12" not in text:
-        problems.append(f"post-flash OpenWrt release is not 25.12.x: {text.strip()[:120]!r}")
+    standing = om.evaluate(
+        om.version_from_device_output(text), device="the flashed board", env=env
+    )
+    if not standing.supported:
+        problems.append(standing.verdict)
+    elif standing.verdict:
+        print(standing.verdict, file=sys.stderr)
     if expect_arch and expect_arch not in text:
         problems.append(f"post-flash arch is not {expect_arch}: {text.strip()[:120]!r}")
     return problems

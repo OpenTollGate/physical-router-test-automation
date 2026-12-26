@@ -12,6 +12,10 @@ Usage:
 
 What "ready" means:
     1. Router reachable via SSH
+    1b. Router on OpenWrt >= 25.12.7 — the minimum supported release (owner
+        ruling 2026-12-25; lib/openwrt_minimum.py).  Below it, or on a build
+        that names no stable release, the device is not a device under test.
+        PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 turns the refusal into a warning.
     2. Tollgate process running
     3. Nodogsplash process running
     4. Port 2121 (API) responding
@@ -28,10 +32,13 @@ from __future__ import annotations
 import logging
 import os
 import shlex
+from collections.abc import Mapping
 import subprocess
 import time
 from dataclasses import dataclass, field
 from typing import Optional
+
+from lib import openwrt_minimum as om
 
 log = logging.getLogger("tollgate.readiness")
 
@@ -66,6 +73,26 @@ class Check:
     detail: str = ""
 
 
+def openwrt_minimum_check(
+    release_output: str | None, *, device: str = "", env: Mapping[str, str] | None = None
+) -> Check:
+    """The ``openwrt_minimum`` readiness check for a device's release-probe output.
+
+    *release_output* is what :data:`lib.openwrt_minimum.DEVICE_RELEASE_COMMAND`
+    printed.  The device has already answered SSH to get here, so a probe that
+    printed nothing is "it names no release", not "unknown": fail closed.
+    """
+    standing = om.evaluate(
+        om.device_release_probe(release_output or "") or "", device=device, env=env
+    )
+    return Check(
+        "openwrt_minimum",
+        standing.supported,
+        standing.verdict
+        or f"OpenWrt {standing.version} is at or above the minimum {om.MINIMUM_OPENWRT}",
+    )
+
+
 @dataclass
 class ReadinessReport:
     checks: list[Check] = field(default_factory=list)
@@ -95,6 +122,13 @@ class ReadinessReport:
             log.info(f"  Fixing: {check.name}")
             if check.name == "router_ssh":
                 pass  # can't fix — need physical access
+            elif check.name == "openwrt_minimum":
+                # not a readiness fix: the device needs a flash to >= the minimum
+                log.error(
+                    "  cannot fix: flash the device to OpenWrt >= %s, or set %s=1 deliberately",
+                    om.MINIMUM_OPENWRT,
+                    om.ALLOW_UNSUPPORTED_ENV,
+                )
             elif check.name == "tollgate_running":
                 _ssh(self.router_ip, "/etc/init.d/tollgate-wrt start", self.password)
                 time.sleep(10)
@@ -174,6 +208,10 @@ def _check_ready(router_ip: str, password: str, phone_mac: str) -> ReadinessRepo
     if not checks[-1].passed:
         # Can't check anything else without SSH
         return ReadinessReport(checks=checks, router_ip=router_ip, password=password, phone_mac=phone_mac)
+
+    # 1b. OpenWrt >= 25.12.7 — below the minimum the device is not under test
+    out, _ = _ssh(router_ip, om.DEVICE_RELEASE_COMMAND, password)
+    checks.append(openwrt_minimum_check(out, device=f"the router at {router_ip}", env=os.environ))
 
     # 2. Tollgate running
     out, _ = _ssh(router_ip, "pgrep tollgate && echo UP || echo DOWN", password)

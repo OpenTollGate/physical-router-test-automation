@@ -42,6 +42,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from lib import fresh_flash as ff  # noqa: E402
+from lib import openwrt_minimum as om  # noqa: E402
 from lib import install_paths as ip  # noqa: E402
 from lib.bench_lock import BenchBusy, BenchLock  # noqa: E402
 
@@ -465,7 +466,7 @@ def dry_run(args: argparse.Namespace) -> int:
         run.record(
             "fresh-flash-image-verified",
             not problems,
-            f"{os.path.basename(image)} sha256 ok (OpenWrt 25.12.x / mediatek-filogic / gl-mt3000)"
+            f"{os.path.basename(image)} sha256 ok (OpenWrt >= {om.MINIMUM_OPENWRT} / mediatek-filogic / gl-mt3000)"
             if not problems
             else "; ".join(problems),
             evidence={"path": image, "sha256": ip.sha256_file(image)},
@@ -559,6 +560,37 @@ def dry_run(args: argparse.Namespace) -> int:
             run.facts["bench_release"] = release
             run.facts["bench_installed"] = version_out.strip()
 
+            # how the bench's CURRENT release stands against the minimum.  This
+            # dry run flashes nothing: the bench phase's first act is the fresh
+            # flash of the pinned image (25.12.7), so a bench found below the
+            # minimum is reported, not failed — and the post-flash board check
+            # (lib.fresh_flash.fresh_image_ready_violations) is the refusal.
+            standing = om.evaluate(
+                om.version_from_device_output(release),
+                device=f"the bench {args.host}",
+                env=os.environ,
+            )
+            run.record(
+                "bench-openwrt-minimum",
+                True,
+                (standing.verdict or f"OpenWrt {standing.version} is at or above the minimum")
+                + " — informational: the bench phase flashes the pinned "
+                f"{om.MINIMUM_OPENWRT} image before anything is judged on it",
+                evidence={
+                    "version": standing.version,
+                    "standing": standing.standing,
+                    "minimum": om.MINIMUM_OPENWRT,
+                    "override": standing.overridden,
+                },
+                skipped=standing.standing != om.SUPPORTED,
+            )
+            run.facts["bench_openwrt_minimum"] = {
+                "version": standing.version,
+                "standing": standing.standing,
+                "minimum": om.MINIMUM_OPENWRT,
+                "override_env": om.ALLOW_UNSUPPORTED_ENV,
+            }
+
             # informational: what the bench carries RIGHT NOW (read-only).  The
             # policy gate itself runs after the fresh flash; this snapshot is
             # here so a stale/partial install cannot be mistaken for a result.
@@ -628,6 +660,20 @@ def flash_and_run(args: argparse.Namespace) -> int:
         print("[install-paths] FAIL-FAST: refusing to start two flash cycles for a release that "
               "cannot satisfy the POLICY/guard assertion.")
         return EXIT_POLICY_UNSUPPORTED
+
+    # 1b. the image the bench phase flashes is itself at or above the minimum --
+    # judged by name before the lock is taken; the sha256 check stays with the flash.
+    try:
+        image = ff.resolve_image_path(args.image)
+    except ff.ImageInvalid:
+        image = ""
+    if image:
+        image_problems = ff.validate_image_filename(image, env=os.environ)
+        if image_problems:
+            print("[install-paths] REFUSING: the fresh-flash image is not one this harness flashes:")
+            for problem in image_problems:
+                print(f"  - {problem}")
+            return EXIT_CHECK_FAILED
 
     # 2. the operator choice the installer needs -----------------------------
     if not args.ln_address:

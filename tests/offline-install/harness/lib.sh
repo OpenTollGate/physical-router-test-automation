@@ -78,8 +78,8 @@ router_root_new() { # [$1=feature...]  features: no-iptables ssh-down
              "$root/usr/bin" "$root/usr/sbin" "$root/usr/lib" "$root/proc/net" "$root/bin"
     cat > "$root/etc/openwrt_release" <<'EOF'
 DISTRIB_ID='OpenWrt'
-DISTRIB_RELEASE='25.12.5'
-DISTRIB_DESCRIPTION='OpenWrt 25.12.5 r00000-0000000000'
+DISTRIB_RELEASE='25.12.7'
+DISTRIB_DESCRIPTION='OpenWrt 25.12.7 r00000-0000000000'
 DISTRIB_ARCH='aarch64_cortex-a53'
 DISTRIB_TARGET='mediatek/filogic'
 EOF
@@ -87,8 +87,8 @@ EOF
     # WAN-less router has never run `apk update`) — this is what makes
     # --force-missing-repositories load-bearing, and the apk double models exactly it
     cat > "$root/etc/apk/repositories.d/packages.list" <<'EOF'
-https://downloads.openwrt.org/releases/25.12.5/packages/aarch64_cortex-a53/packages/packages.adb
-https://downloads.openwrt.org/releases/25.12.5/packages/aarch64_cortex-a53/routing/packages.adb
+https://downloads.openwrt.org/releases/25.12.7/packages/aarch64_cortex-a53/packages/packages.adb
+https://downloads.openwrt.org/releases/25.12.7/packages/aarch64_cortex-a53/routing/packages.adb
 EOF
     # the WAN-less precondition the card asks to PROVE rather than assume
     : > "$root/var/lib/tgoffline-harness/no-uplink"

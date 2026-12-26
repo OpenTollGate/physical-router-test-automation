@@ -36,7 +36,8 @@
 #   0 pass · 2 usage · 3 the bundle failed its own manifest check · 4 missing
 #   dependency · 5 keepalive/lockout risk · 6 staged name/hash binding · 7 apk failed
 #   · 8 runtime payload missing · 9 a post-install assertion failed ·
-#   10 cannot reach the router · 11 router image unsupported for this lane
+#   10 cannot reach the router · 11 router image unsupported for this lane (opkg,
+#   or an OpenWrt below the minimum 25.12.7 — see openwrt_standing below)
 # =============================================================================
 
 TGOFFLINE_VERSION="1.0.0"
@@ -81,6 +82,54 @@ word_in() { # word_in <word> <space-separated list>
     for w in $2; do [ "$w" = "$1" ] && return 0; done
     return 1
 }
+
+# >>> openwrt minimum >>>
+# The minimum supported OpenWrt on a device under test is 25.12.7 (owner ruling
+# 2026-12-25: earlier releases lack its security updates and are not supported).
+# This is the POSIX-shell copy of lib/openwrt_minimum.py, which holds this one to
+# the Python rule case for case (tests/unit/test_openwrt_minimum.py).  Change
+# both, in one commit.
+#
+#   openwrt_standing VERSION      prints: supported | older | no-release
+#
+# A track with fewer numbers than the minimum ("25", "25.12") is its newest
+# stable release; anything with a suffix ("-rc1", "-SNAPSHOT") or no leading
+# number ("snapshot", a git-describe string) names no stable release.
+TGOFFLINE_MIN_OPENWRT="25.12.7"
+TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT="PRTA_ALLOW_UNSUPPORTED_OPENWRT"
+
+openwrt_standing() {
+    tg_v="$1"
+    tg_v="${tg_v#"${tg_v%%[![:space:]]*}"}"   # trimmed on both sides, as the Python rule trims
+    tg_v="${tg_v%"${tg_v##*[![:space:]]}"}"
+    tg_nums=""
+    while :; do
+        tg_d="${tg_v%%[!0-9]*}"
+        [ -n "$tg_d" ] || break
+        # a component is a u32 (length first: the shell's arithmetic may wrap)
+        if [ "${#tg_d}" -gt 10 ] || [ "$tg_d" -gt 4294967295 ]; then
+            printf 'no-release\n'
+            return 0
+        fi
+        tg_nums="$tg_nums $tg_d"
+        tg_v="${tg_v#"$tg_d"}"
+        case "$tg_v" in
+            .[0-9]*) tg_v="${tg_v#.}" ;;
+            *) break ;;
+        esac
+    done
+    [ -n "$tg_nums" ] || { printf 'no-release\n'; return 0; }
+    tg_i=0
+    for tg_have in $tg_nums; do
+        tg_i=$((tg_i + 1))
+        case "$tg_i" in 1) tg_want=25 ;; 2) tg_want=12 ;; 3) tg_want=7 ;; *) break ;; esac
+        if [ "$tg_have" -lt "$tg_want" ]; then printf 'older\n'; return 0; fi
+        [ "$tg_have" -gt "$tg_want" ] && break
+    done
+    if [ -n "$tg_v" ]; then printf 'no-release\n'; else printf 'supported\n'; fi
+    return 0
+}
+# <<< openwrt minimum <<<
 
 # The same bounded wait the router side uses (see install-router.sh): the br-lan view
 # is taken right after the install, when the portal and the backend may still be
@@ -403,6 +452,27 @@ case "$pm" in
         echo "REFUSED(11): no package manager (apk/opkg) on the router — is this an OpenWrt image?"
         exit 11 ;;
 esac
+
+# --- the minimum supported OpenWrt (owner ruling 2026-12-25) -----------------
+tg_standing="$(openwrt_standing "${rel_ver:-}")"
+if [ "$tg_standing" = older ]; then
+    tg_why="OpenWrt ${rel_ver:-} is below the minimum supported release $TGOFFLINE_MIN_OPENWRT (owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here)."
+elif [ "$tg_standing" = no-release ]; then
+    tg_why="OpenWrt version '${rel_ver:-}' names no stable release, so it cannot be shown to be at least the minimum supported release $TGOFFLINE_MIN_OPENWRT."
+fi
+if [ -z "${tg_why:-}" ]; then
+    gate_pass openwrt_minimum "OpenWrt ${rel_ver} is at or above the minimum $TGOFFLINE_MIN_OPENWRT"
+elif [ "${PRTA_ALLOW_UNSUPPORTED_OPENWRT:-}" = 1 ]; then
+    tg_why="WARNING: $TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT=1 is set: proceeding anyway. $tg_why"
+    echo "$tg_why" >&2
+    gate_pass openwrt_minimum "$tg_why"
+else
+    tg_why="$tg_why Refusing. To proceed anyway, set $TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT=1: it warns and continues."
+    gate_fail openwrt_minimum "$tg_why"
+    echo "REFUSED(11): $tg_why"
+    echo "REFUSED(11): $tg_why" >&2
+    exit 11
+fi
 
 # ------------------------------------------------------------------ 1. keepalive FIRST
 echo ""
