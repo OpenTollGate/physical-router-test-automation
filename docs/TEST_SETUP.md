@@ -2,7 +2,10 @@
 
 ## Hardware
 
-Two GL.iNet MT3000 routers (MT7981B, dual-band WiFi 6, arm64) running OpenWrt 24.10.4.
+Two GL.iNet MT3000 routers (MT7981B, dual-band WiFi 6, arm64). The setup recorded here ran
+OpenWrt 24.10.4 — **below the minimum** (25.12.7, owner ruling 2026-12-25): such a unit is
+refused by the session gate unless `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is set; flash 25.12.7
+(`scripts/flash/wipe-to-vanilla-openwrt.sh`) before using it as a device under test.
 
 | Role | Label | NetBird IP | LAN IP | Open AP | PSK AP |
 |------|-------|------------|--------|---------|--------|

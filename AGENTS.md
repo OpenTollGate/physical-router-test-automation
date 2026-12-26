@@ -138,6 +138,31 @@ UX, payment flow, admin/CLI surface, packaging behavior) must be validated at
 ## Risks / rollback
 ```
 
+## OpenWrt 25.12.7 is the minimum on a device under test
+
+Owner ruling, 2026-12-25: *"we should focus on 25.12.7 or later since it has important security
+updates in effect making any previous version no longer interesting"*. The full rule, the
+message and the table of where it is enforced is §7 of
+[docs/engineering-policy.md](docs/engineering-policy.md). For an agent working here:
+
+- **Never treat 24.10.x or 25.12.0–25.12.6 as a target.** Not a device under test, not a
+  test-matrix leg, not "deprecated but works". `SNAPSHOT`, `-rc` and git-describe builds are
+  refused the same way: a security floor cannot be verified against a version that names no
+  release.
+- **The session gate refuses by default.** `tests/conftest.py` reads the release the device
+  reports before anything is written to it and stops with exit status 3 and the one message.
+  preflight, `ensure_ready`, the install paths and the offline installer say the same sentence.
+- **`PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` (exactly `1`) is a deliberate exception, never a
+  default.** Use it only for a unit that is below the minimum and waiting for its upgrade, say
+  so in the run's notes, and never bake it into a workflow, a Make target or a fixture. A lane
+  that needs it owes the upgrade.
+- **Change the rule in one place** — `lib/openwrt_minimum.py` — and its POSIX-shell copy in
+  `scripts/offline/install-offline.sh` in the same commit; `tests/unit/test_openwrt_minimum.py`
+  holds the two together.
+- Docs written for 24.10 are history ("unsupported below 25.12.7"), not instructions. Unit-level
+  inventories still recording older releases are the record of their date; do not "fix" the
+  record — upgrade the unit.
+
 ## What This Repository Does
 
 This is a **multi-tier test framework** for [tollgate-module-basic-go](https://github.com/OpenTollGate/tollgate-module-basic-go) (Go v1) and [tollgate-rs](https://github.com/OpenTollGate/tollgate-rs) (Rust v1) running on physical OpenWrt routers. It tests the TollGate WiFi payment system — Cashu ecash tokens for metered internet access through captive portals.

@@ -26,6 +26,9 @@ Full run: ~5 min (VM boot + go build + scan ~45s + deploy ~90s + verification).
 
 - Linux with `/dev/kvm`, `qemu-system-x86_64`, `qemu-img`, `sshpass`, passwordless `sudo`
 - Baked base image `~/tollgate-virtual-lab/images/openwrt-base.qcow2` (fresh OpenWrt 24.10.1, SSH + root password, no TollGate)
+  — **below the minimum** (25.12.7, owner ruling 2026-12-25): these tests are bound to that
+  baked VM; until it is re-baked on 25.12.7 the router they bring up is refused by the session
+  gate unless `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is set
 - `credentials/virtual-lab-credentials.json` with that base image's root password
 - Installer source at `~/src/tollgate-installer` plus `go`, or a prebuilt binary
 

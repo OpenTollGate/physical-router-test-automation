@@ -1,6 +1,6 @@
 # TollGate — all install paths, and how to test each one
 
-Target: **GL-MT3000** (`mediatek/filogic`, aarch64_cortex-a53), **OpenWrt 25.12.5**, on `192.168.1.1`.
+Target: **GL-MT3000** (`mediatek/filogic`, aarch64_cortex-a53), **OpenWrt 25.12.7** (the minimum supported release), on `192.168.1.1`.
 Release under test: **`v0.6.0-alpha4-pre17`** (feed: `FreedomTechFeed/packages`).
 Router root password: pass it yourself — never put it in a command line other people can read.
 
@@ -15,8 +15,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/felixfelix-bot/physical-rout
 ```
 
 That run is **non-destructive**: it downloads the official image, checks its sha256 against
-`downloads.openwrt.org/releases/25.12.5/targets/mediatek/filogic/sha256sums` (expected
-`1ffa6526…8eaab8c6`), stages it on the router, verifies the staged bytes, and runs `sysupgrade -T`
+`downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/sha256sums` (expected
+`c8c4f1c4…e3ce23`), stages it on the router, verifies the staged bytes, and runs `sysupgrade -T`
 (image test only).
 
 To actually wipe and install:
@@ -85,10 +85,11 @@ ssh root@192.168.1.1 '/etc/init.d/firewall reload && /etc/init.d/nodogsplash res
 #    (or just reboot the router — on a fresh install a reboot is the natural next step anyway)
 ```
 
-Only the `.apk` installs on 25.x. The `.ipk` is for OpenWrt 24.10 and earlier (`apk` rejects it:
+Only the `.apk` installs on 25.x. The `.ipk` is for OpenWrt 24.10 and earlier (below the
+minimum 25.12.7 — refused by the session gate unless `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is set) (`apk` rejects it:
 `v2 package format error`) — and it is a *different build*, not the same bytes.
 
-Dependencies: the package declares `nodogsplash` and `jq`; on a connected 25.12.5 router both resolve
+Dependencies: the package declares `nodogsplash` and `jq`; on a connected 25.12.7 router both resolve
 from the router's own `routing/` and `packages/` feeds (verified: `apk search -x nodogsplash` →
 `5.0.2-r2`). **With no uplink they cannot resolve and the install fails** — that is Path 3.
 

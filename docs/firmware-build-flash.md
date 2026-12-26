@@ -17,7 +17,7 @@ The OpenWrt ASU endpoint at `https://sysupgrade.openwrt.org/api/v1/build` builds
 ```json
 POST /api/v1/build
 {
-  "version": "24.10.1",
+  "version": "25.12.7",
   "target": "mediatek/filogic",
   "profile": "glinet_gl-mt3000",
   "packages": [],
@@ -123,7 +123,7 @@ New fields added to `config/routers.json`:
   "routers": {
     "lab-router-a": {
       "model": "glinet_gl-mt3000",
-      "openwrtVersion": "24.10.1",
+      "openwrtVersion": "25.12.7",
       "openwrtTarget": "mediatek/filogic",
       "openwrtProfile": "glinet_gl-mt3000",
       "sshHost": "192.168.13.112",
@@ -163,13 +163,13 @@ $ scripts/build-firmware.py --router lab-router-a
 
 Detected SSH key: ED25519 (...3f:a4:k8)
 Router: GL.iNet MT3000 (glinet_gl-mt3000)
-OpenWrt: 24.10.1 (mediatek/filogic)
+OpenWrt: 25.12.7 (mediatek/filogic)
 
 Build firmware with this key? [y/N] y
 Generated password: <redacted>
 Submitting build to ASU...
 Polling... done.
-Downloaded: /tmp/openwrt-24.10.1-glinet_gl-mt3000-sysupgrade.bin
+Downloaded: /tmp/openwrt-25.12.7-glinet_gl-mt3000-sysupgrade.bin
 
 Credentials saved to credentials/lab-router-a.txt
 

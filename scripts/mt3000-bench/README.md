@@ -1,6 +1,7 @@
 # mt3000-bench — the single-owner bench lock and the artifact-naming deploy helper
 
-The bench **GL-MT3000 @192.168.1.1** (OpenWrt 25.12.5, `aarch64_cortex-a53`, apk-tools 3)
+The bench **GL-MT3000 @192.168.1.1** (OpenWrt 25.12.5 *as recorded — below the minimum
+25.12.7 of 2026-12-25; flash `lib/fresh_flash.py`'s pinned 25.12.7 image*, `aarch64_cortex-a53`, apk-tools 3)
 is reached over this host's `enp0s31f6` (`192.168.1.200/24`). It **drops ICMP** — judge
 liveness by TCP ports, never `ping`.
 

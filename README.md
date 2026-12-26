@@ -2,6 +2,26 @@
 
 Multi-tier test framework for TollGate backends running against physical OpenWrt routers, local QEMU VMs, or cloud labs. Supports the Go backend ([tollgate-module-basic-go](https://github.com/OpenTollGate/tollgate-module-basic-go)), the Rust 1:1 clone ([tollgate-module-basic-rust](https://github.com/felixfelix-bot/tollgate-module-basic-rust)), and the experimental Rust backend ([tollgate-rs](https://github.com/Amperstrand/tollgate-rs-ai-research-and-experiments)).
 
+## Supported OpenWrt
+
+**25.12.7 is the minimum** OpenWrt on a device under test — physical router, local VM or cloud
+VM. Owner ruling, 2026-12-25: 25.12.7 carries security updates that make every earlier release
+uninteresting. Anything lower (25.12.0–25.12.6, every 24.10.x, older) is out of interest: not a
+target, not a test-matrix leg.
+
+It is enforced, not only stated. Before anything is written to the device, the session gate
+reads the release the device reports and **refuses** below the minimum — and refuses a build
+that names no stable release (`SNAPSHOT`, `-rc`, a git-describe string) — with one message:
+
+```
+OpenWrt 24.10.1 on the router 192.168.1.1 is below the minimum supported release 25.12.7 (owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here). Refusing. To proceed anyway, set PRTA_ALLOW_UNSUPPORTED_OPENWRT=1: it warns and continues.
+```
+
+`PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is for a deliberate exception (a bench unit still waiting for
+its upgrade), never a lane's default. The rule lives in `lib/openwrt_minimum.py`; where it is
+wired in, and how each version string is read, is in
+[docs/engineering-policy.md](docs/engineering-policy.md) ("Minimum supported OpenWrt").
+
 ## Testing Venues
 
 Three ways to run tests, depending on what you have available:
@@ -16,7 +36,7 @@ All venues support all backends via `--backend go|rust-basic|rust`.
 
 ### Local QEMU VM (fastest iteration)
 
-Run tests against a local OpenWrt 24.10.1 QEMU VM with a fakewallet Cashu mint (free tokens, no Lightning needed). No physical router or cloud account required.
+Run tests against a local OpenWrt 25.12.7 QEMU VM with a fakewallet Cashu mint (free tokens, no Lightning needed). No physical router or cloud account required.
 
 ```bash
 # Start VMs (OpenWrt + Debian client)

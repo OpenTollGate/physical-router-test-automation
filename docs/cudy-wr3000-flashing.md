@@ -59,14 +59,20 @@ panel HTML + the pinned selectors and uploads nothing.
 by **`ssh root` with an EMPTY password** (Wi-Fi interfaces DISABLED). No case opening,
 no UART.
 
-## Stage 2 — mainline sysupgrade (VERIFIED 2026-09-27)
+## Stage 2 — mainline sysupgrade (pin 25.12.7; the hardware run recorded here was 25.12.5)
+
+The stage-2 pin is **25.12.7**, the minimum supported release (owner ruling 2026-12-25; the
+`25.12.5` image below it is refused by name unless `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is set).
+Its sha256 was read from the release's own `sha256sums` on 2026-12-26; the **first 25.12.7
+stage-2 flash is a rehearsal** — the observed result further down is the 2026-09-27 run on
+25.12.5, kept as the record of that run.
 
 These builds ship **no `sftp-server`**: `scp`/`sftp` FAIL. The transport is an ssh
 stdin redirect, and the sha256 is re-checked **on the device** before the flash:
 
 ```sh
 # stage the image (ssh stdin redirect — no sftp-server on these builds)
-sshpass -e ssh root@192.168.1.1 'cat > /tmp/sysup.bin' < openwrt-25.12.5-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin
+sshpass -e ssh root@192.168.1.1 'cat > /tmp/sysup.bin' < openwrt-25.12.7-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin
 # verify ON DEVICE against the pinned hash
 ssh root@192.168.1.1 'sha256sum /tmp/sysup.bin | cut -d" " -f1'
 # -T checks the image, then -n flashes it (config NOT kept)
@@ -95,7 +101,8 @@ was then set — the offline installer refuses an empty password.)
 | stage | file | bytes | sha256 | build |
 |---|---|---|---|---|
 | 1 (transitional, Cudy-signed) | `openwrt-mediatek-filogic-cudy_wr3000-v1-sysupgrade.bin` | 9964331 | `8ee579d1b970488ee06f47964ac27ef88bc627b563cea00b88f1cb3a2917ec64` | OpenWrt **SNAPSHOT r22906-c9cb6411c1**, board `cudy_wr3000-v1`, `supported_devices: ["cudy,wr3000-v1","R31"]` |
-| 2 (mainline) | `openwrt-25.12.5-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin` | 9699606 | `be876cf5335ab757874cd19f806b01f2271d8c20a1a0e68f1680019346c4408a` | OpenWrt **25.12.5**, same target/board token |
+| 2 (mainline, the pin) | `openwrt-25.12.7-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin` | 9699606 | `04e0a451d64abdbbed196019fa01339ca0a12e51ecb7ce312f51c90b203a6409` | OpenWrt **25.12.7** (the minimum), same target/board token; `sha256sums` read 2026-12-26 |
+| 2 (the 2026-09-27 hardware run — below the minimum now) | `openwrt-25.12.5-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin` | 9699606 | `be876cf5335ab757874cd19f806b01f2271d8c20a1a0e68f1680019346c4408a` | OpenWrt **25.12.5** |
 
 Provenance, stage 1 (the vendored blob is **not** re-hosted here):
 
@@ -109,8 +116,9 @@ Provenance, stage 1 (the vendored blob is **not** re-hosted here):
 
 Provenance, stage 2:
 
-* <https://downloads.openwrt.org/releases/25.12.5/targets/mediatek/filogic/>
-* the pinned sha256 was checked **against the upstream `sha256sums`** on 2026-09-27
+* <https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/>
+* the pinned sha256 was read **from the upstream `sha256sums`** on 2026-12-26 (the 25.12.5
+  hash of the 2026-09-27 run was checked the same way on that day)
   (`be876cf5…`, exact match), on the host AND on the device.
 * the lane **derives** the filename from the board token
   (`cf.mainline_image_filename()`), so it can never quietly stage — or claim to
@@ -363,7 +371,8 @@ pinned endpoint/field), `CUDY_TOLLGATE_PACKAGE` (the `.apk` for `--volatile`),
   the local hash before any `sysupgrade`;
 * after stage 1: board token is the Cudy one **and** the build is the SNAPSHOT
   transitional one (a release string there means stage 1 did not land);
-* after stage 2: board token + `25.12.5` + arch, **no** SNAPSHOT, and **no**
+* after stage 2: board token + the mainline release (`25.12.7`, at or above the minimum) +
+  arch, **no** SNAPSHOT, and **no**
   TollGate state (`tollgate-wrt` package absent, no
   `/etc/tollgate/{config,identities,install}.json`, no stale setup marker);
 * Wi-Fi: `ubus call network.wireless status` must list interfaces (zero means the

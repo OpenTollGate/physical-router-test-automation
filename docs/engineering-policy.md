@@ -151,3 +151,57 @@ anything enforceable. Known gaps, priority order:
 It does not change any runtime behavior, CI job, test runner or packaging
 script; it does not reopen settled product decisions; it does not remove
 legacy infrastructure; and it does not claim enforceability — see §5.
+
+## 7. Minimum supported OpenWrt — 25.12.7 (a device under test)
+
+Owner ruling, 2026-12-25, verbatim: *"we should focus on 25.12.7 or later since it has
+important security updates in effect making any previous version no longer interesting"* and
+*"set 25.12.7 as a minimum version across all amperstrand projects because of the security
+issue"*. In PRTA it binds every tier that runs on a device — physical router, local QEMU VM,
+cloud VM — and it supersedes every earlier statement here or in the docs that treated 24.10.x
+as supported or 25.12.0–25.12.6 as unjudged. It does not change what `FreedomTechFeed/packages`
+ships (that owner's call, §1): PRTA refuses to *test* below the minimum.
+
+**The rule** (`lib/openwrt_minimum.py`, pure, one place): the minimum is 25.12.7.
+
+- **Refused alike:** anything below it (25.12.0–25.12.6, every 24.10.x, older) **and a version
+  that names no stable release** — `SNAPSHOT`, `25.12.7-rc1`, a git-describe string (what a
+  local build reports). A security floor cannot be verified against a version that names no
+  release. A bare track is its newest stable release: `25` and `25.12` stand.
+- **The message**, one sentence wherever the rule applies, naming the device's version, the
+  minimum and the override:
+
+  ```
+  OpenWrt 24.10.1 on the router 192.168.1.1 is below the minimum supported release 25.12.7 (owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here). Refusing. To proceed anyway, set PRTA_ALLOW_UNSUPPORTED_OPENWRT=1: it warns and continues.
+  ```
+
+  A build that names no release says so instead: `OpenWrt version 'SNAPSHOT' on <device> names no
+  stable release, so it cannot be shown to be at least the minimum supported release 25.12.7.`
+- **The override:** `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` — exactly `1` — proceeds with the same
+  sentence said as a warning first (logged; printed where the operator looks). It is an
+  environment variable on purpose: bench units still run older releases and the exception must
+  be reachable without a code change. It is for a deliberate exception, never a lane's default —
+  a lane that needs it is below the minimum and owes an upgrade.
+
+**Where it is enforced**
+
+| Where | What is judged | On refusal |
+| --- | --- | --- |
+| `tests/conftest.py` — the `router` fixture (session gate) | the release the device reports (`DISTRIB_RELEASE`), before anything is written to it | the session stops, exit status 3 |
+| `lib/preflight.py` — `compute_lanes`, `apply_env_defaults` | each reachable router's reported release | ready for no router lane (api/phone/scenarios); never the automatic choice while a router at the minimum is reachable |
+| `lib/test_readiness.py` — `ensure_ready` | the device's release | the `openwrt_minimum` check fails; not fixable — it needs a flash |
+| `lib/fresh_flash.py` — install paths | the bench image by filename, and the flashed board by what it reports | image refused / post-flash violation |
+| `lib/cudy_flash.py` — Cudy stage 2 | the mainline image by filename, and the flashed Cudy | image refused / post-flash violation |
+| `scripts/install-path-e2e.py` | the image about to be flashed (before the lock is taken) | refuses to start the flash cycles |
+| `scripts/offline/install-offline.sh` | the router's `DISTRIB_RELEASE` (POSIX-shell copy of the rule) | `REFUSED(11)` |
+
+`tests/unit/test_openwrt_minimum.py` holds all of it to the one rule: 25.12.7 accepted; 24.10.x
+and 25.12.6 refused; the override passes and warns; the shell copy agrees case for case.
+
+**Defaults** name 25.12.7 wherever the release publishes the image (checked against the
+release's own `sha256sums` on 2026-12-26): the bench images, the local-VM image, the ASU build,
+the wipe-to-vanilla and COMFAST imagebuilder scripts, the rig switch upgrade. Pins that sit in a
+path flashing or booting something else were **not** moved and say why where they live: the
+AP3915i golden/rollback images in `scripts/rig-flash.sh` (25.12.x does not flash-boot on that
+U-Boot family), the opkg-era x86 cloud lane and its 24.10.x bootstrap (a re-bake, not a pin),
+and the installer e2e bound to a baked 24.10 VM.

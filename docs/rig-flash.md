@@ -1,5 +1,15 @@
 # Rig Flash Runbook — AP3915i dual-router rig (alpha + beta)
 
+> **Below the minimum.** The minimum supported OpenWrt is **25.12.7** (owner ruling
+> 2026-12-25). The AP3915i **golden (24.10.8) and rollback (24.10.2) pins on this page are below
+> it and were not moved**: 25.12.x images do not flash-boot on this U-Boot family (conwrt
+> `AGENTS.md`, "AP3915i No-Serial Flash"), so moving them is a bench lane's work with the serial
+> console attached, not a pin edit. A unit on them is refused by the PRTA session gate (exit
+> status 3) unless `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is set — a deliberate exception while the
+> upgrade lane is open. The **switch lane now defaults to 25.12.7** (`zyxel_gs1900-8hp-a1`,
+> sha256 `8f32e8fa…`, read from the release's `sha256sums` on 2026-12-26); the 25.12.5 upgrade
+> text below is the record of the staged plan.
+
 Operational doc for `scripts/rig-flash.sh`: bringing both Extreme WS-AP3915i
 (router-alpha, router-beta) to the bench-golden OpenWrt version, plus the
 recovery lane if a unit loses flash-boot. Physical-router-test-automation
@@ -122,7 +132,7 @@ ssh root@<unit-ip> 'sysupgrade -n -F /tmp/openwrt-24.10.2-*.bin'
 
 ## GS1900-8HP #1 (OpenWrt lab switch) upgrade — prepared + gated, NOT executed
 
-`scripts/rig-flash.sh switch-upgrade [25.12.5] --serial-wired --confirm`
+`scripts/rig-flash.sh switch-upgrade [25.12.7] --serial-wired --confirm`
 
 **Why**: port-map plan W2 — the 25.12.5 upgrade is the documented fix
 candidate for the realtek-poe daemon↔MCU wedge class (2026-09-25 incident).

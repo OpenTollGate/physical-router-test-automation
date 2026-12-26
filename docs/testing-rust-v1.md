@@ -108,7 +108,7 @@ Set up `config/routers.json` to target different backends on different routers:
       "arch": "aarch64_cortex-a53",
       "wifiInterface": "wlan0",
       "tollgateSsidPrefix": "TollGate-",
-      "openwrtVersion": "24.10.1",
+      "openwrtVersion": "25.12.7",
       "openwrtTarget": "mediatek/filogic",
       "openwrtProfile": "dlink_covr-x1860-a1"
     },
@@ -118,7 +118,7 @@ Set up `config/routers.json` to target different backends on different routers:
       "arch": "aarch64_cortex-a53",
       "wifiInterface": "wlan0",
       "tollgateSsidPrefix": "TollGate-",
-      "openwrtVersion": "24.10.1",
+      "openwrtVersion": "25.12.7",
       "openwrtTarget": "mediatek/filogic",
       "openwrtProfile": "dlink_covr-x1860-a1"
     }

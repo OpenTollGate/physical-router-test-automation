@@ -26,7 +26,8 @@ this document claims a run that did not happen.
 
 ## 1. What the three scenarios do
 
-Both install scenarios start from a **freshly flashed** OpenWrt 25.12.x image and end with the same
+Both install scenarios start from a **freshly flashed** OpenWrt 25.12.7 image (the minimum
+supported release — an image below it is refused) and end with the same
 five gates.  Only the install step differs.
 
 | # | gate | assertion |
@@ -41,7 +42,9 @@ five gates.  Only the install step differs.
 
 1. `test_a1` select the published artifact by the router's **detected package
    manager** (apk on 25.x ⇒ `.apk`; opkg on ≤ 24.10 ⇒ `.ipk`).  The opkg case is
-   an **explicit skip with the reason**, never a silent pass.
+   an **explicit skip with the reason**, never a silent pass — and an opkg image is
+   below the minimum 25.12.7, which the session gate refuses unless
+   `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is set.
 2. `test_a2` verify the artifact's sha256 against the release `SHA256SUMS`.
 3. `test_a2b` **flash-free**: the payload must actually ship the guard file *and*
    a setup script that removes `8090`/`8443` from `users_to_router`.  If the
