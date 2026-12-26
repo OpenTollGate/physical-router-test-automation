@@ -25,7 +25,8 @@ def test_topologies_generate_netns_veth_and_tc_netem():
         assert any("ip netns add tg-a" == c for c in flat)
         assert any("type veth peer name" in c for c in flat)
         assert any("tc qdisc replace dev" in c and "netem" in c for c in flat)
-        assert any("net.ipv4.ip_forward=1" in c for c in flat)
+        assert any("/proc/sys/net/ipv4/ip_forward" in c and "echo 1" in c for c in flat)
+        assert any("tc qdisc replace" in c and "ip netns exec tg-" in c for c in flat)
 
 
 def test_unknown_topology_and_dry_run_json(capsys):
