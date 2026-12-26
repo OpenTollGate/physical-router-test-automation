@@ -455,28 +455,62 @@ def test_the_shell_copy_carries_the_same_minimum_and_override():
     assert text.count("openwrt_standing") >= 3  # documented, defined, and called by the gate
 
 
+def _shell_gate(rel_ver: str, override: str = "") -> tuple[int, str, str]:
+    """Run install-offline.sh's own gate block (with stub gate recorders) for a release."""
+    script = SHELL_SCRIPT.read_text()
+    function = script[script.index("# >>> openwrt minimum >>>"):script.index("# <<< openwrt minimum <<<")]
+    start = script.index("# --- the minimum supported OpenWrt")
+    gate = script[start:script.index("# ------------------------------------------------------------------ 1. keepalive FIRST")]
+    assert gate.rstrip().endswith("fi")
+    stubs = (
+        "gate_pass() { printf 'PASS\\t%s\\t%s\\n' \"$1\" \"$2\"; }\n"
+        "gate_fail() { printf 'FAIL\\t%s\\t%s\\n' \"$1\" \"$2\"; }\n"
+    )
+    program = stubs + function + '\nrel_ver="$REL_VER"\n' + gate
+    done = subprocess.run(
+        ["sh", "-c", program, "openwrt-minimum-gate"],
+        capture_output=True, text=True, timeout=30,
+        env={"REL_VER": rel_ver, "PATH": os.environ.get("PATH", ""), om.ALLOW_UNSUPPORTED_ENV: override},
+    )
+    return done.returncode, done.stdout, done.stderr
+
+
+def test_the_shell_gate_passes_a_router_at_the_minimum():
+    rc, out, err = _shell_gate("25.12.7")
+    assert (rc, out, err) == (0, "PASS\topenwrt_minimum\tOpenWrt 25.12.7 is at or above the minimum 25.12.7\n", "")
+
+
 @pytest.mark.parametrize(
-    ("version", "standing", "sentence"),
+    ("release", "reason"),
     [
-        ("24.10.1", "older", f"OpenWrt 24.10.1 is below the minimum supported release 25.12.7 {RULING}."),
-        ("SNAPSHOT", "no-release", "OpenWrt version 'SNAPSHOT' names no stable release, so it cannot be shown to be "
-         "at least the minimum supported release 25.12.7."),
+        ("24.10.1", f"OpenWrt 24.10.1 is below the minimum supported release 25.12.7 {RULING}."),
+        ("25.12.6", f"OpenWrt 25.12.6 is below the minimum supported release 25.12.7 {RULING}."),
+        ("", "OpenWrt version '' names no stable release, so it cannot be shown to be at least the minimum "
+         "supported release 25.12.7."),
+        ("SNAPSHOT", "OpenWrt version 'SNAPSHOT' names no stable release, so it cannot be shown to be at least "
+         "the minimum supported release 25.12.7."),
+        ("25.12.7-rc1", "OpenWrt version '25.12.7-rc1' names no stable release, so it cannot be shown to be at "
+         "least the minimum supported release 25.12.7."),
     ],
 )
-def test_the_shell_copy_builds_the_same_sentence(version, standing, sentence):
-    """The gate's own words, as install-offline.sh assembles them."""
-    script = SHELL_SCRIPT.read_text()
-    start = script.index("# --- the minimum supported OpenWrt")
-    block = script[start:script.index("# ------------------------------------------------------------------ 1. keepalive FIRST")]
-    assert block.rstrip().endswith("fi")
-    assert 'tg_standing="$(openwrt_standing "${rel_ver:-}")"' in block
-    assert block.index('tg_standing" = older ]') < block.index('tg_standing" = no-release ]')
-    assert "is below the minimum supported release $TGOFFLINE_MIN_OPENWRT (owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here)." in block
-    assert "names no stable release, so it cannot be shown to be at least the minimum supported release $TGOFFLINE_MIN_OPENWRT." in block
-    assert "Refusing. To proceed anyway, set $TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT=1: it warns and continues." in block
-    assert 'WARNING: $TGOFFLINE_ALLOW_UNSUPPORTED_OPENWRT=1 is set: proceeding anyway. $tg_why' in block
-    assert '[ "${PRTA_ALLOW_UNSUPPORTED_OPENWRT:-}" = 1 ]' in block
-    assert "exit 11" in block
-    # and the sentence it assembles is the Python one, word for word
-    assert om.reason_text(version) == sentence
-    assert om.openwrt_standing(version) == standing
+def test_the_shell_gate_refuses_a_router_below_the_minimum(release, reason):
+    rc, out, err = _shell_gate(release)
+    sentence = f"{reason} {TAIL}"
+    assert rc == 11
+    assert out == f"FAIL\topenwrt_minimum\t{sentence}\nREFUSED(11): {sentence}\n"
+    assert err == f"REFUSED(11): {sentence}\n"
+    assert om.reason_text(release) == reason  # the Python rule says the same
+
+
+@pytest.mark.parametrize("release", ["24.10.1", "SNAPSHOT"])
+def test_the_shell_gate_override_passes_and_warns(release, caplog):
+    rc, out, err = _shell_gate(release, override="1")
+    assert rc == 0
+    assert out.startswith("PASS\topenwrt_minimum\tWARNING: PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set: proceeding anyway. ")
+    assert out.startswith(f"PASS\topenwrt_minimum\t{om.evaluate(release, env=ENV).verdict}\n")
+    assert err.startswith("WARNING: PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set: proceeding anyway. ")
+
+
+@pytest.mark.parametrize("value", ["true", "yes", "1 ", "2", ""])
+def test_the_shell_gate_override_is_exactly_1(value):
+    assert _shell_gate("24.10.1", override=value)[0] == 11
