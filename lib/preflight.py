@@ -29,6 +29,7 @@ import re
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field
+from dataclasses import fields as dataclasses_fields
 from typing import Callable, MutableMapping
 
 from lib import openwrt_minimum as om
@@ -376,7 +377,12 @@ def format_checklist(snapshot: dict) -> str:
 
     lines.append(f"OpenWrt minimum ({om.MINIMUM_OPENWRT})")
     minimum = snapshot.get("openwrt_minimum", {})
-    judged = {rid: om.OpenWrtStanding(**raw) for rid, raw in (minimum.get("routers") or {}).items()}
+    fields = {f.name for f in dataclasses_fields(om.OpenWrtStanding)}
+    judged = {
+        rid: om.OpenWrtStanding(**{k: v for k, v in raw.items() if k in fields})
+        for rid, raw in (minimum.get("routers") or {}).items()
+        if isinstance(raw, dict)
+    }
     if not judged:
         lines.append("  (no reachable router to judge)")
     for rid, standing in judged.items():
