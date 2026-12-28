@@ -242,9 +242,9 @@ class TestPortalAgnostic:
 
     @pytest.mark.smoke
     def test_tollgate_backend_healthy(self, router):
-        url = router.backend_url("/")
-        code = router.ssh(
-            f"curl -s -o /dev/null -w '%{{http_code}}' '{url}'",
-            timeout=10,
+        # api_status() probes through the run's API vantage; a bare curl on
+        # the router returns nothing on images built without curl.
+        code = router.api_status("/")
+        assert code == 200, (
+            f"tollgate backend not healthy at {router.backend_url('/')} (got {code!r})"
         )
-        assert code.strip() == "200", f"tollgate backend not healthy at {url} (got {code!r})"
