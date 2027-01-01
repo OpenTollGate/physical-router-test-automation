@@ -1,0 +1,13 @@
+#!/bin/sh
+# iw with a radio that is only a listing: the stand-in has no radio, and selftest/fakenet.sh writes what
+# `iw dev` prints (iw.txt: the node's mesh interface) and what `iw dev m-11s-r1p1 station dump` prints
+# (iw-stations.txt: the peer at the other end). Those two are what the rail reads; anything else is refused.
+case "$#" in
+  0) cat /run/st8h/iw.txt; exit 0 ;;
+  1) [ "$1" = dev ] && { cat /run/st8h/iw.txt; exit 0; } ;;
+  4) if [ "$1" = dev ] && [ "$2" = m-11s-r1p1 ] && [ "$3" = station ] && [ "$4" = dump ]; then
+       cat /run/st8h/iw-stations.txt; exit 0
+     fi ;;
+esac
+echo "iw: stand-in: only the listings (dev, dev m-11s-r1p1 station dump), not: iw $*" >&2
+exit 1

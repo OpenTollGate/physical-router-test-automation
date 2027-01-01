@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# The systemd-run of the selftest (the dry run of the 8-hour rail, selftest/parts/8h.sh): the real
+# one, with one property added to every unit it starts — PATH, the caller's. A transient unit does not
+# inherit the environment, and under the selftest PATH is what makes `ssh` the door into the
+# stand-ins (selftest/fake-ssh.sh): the lease keepers (tg-v2-hw-node.sh keeper start), the experiments
+# (tg-v2-hw-8h.sh run), the bench-lease holder and the heartbeat all run under units and reach the
+# nodes from there.
+# Installed as $T/bin/systemd-run (first on PATH). The option goes first: systemd-run stops parsing
+# its own options at the command.
+exec /usr/bin/systemd-run --setenv=PATH="$PATH" "$@"

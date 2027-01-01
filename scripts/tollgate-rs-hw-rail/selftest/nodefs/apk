@@ -1,0 +1,12 @@
+#!/bin/sh
+# apk of a stand-in node. The rail installs tc-full, kmod-sched-core and socat for the gateway (tg-v2-hw-t1.sh
+# stage) and removes them with tg-v2-hw-teardown.sh --del-pkgs; this host has no apk, and its own tc, nft,
+# socat and the loaded sched modules stand in (selftest/parts/8h.sh loads cls_fw and sch_htb). apk answers
+# the way OpenWrt's does; nothing is installed or removed.
+case "${1:-}" in
+  add) echo "stand-in: apk $*: nothing installed here (the host's tc, socat and sched modules stand in)"
+       echo "OK: 3 MiB in 60 packages" ;;
+  del) echo "stand-in: apk $*: nothing removed here"; echo "OK: 57 MiB in 57 packages" ;;
+  *) echo "stand-in: apk $*: nothing to answer (the host is not the portal's package database)" ;;
+esac
+exit 0
