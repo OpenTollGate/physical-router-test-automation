@@ -49,11 +49,14 @@ DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_TIMEOUT_SECONDS = 3600.0
 REAL_VERIFICATION_FILENAME = "verification.json"
 REAL_VERIFICATION_KIND = "isoc_taler_real_lab_verification"
+REAL_VERIFICATION_SCHEMA_VERSION = 2
+REAL_RUN_RECORD_SCHEMA_VERSION = 2
 REAL_REQUIRED_COMPONENTS = (
     "wallet",
     "merchant",
     "exchange",
     "funding",
+    "purchase",
     "tls",
     "isolation",
     "cleanup",
@@ -86,6 +89,16 @@ REAL_REQUIRED_FUNDING_FLAGS = (
     "test_currency_only",
     "wallet_withdrawal_completed",
     "positive_balance",
+)
+REAL_REQUIRED_PURCHASE_FLAGS = (
+    "test_currency_only",
+    "order_100mb_entitlement",
+    "wallet_payment_completed",
+    "wallet_confirmation_verified",
+    "merchant_authenticated_paid_status",
+    "merchant_deposit_confirmed",
+    "merchant_settlement_wired",
+    "wallet_balance_and_pending_refreshed",
 )
 REAL_REQUIRED_CLEANUP_FLAGS = (
     "services_stopped",
@@ -954,8 +967,16 @@ def validate_verification_report(
     def fail(message: str) -> None:
         raise RefusalError(f"verification report invalid: {message}")
 
-    if type(report.get("schema_version")) is not int or report.get("schema_version") != 1:
-        fail("schema_version must be integer 1")
+    schema_version = report.get("schema_version")
+    if (
+        type(schema_version) is not int
+        or schema_version != REAL_VERIFICATION_SCHEMA_VERSION
+    ):
+        fail(
+            "schema_version must be integer "
+            f"{REAL_VERIFICATION_SCHEMA_VERSION} (stack-only schema 1 is not "
+            "a T01 purchase verification)"
+        )
     if report.get("kind") != REAL_VERIFICATION_KIND:
         fail("kind mismatch")
     if report.get("run_id") != run_id:
@@ -993,11 +1014,83 @@ def validate_verification_report(
     require_flags("tls", REAL_REQUIRED_TLS_FLAGS)
     require_flags("isolation", REAL_REQUIRED_ISOLATION_FLAGS)
     require_flags("funding", REAL_REQUIRED_FUNDING_FLAGS)
+    require_flags("purchase", REAL_REQUIRED_PURCHASE_FLAGS)
     require_flags("cleanup", REAL_REQUIRED_CLEANUP_FLAGS)
 
     funding = _as_dict(components.get("funding"))
     if funding.get("currency") != "TESTKUDOS":
         fail("funding evidence does not prove TESTKUDOS-only test currency")
+
+    purchase = _as_dict(components.get("purchase"))
+    if purchase.get("currency") != "TESTKUDOS":
+        fail("purchase evidence does not prove TESTKUDOS-only test currency")
+    if purchase.get("entitlement_bytes") != 100_000_000:
+        fail("purchase evidence does not prove a 100,000,000-byte entitlement")
+    if purchase.get("order_amount") != "TESTKUDOS:1":
+        fail("purchase evidence does not prove the expected TESTKUDOS:1 order amount")
+    product = _as_dict(purchase.get("product"))
+    if product.get("quantity") != 100 or product.get("unit") != "MB":
+        fail("purchase product must be 100 MB")
+    if product.get("price") != "TESTKUDOS:1":
+        fail("purchase product price must be TESTKUDOS:1")
+    if "100000000" not in str(product.get("description") or ""):
+        fail("purchase product description must name 100000000 bytes")
+    paid = _as_dict(purchase.get("merchant_paid_order"))
+    if paid.get("order_status") != "paid":
+        fail("purchase merchant paid status is not paid")
+    if paid.get("deposit_total") != "TESTKUDOS:1":
+        fail("purchase merchant deposit_total is not TESTKUDOS:1")
+    if paid.get("wired") is not True:
+        fail("purchase merchant order is not wired")
+    wallet_payment = _as_dict(purchase.get("wallet_payment"))
+    if wallet_payment.get("tx_state_major") != "done":
+        fail("wallet purchase transaction is not done")
+    if wallet_payment.get("merchant_pay_attestation_stored") is not True:
+        fail("wallet purchase did not store the merchant payment attestation")
+    if wallet_payment.get("contract_terms_match") is not True:
+        fail("wallet purchase contract terms do not match the merchant order")
+    if wallet_payment.get("order_id_match") is not True:
+        fail("wallet purchase order_id does not match the merchant order")
+    if wallet_payment.get("contract_hash_present") is not True:
+        fail("wallet purchase contract terms hash is missing")
+    balance = _as_dict(purchase.get("balance"))
+    before = _as_dict(balance.get("before"))
+    after = _as_dict(balance.get("after"))
+    if (
+        before.get("available") != "TESTKUDOS:3"
+        or before.get("pending_incoming") != "TESTKUDOS:0"
+        or before.get("pending_outgoing") != "TESTKUDOS:0"
+    ):
+        fail("purchase pre-balance evidence is not the expected prefunded balance")
+    if (
+        after.get("available") != "TESTKUDOS:2"
+        or after.get("pending_incoming") != "TESTKUDOS:0"
+        or after.get("pending_outgoing") != "TESTKUDOS:0"
+    ):
+        fail("purchase post-balance/pending evidence is not refreshed")
+    settlement = _as_dict(purchase.get("settlement"))
+    for key in (
+        "aggregator_exit_code",
+        "transfer_exit_code",
+        "wirewatch_exit_code",
+        "depositcheck_exit_code",
+        "reconciliation_exit_code",
+    ):
+        if settlement.get(key) != 0:
+            fail(f"purchase settlement step {key} did not succeed")
+    if settlement.get("merchant_wire_transfers_count") != 1:
+        fail("purchase merchant wire transfer count is not 1")
+    incoming_count = settlement.get("bank_credit_incoming_count")
+    if type(incoming_count) is not int or incoming_count < 1:
+        fail("purchase bank credit incoming count is missing")
+    if settlement.get("bank_credit_exchange_count") != 1:
+        fail("purchase bank credit exchange count is not 1")
+    if settlement.get("bank_credit_exchange_amount") != "TESTKUDOS:1":
+        fail("purchase bank credit exchange amount is not TESTKUDOS:1")
+    if settlement.get("bank_credit_subject_matches_exchange") is not True:
+        fail("purchase bank credit does not identify the local exchange")
+    if settlement.get("bank_credit_credit_account_matches_merchant") is not True:
+        fail("purchase bank credit does not identify the registered merchant account")
     isolation = _as_dict(components.get("isolation"))
     attempts = isolation.get("attempts")
     if not isinstance(attempts, list) or len(attempts) < expected_probe_count:
@@ -1565,7 +1658,7 @@ def run_request(request: LabRequest) -> int:
 
     finished = _dt.datetime.now(_dt.timezone.utc)
     record: dict[str, object] = {
-        "schema_version": 1,
+        "schema_version": REAL_RUN_RECORD_SCHEMA_VERSION,
         "campaign": "taler-isoc-2027-01-20",
         "run_id": run_id,
         "suite": request.suite,

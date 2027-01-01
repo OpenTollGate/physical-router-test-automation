@@ -598,7 +598,17 @@ if cmd == "start":
         target.write_text("DO NOT READ")
         out_path.symlink_to(target)
         sys.exit(0)
-    if mode in ("valid", "pytest_fail", "invalid_report", "readonly_report"):
+    if mode in (
+        "valid",
+        "pytest_fail",
+        "invalid_report",
+        "readonly_report",
+        "schema1_report",
+        "missing_purchase",
+        "unpaid_purchase",
+        "stale_balance",
+        "wrong_bank_credit",
+    ):
         targets = json.loads(env["TOLLGATE_PROBE_TARGETS_JSON"])
         attempts = [{
             "category": item["category"],
@@ -609,7 +619,7 @@ if cmd == "start":
             "error": "Network is unreachable",
         } for item in targets]
         report = {
-            "schema_version": 1,
+            "schema_version": 2,
             "kind": "isoc_taler_real_lab_verification",
             "run_id": env["TOLLGATE_RUN_ID"],
             "container_hostname": data["id"][:12],
@@ -633,6 +643,69 @@ if cmd == "start":
                         "test_currency_only": True,
                         "wallet_withdrawal_completed": True,
                         "positive_balance": True,
+                    },
+                },
+                "purchase": {
+                    "ok": True,
+                    "currency": "TESTKUDOS",
+                    "order_amount": "TESTKUDOS:1",
+                    "entitlement_bytes": 100_000_000,
+                    "product": {
+                        "product_id": "isoc-100mb",
+                        "product_name": "TollGate ISOC 100 MB entitlement",
+                        "description": "100 MB (100000000 bytes) transfer entitlement",
+                        "quantity": 100,
+                        "unit": "MB",
+                        "price": "TESTKUDOS:1",
+                        "entitlement_bytes": 100_000_000,
+                    },
+                    "merchant_paid_order": {
+                        "order_status": "paid",
+                        "deposit_total": "TESTKUDOS:1",
+                        "wired": True,
+                    },
+                    "wallet_payment": {
+                        "tx_state_major": "done",
+                        "merchant_pay_attestation_stored": True,
+                        "contract_terms_match": True,
+                        "order_id_match": True,
+                        "contract_hash_present": True,
+                    },
+                    "balance": {
+                        "before": {
+                            "available": "TESTKUDOS:3",
+                            "pending_incoming": "TESTKUDOS:0",
+                            "pending_outgoing": "TESTKUDOS:0",
+                        },
+                        "after": {
+                            "available": "TESTKUDOS:2",
+                            "pending_incoming": "TESTKUDOS:0",
+                            "pending_outgoing": "TESTKUDOS:0",
+                        },
+                    },
+                    "settlement": {
+                        "aggregator_exit_code": 0,
+                        "transfer_exit_code": 0,
+                        "wirewatch_exit_code": 0,
+                        "depositcheck_exit_code": 0,
+                        "reconciliation_exit_code": 0,
+                        "merchant_wire_transfers_count": 1,
+                        "bank_credit_incoming_count": 2,
+                        "bank_credit_exchange_count": 1,
+                        "bank_credit_exchange_amount": "TESTKUDOS:1",
+                        "bank_credit_other_incoming_count": 1,
+                        "bank_credit_subject_matches_exchange": True,
+                        "bank_credit_credit_account_matches_merchant": True,
+                    },
+                    "flags": {
+                        "test_currency_only": True,
+                        "order_100mb_entitlement": True,
+                        "wallet_payment_completed": True,
+                        "wallet_confirmation_verified": True,
+                        "merchant_authenticated_paid_status": True,
+                        "merchant_deposit_confirmed": True,
+                        "merchant_settlement_wired": True,
+                        "wallet_balance_and_pending_refreshed": True,
                     },
                 },
                 "tls": {
@@ -673,6 +746,16 @@ if cmd == "start":
         }
         if mode == "invalid_report":
             report["components"]["tls"]["flags"]["untrusted_rejected"] = False
+        elif mode == "schema1_report":
+            report["schema_version"] = 1
+        elif mode == "missing_purchase":
+            del report["components"]["purchase"]
+        elif mode == "unpaid_purchase":
+            report["components"]["purchase"]["merchant_paid_order"]["order_status"] = "unpaid"
+        elif mode == "stale_balance":
+            report["components"]["purchase"]["balance"]["after"]["available"] = "TESTKUDOS:3"
+        elif mode == "wrong_bank_credit":
+            report["components"]["purchase"]["settlement"]["bank_credit_exchange_count"] = 0
         out_path.write_text(json.dumps(report))
         if mode == "readonly_report":
             out_path.chmod(0o444)
@@ -738,6 +821,11 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
     [
         ("missing_report", "missing verification.json"),
         ("invalid_report", "tls flag untrusted_rejected is not true"),
+        ("schema1_report", "schema_version must be integer 2"),
+        ("missing_purchase", "missing component purchase"),
+        ("unpaid_purchase", "merchant paid status is not paid"),
+        ("stale_balance", "post-balance/pending evidence is not refreshed"),
+        ("wrong_bank_credit", "purchase bank credit exchange count is not 1"),
     ],
 )
 def test_real_suite_fails_closed_when_report_missing_or_invalid(

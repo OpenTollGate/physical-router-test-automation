@@ -41,6 +41,7 @@ TLS_PORT = 8443
 BANK_URL = f"https://{BANK_HOST}:{TLS_PORT}/"
 EXCHANGE_URL = f"https://{EXCHANGE_HOST}:{TLS_PORT}/"
 MERCHANT_URL = f"https://{MERCHANT_HOST}:{TLS_PORT}/"
+MERCHANT_INSTANCE_URL = f"{MERCHANT_URL}instances/default/"
 
 BANK_PORT = 8080
 EXCHANGE_PORT = 8081
@@ -54,6 +55,17 @@ INSTANCE_PW = "p03-instance-local-pw"
 USER_NAME = "alice"
 USER_PW = "p03-alice-local-pw"
 TEST_CURRENCY = "TESTKUDOS"
+PRODUCT_ID = "isoc-100mb"
+PRODUCT_NAME = "TollGate ISOC 100 MB entitlement"
+PRODUCT_DESCRIPTION = "100 MB (100000000 bytes) transfer entitlement"
+PRODUCT_QUANTITY = 100
+PRODUCT_UNIT = "MB"
+PRODUCT_BYTES = 100_000_000
+ORDER_SUMMARY = "TollGate ISOC 100 MB entitlement purchase"
+ORDER_AMOUNT = f"{TEST_CURRENCY}:1"
+REFUND_DELAY_US = 0
+MERCHANT_WIRE_TRANSFER_DELAY_US = 50_000_000
+MERCHANT_PAY_DELAY_US = 300_000_000
 
 CA_TRUST_PATH = Path("/usr/local/share/ca-certificates/tollgate-taler-lab-ca.crt")
 
@@ -131,13 +143,24 @@ class TalerLab:
         self.exchange_payto = (
             f"payto://x-taler-bank/{BANK_HOST}:{TLS_PORT}/exchange?receiver-name=Exchange"
         )
+        # libeufin-bank renders x-taler-bank payto URIs with the bank URL
+        # hostname only (without port), and merchant wirewatch matches the
+        # credited account payto URI against registered merchant accounts.
         self.merchant_payto = (
-            f"payto://x-taler-bank/{BANK_HOST}:{TLS_PORT}/merchant?receiver-name=Merchant"
+            f"payto://x-taler-bank/{BANK_HOST}/merchant?receiver-name=Merchant"
         )
         self.master_pub = ""
         self.cleaned_up = False
         self.cleanup_flags: dict[str, object] = {}
         self.failure_text = ""
+        self.wallet_db = self.root / "wallet.sqlite3"
+        self.wallet_sock = self.root / "wallet.sock"
+        self.wallet_env: dict[str, str] = {}
+        self.merchant_conf = self.root / "merchant.conf"
+        self.exchange_conf = self.root / "exchange.conf"
+        self.merchant_bearer: dict[str, str] = {}
+        self.merchant_account_response: Any = None
+        self.settlement_logs: dict[str, str] = {}
 
     # ------------------------------------------------------------------ utils
     def _dirs(self) -> None:
@@ -668,7 +691,7 @@ password = {EXCHANGE_PW}
     def start_merchant(self) -> dict[str, Any]:
         home = self.root / "talerhome-merchant"
         terms = home / ".local/share/taler/terms"
-        conf = self.root / "merchant.conf"
+        conf = self.merchant_conf
         self._write(
             conf,
             f"""[PATHS]
@@ -711,8 +734,8 @@ master_key = {self.master_pub}
             "address": {},
             "jurisdiction": {},
             "use_stefan": True,
-            "default_wire_transfer_delay": {"d_us": 86400000000},
-            "default_pay_delay": {"d_us": 86400000000},
+            "default_wire_transfer_delay": {"d_us": MERCHANT_WIRE_TRANSFER_DELAY_US},
+            "default_pay_delay": {"d_us": MERCHANT_PAY_DELAY_US},
         }
         instance_status, _ = self._http(
             "POST",
@@ -723,7 +746,7 @@ master_key = {self.master_pub}
         token_status, token_resp = self._http(
             "POST",
             f"{MERCHANT_URL}instances/default/private/token",
-            body={"scope": "all", "description": "p03", "duration": {"d_us": "forever"}},
+            body={"scope": "all", "description": "t01", "duration": {"d_us": "forever"}},
             headers={"Authorization": self._basic("default", INSTANCE_PW)},
             expected=(200,),
         )
@@ -732,54 +755,34 @@ master_key = {self.master_pub}
             token = str(token_resp.get("access_token") or "")
         if not token:
             raise LabError("merchant did not issue a private instance token")
-        bearer = {"Authorization": f"Bearer {token}"}
+        self.merchant_bearer = {"Authorization": f"Bearer {token}"}
+        account_body = {
+            "payto_uri": self.merchant_payto,
+            "credit_facade_url": f"{BANK_URL}accounts/merchant/taler-revenue/",
+            "credit_facade_credentials": {
+                "type": "basic",
+                "username": "merchant",
+                "password": MERCHANT_PW,
+            },
+        }
         account_status, account_resp = self._http(
             "POST",
             f"{MERCHANT_URL}instances/default/private/accounts",
-            body={"payto_uri": self.merchant_payto},
-            headers=bearer,
+            body=account_body,
+            headers=self.merchant_bearer,
             expected=(200, 201),
         )
-        order_status, order_resp = self._http(
-            "POST",
-            f"{MERCHANT_URL}instances/default/private/orders",
-            body={
-                "order": {
-                    "amount": f"{TEST_CURRENCY}:1",
-                    "summary": "P03 smoke order",
-                    "fulfillment_url": "taler://fulfillment-success/p03",
-                }
-            },
-            headers=bearer,
-            expected=(200, 201),
+        self.merchant_account_response = account_resp
+        list_status, _ = self._http(
+            "GET",
+            f"{MERCHANT_URL}instances/default/private/orders?limit=1",
+            headers=self.merchant_bearer,
+            expected=(200,),
         )
-        order_id = ""
-        if isinstance(order_resp, dict):
-            order_id = str(order_resp.get("order_id") or "")
-        if not order_id:
-            raise LabError("merchant order creation returned no order_id")
-        detail_url = (
-            f"{MERCHANT_URL}instances/default/private/orders/"
-            f"{urllib.parse.quote(order_id, safe='')}"
-        )
-        detail_status, detail = self._http(
-            "GET", detail_url, headers=bearer, expected=(200,)
-        )
-        order_state = ""
-        order_amount = ""
-        if isinstance(detail, dict):
-            order_state = str(detail.get("order_status") or "")
-            # Unpaid orders expose the proposal under proto_contract_terms;
-            # claimed orders expose the same data as contract_terms.
-            contract = detail.get("contract_terms") or detail.get("proto_contract_terms")
-            if isinstance(contract, dict):
-                order_amount = str(contract.get("amount") or "")
-        if order_state not in {"unpaid", "claimed"}:
-            raise LabError(f"unexpected private order status {order_state!r}")
-        if order_amount != f"{TEST_CURRENCY}:1":
-            raise LabError(f"unexpected private order amount {order_amount!r}")
-        unauth_status, _ = self._http(
-            "GET", detail_url, expected=(401, 403)
+        unauth_list_status, _ = self._http(
+            "GET",
+            f"{MERCHANT_URL}instances/default/private/orders?limit=1",
+            expected=(401, 403),
         )
         if not isinstance(merchant_config, dict):
             raise LabError("merchant /config did not return a JSON object")
@@ -792,20 +795,87 @@ master_key = {self.master_pub}
             raise LabError(
                 "merchant /config does not list the local TESTKUDOS exchange"
             )
+        if not isinstance(account_resp, dict) or not account_resp.get("h_wire"):
+            raise LabError("merchant account registration did not return h_wire")
         return {
             "config": merchant_config,
             "instance_http_status": instance_status,
             "auth_http_status": token_status,
             "account_http_status": account_status,
-            "order_create_http_status": order_status,
-            "order_detail_status": detail_status,
-            "order_detail_state": order_state,
-            "order_detail_amount": order_amount,
-            "order_detail_unauthorized_status": unauth_status,
-            "h_wire_present": isinstance(account_resp, dict) and bool(account_resp.get("h_wire")),
+            "h_wire_present": bool(account_resp.get("h_wire")),
+            "credit_facade_registered": bool(account_resp.get("credit_facade_url")),
+            "private_order_list_http_status": list_status,
+            "private_order_list_unauthorized_status": unauth_list_status,
         }
 
     # ----------------------------------------------------------------- wallet
+    def _wallet(
+        self, *args: str, timeout: float = 45.0
+    ) -> subprocess.CompletedProcess[str]:
+        if not self.wallet_sock.exists():
+            raise LabError("wallet connection socket is not available")
+        return self._run(
+            ["taler-wallet-cli", f"--wallet-connection={self.wallet_sock}", *args],
+            timeout=timeout,
+            env=self.wallet_env,
+        )
+
+    def _wallet_balance(self) -> dict[str, object]:
+        balance_proc = self._wallet("balance", "--json", timeout=20)
+        try:
+            payload = json.loads(balance_proc.stdout)
+        except ValueError as exc:
+            raise LabError("wallet balance did not return JSON") from exc
+        balances = payload.get("balances") if isinstance(payload, dict) else None
+        if not isinstance(balances, list):
+            raise LabError("wallet balance payload has no balances list")
+        matches: list[dict[str, object]] = []
+        for entry in balances:
+            if not isinstance(entry, dict):
+                continue
+            available = entry.get("available")
+            if isinstance(available, str) and available.startswith(f"{TEST_CURRENCY}:"):
+                matches.append(entry)
+        if len(matches) != 1:
+            raise LabError(
+                f"expected exactly one {TEST_CURRENCY} wallet balance, got {len(matches)}"
+            )
+        entry = matches[0]
+        scope = entry.get("scopeInfo")
+        return {
+            "available": entry.get("available"),
+            "pending_incoming": entry.get("pendingIncoming"),
+            "pending_outgoing": entry.get("pendingOutgoing"),
+            "balance_count": len(balances),
+            "test_currency_balance_count": len(matches),
+            "scope_currency": (
+                scope.get("currency") if isinstance(scope, dict) else None
+            ),
+        }
+
+    def _wait_refreshed_balance(
+        self, expected_available: str, *, timeout: float = 30.0
+    ) -> tuple[dict[str, object], int]:
+        deadline = time.monotonic() + timeout
+        polls = 0
+        last: dict[str, object] = {}
+        while True:
+            polls += 1
+            last = self._wallet_balance()
+            if (
+                last.get("available") == expected_available
+                and last.get("pending_incoming") == f"{TEST_CURRENCY}:0"
+                and last.get("pending_outgoing") == f"{TEST_CURRENCY}:0"
+            ):
+                last["refresh_polls"] = polls
+                return last, polls
+            if time.monotonic() >= deadline:
+                raise LabError(
+                    f"wallet balance/pending did not refresh to {expected_available} "
+                    f"with zero pending work: {last!r}"
+                )
+            time.sleep(0.5)
+
     def run_wallet_funding(self) -> dict[str, Any]:
         create_status, create_resp = self._http(
             "POST",
@@ -843,35 +913,27 @@ master_key = {self.master_pub}
         ):
             raise LabError("bank withdrawal creation did not return expected local URI")
 
-        wallet_db = self.root / "wallet.sqlite3"
-        wallet_sock = self.root / "wallet.sock"
         wallet_env = dict(os.environ)
         wallet_env["NODE_EXTRA_CA_CERTS"] = str(self.ca_file)
+        self.wallet_env = wallet_env
         self._spawn(
             "wallet-serve",
             [
-                "taler-wallet-cli", "--wallet-db", str(wallet_db),
+                "taler-wallet-cli", "--wallet-db", str(self.wallet_db),
                 "--no-http", "--non-interactive", "-L", "INFO",
-                "advanced", "serve", "--unix-path", str(wallet_sock),
+                "advanced", "serve", "--unix-path", str(self.wallet_sock),
             ],
             env=wallet_env,
         )
-        self._wait_socket(wallet_sock, timeout=30)
+        self._wait_socket(self.wallet_sock, timeout=30)
 
-        def wallet(*args: str, timeout: float = 45.0) -> subprocess.CompletedProcess[str]:
-            return self._run(
-                ["taler-wallet-cli", f"--wallet-connection={wallet_sock}", *args],
-                timeout=timeout,
-                env=wallet_env,
-            )
-
-        wallet("exchanges", "update", EXCHANGE_URL, timeout=60)
+        self._wallet("exchanges", "update", EXCHANGE_URL, timeout=60)
         deadline = time.monotonic() + 30.0
         tos_status = ""
         update_status = ""
         list_payload: Any = None
         while time.monotonic() < deadline:
-            listed = wallet("exchanges", "--json", "list", timeout=20)
+            listed = self._wallet("exchanges", "--json", "list", timeout=20)
             try:
                 list_payload = json.loads(listed.stdout)
             except ValueError:
@@ -891,7 +953,7 @@ master_key = {self.master_pub}
                 if tos_status == "accepted":
                     break
                 if tos_status == "proposed":
-                    wallet("exchanges", "accept-tos", EXCHANGE_URL, timeout=30)
+                    self._wallet("exchanges", "accept-tos", EXCHANGE_URL, timeout=30)
                     time.sleep(0.5)
                     continue
             time.sleep(0.5)
@@ -900,14 +962,18 @@ master_key = {self.master_pub}
                 f"wallet exchange TOS was not accepted (status={tos_status!r}, "
                 f"update={update_status!r})"
             )
-        balances_before = wallet("balance", "--json", timeout=20)
+        try:
+            self._wallet("balance", "--json", timeout=20)
+            balances_before_ok = True
+        except LabError:
+            balances_before_ok = False
 
         withdraw_log = self.root / "wallet-withdraw.log"
         withdraw_handle = withdraw_log.open("w")
         self._log_handles.append(withdraw_handle)
         withdraw_proc = subprocess.Popen(
             [
-                "taler-wallet-cli", f"--wallet-connection={wallet_sock}",
+                "taler-wallet-cli", f"--wallet-connection={self.wallet_sock}",
                 "withdraw", "--uri", withdraw_uri, "--exchange", EXCHANGE_URL,
                 "--wait", "--timeout", "90s",
             ],
@@ -955,20 +1021,9 @@ master_key = {self.master_pub}
                 f"wallet withdraw failed rc={withdraw_rc}: "
                 + _sanitize(self._tail(str(withdraw_log)))[-1200:]
             )
-        balance_proc = wallet("balance", "--json", timeout=20)
-        try:
-            balance = json.loads(balance_proc.stdout)
-        except ValueError as exc:
-            raise LabError("wallet balance did not return JSON") from exc
-        balances = balance.get("balances") if isinstance(balance, dict) else None
-        available_values: list[str] = []
-        if isinstance(balances, list):
-            for entry in balances:
-                if isinstance(entry, dict) and isinstance(entry.get("available"), str):
-                    available_values.append(entry["available"])
-        if available_values != [f"{TEST_CURRENCY}:3"]:
-            raise LabError(f"unexpected wallet balance after funding: {available_values!r}")
-        tx_proc = wallet("transactions", "--json", timeout=20)
+        balance, _ = self._wait_refreshed_balance(f"{TEST_CURRENCY}:3", timeout=30)
+        available_values = [str(balance["available"])]
+        tx_proc = self._wallet("transactions", "--json", timeout=20)
         try:
             transactions = json.loads(tx_proc.stdout)
         except ValueError as exc:
@@ -1005,9 +1060,692 @@ master_key = {self.master_pub}
             "exchange_update_status": update_status,
             "balance_available": available_values[0],
             "balance_count": len(available_values),
+            "balance_pending_incoming": balance["pending_incoming"],
+            "balance_pending_outgoing": balance["pending_outgoing"],
             "withdrawal_tx_count": len(withdrawal_txs),
             "withdrawal_tx": withdrawal_txs[0],
-            "balance_before_probe": bool(balances_before),
+            "balance_before_probe": balances_before_ok,
+        }
+
+    # -------------------------------------------------------------- purchase
+    @staticmethod
+    def _amount_str(value: Any) -> str:
+        if isinstance(value, str):
+            return value
+        if isinstance(value, dict) and isinstance(value.get("currency"), str):
+            value_int = value.get("value")
+            frac = value.get("fraction", 0)
+            if isinstance(value_int, int) and isinstance(frac, int):
+                return f"{value['currency']}:{value_int}.{frac:02d}"
+        return ""
+
+    def _private_order_detail(
+        self,
+        order_id: str,
+        *,
+        query: str = "",
+        expected: tuple[int, ...] = (200,),
+        authenticated: bool = True,
+    ) -> tuple[int, Any]:
+        url = (
+            f"{MERCHANT_URL}instances/default/private/orders/"
+            f"{urllib.parse.quote(order_id, safe='')}{query}"
+        )
+        return self._http(
+            "GET",
+            url,
+            headers=self.merchant_bearer if authenticated else {},
+            expected=expected,
+            timeout=30,
+        )
+
+    @staticmethod
+    def _product_evidence(contract: dict[str, Any]) -> tuple[dict[str, object], bool]:
+        products = contract.get("products")
+        if not isinstance(products, list):
+            raise LabError("contract terms have no products list")
+        matches = [
+            item
+            for item in products
+            if isinstance(item, dict)
+            and item.get("product_id") == PRODUCT_ID
+            and item.get("unit") == PRODUCT_UNIT
+        ]
+        if len(matches) != 1:
+            raise LabError(
+                f"contract terms do not contain exactly one {PRODUCT_ID} {PRODUCT_UNIT} product"
+            )
+        product = matches[0]
+        quantity = product.get("quantity")
+        if quantity != PRODUCT_QUANTITY:
+            raise LabError(f"contract product quantity is {quantity!r}, expected {PRODUCT_QUANTITY}")
+        if product.get("price") != ORDER_AMOUNT:
+            raise LabError(
+                f"contract product price is {product.get('price')!r}, expected {ORDER_AMOUNT}"
+            )
+        description = str(product.get("description") or "")
+        if str(PRODUCT_BYTES) not in description or "100 MB" not in description:
+            raise LabError("contract product description does not state 100 MB / 100000000 bytes")
+        evidence = {
+            "product_id": product.get("product_id"),
+            "product_name": product.get("product_name"),
+            "description": description,
+            "quantity": quantity,
+            "unit": product.get("unit"),
+            "price": product.get("price"),
+            "entitlement_bytes": PRODUCT_BYTES,
+            "unit_definition": "1 MB = 1,000,000 bytes (100 MB = 100,000,000 bytes)",
+        }
+        return evidence, True
+
+    def _validate_merchant_contract(
+        self, contract: Any, order_id: str
+    ) -> tuple[dict[str, object], dict[str, Any]]:
+        if not isinstance(contract, dict):
+            raise LabError("merchant contract terms are not an object")
+        if str(contract.get("order_id") or "") != order_id:
+            raise LabError("merchant contract terms order_id mismatch")
+        if self._amount_str(contract.get("amount")) != ORDER_AMOUNT:
+            raise LabError(
+                f"merchant contract amount is {contract.get('amount')!r}, expected {ORDER_AMOUNT}"
+            )
+        if str(contract.get("summary") or "") != ORDER_SUMMARY:
+            raise LabError("merchant contract summary mismatch")
+        product_evidence, products_ok = self._product_evidence(contract)
+        if not products_ok:
+            raise LabError("merchant contract product validation failed")
+        return product_evidence, contract
+
+    def _stop_wallet_serve(self) -> None:
+        for name, proc, _ in self.procs:
+            if name != "wallet-serve" or proc.poll() is not None:
+                continue
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=5)
+
+    def _wallet_payment_transaction(
+        self, transaction_id: str, order_id: str
+    ) -> dict[str, Any]:
+        deadline = time.monotonic() + 20.0
+        payload: Any = None
+        last_major = ""
+        while time.monotonic() < deadline:
+            shown = self._wallet(
+                "transactions",
+                "show",
+                transaction_id,
+                "--include-contract-terms",
+                timeout=30,
+            )
+            try:
+                payload = json.loads(shown.stdout)
+            except ValueError as exc:
+                raise LabError("wallet transactions show did not return JSON") from exc
+            if isinstance(payload, dict):
+                state = payload.get("txState")
+                if isinstance(state, dict):
+                    last_major = str(state.get("major") or "")
+                    if last_major == "done":
+                        break
+                    if last_major in {"failed", "aborted", "expired"}:
+                        raise LabError(
+                            f"wallet payment transaction ended in state {last_major!r}"
+                        )
+            time.sleep(0.5)
+        if not isinstance(payload, dict) or last_major != "done":
+            raise LabError(
+                f"wallet payment transaction did not become done (state={last_major!r})"
+            )
+        if payload.get("type") != "payment":
+            raise LabError(f"wallet transaction type is {payload.get('type')!r}, expected payment")
+        info = payload.get("info")
+        if not isinstance(info, dict) or str(info.get("orderId") or "") != order_id:
+            raise LabError("wallet payment transaction orderId does not match merchant order")
+        return payload
+
+    def _wallet_db_purchase_evidence(
+        self,
+        order_id: str,
+        contract_hash: str,
+        merchant_contract: dict[str, Any],
+    ) -> dict[str, object]:
+        import sqlite3
+
+        last_error = ""
+        for _ in range(10):
+            try:
+                conn = sqlite3.connect(str(self.wallet_db), timeout=5)
+                try:
+                    rows = conn.execute(
+                        "SELECT purchase_status, length(merchant_pay_sig), "
+                        "timestamp_first_successful_pay, download, merchant_base_url "
+                        "FROM purchases WHERE order_id = ?",
+                        (order_id,),
+                    ).fetchall()
+                    if len(rows) != 1:
+                        raise LabError(
+                            f"wallet DB has {len(rows)} purchase rows for the order, expected 1"
+                        )
+                    status, sig_len, first_pay_ts, download_raw, stored_merchant = rows[0]
+                    download = json.loads(download_raw) if download_raw else {}
+                    download_hash = (
+                        str(download.get("contractTermsHash") or "")
+                        if isinstance(download, dict)
+                        else ""
+                    )
+                    contract_row = conn.execute(
+                        "SELECT contract_terms_raw FROM contract_terms WHERE h = ?",
+                        (contract_hash,),
+                    ).fetchone()
+                    wallet_contract: Any = None
+                    if contract_row is not None:
+                        wallet_contract = json.loads(contract_row[0])
+                    return {
+                        "stored_merchant_base_url_matches": (
+                            str(stored_merchant or "") == MERCHANT_INSTANCE_URL
+                        ),
+                        "purchase_status_done": status == 0x05000000,
+                        "merchant_pay_attestation_stored": isinstance(sig_len, int) and sig_len > 0,
+                        "timestamp_successful_pay_present": isinstance(first_pay_ts, int)
+                        and first_pay_ts > 0,
+                        "download_hash_matches_transaction": bool(download_hash)
+                        and download_hash == contract_hash,
+                        "contract_terms_row_present": wallet_contract is not None,
+                        "contract_terms_row_matches_merchant": (
+                            wallet_contract == merchant_contract
+                        ),
+                    }
+                finally:
+                    conn.close()
+            except (sqlite3.Error, LabError) as exc:
+                last_error = _sanitize(str(exc))[:300]
+                time.sleep(0.5)
+        raise LabError(f"could not read wallet purchase evidence: {last_error}")
+
+    def _merchant_wire_transfers(self) -> tuple[int, list[dict[str, Any]]]:
+        status, body = self._http(
+            "GET",
+            f"{MERCHANT_URL}instances/default/private/transfers",
+            headers=self.merchant_bearer,
+            expected=(200,),
+            timeout=30,
+        )
+        if status != 200 or not isinstance(body, dict):
+            raise LabError("merchant private transfers did not return a JSON object")
+        transfers = body.get("transfers")
+        if not isinstance(transfers, list):
+            raise LabError("merchant private transfers has no transfers list")
+        return len(transfers), [item for item in transfers if isinstance(item, dict)]
+
+    def _bank_credit_history(self) -> dict[str, object]:
+        status, body = self._http(
+            "GET",
+            f"{BANK_URL}accounts/merchant/taler-revenue/history",
+            headers={"Authorization": self._basic("merchant", MERCHANT_PW)},
+            expected=(200,),
+            timeout=30,
+        )
+        if status != 200 or not isinstance(body, dict):
+            raise LabError("merchant revenue history did not return a JSON object")
+        incoming = body.get("incoming_transactions")
+        if not isinstance(incoming, list):
+            raise LabError("merchant revenue history has no incoming_transactions list")
+        exchange_credits = [
+            self._amount_str(item.get("amount"))
+            for item in incoming
+            if isinstance(item, dict)
+            and EXCHANGE_URL.rstrip("/") in str(item.get("subject") or "")
+        ]
+        other_credits = [
+            self._amount_str(item.get("amount"))
+            for item in incoming
+            if isinstance(item, dict)
+            and EXCHANGE_URL.rstrip("/") not in str(item.get("subject") or "")
+        ]
+        credit_account = str(body.get("credit_account") or "")
+        return {
+            "incoming_count": len(incoming),
+            "exchange_credit_count": len(exchange_credits),
+            "exchange_credit_amounts": exchange_credits,
+            "other_credit_count": len(other_credits),
+            "other_credit_amounts": other_credits,
+            "subject_matches_exchange": len(exchange_credits) == 1,
+            "credit_account_present": bool(credit_account.strip()),
+            "credit_account_matches_merchant": (
+                credit_account.split("?", 1)[0] == self.merchant_payto.split("?", 1)[0]
+            ),
+        }
+
+    def _run_settlement_step(
+        self, name: str, args: list[str], *, timeout: float = 90.0
+    ) -> int:
+        result = self._run(args, timeout=timeout, check=False)
+        combined = ((result.stdout or "") + "\n" + (result.stderr or "")).strip()
+        sanitized = _sanitize(combined)[-4000:]
+        log_path = self.root / f"settlement-{name}.log"
+        log_path.write_text(sanitized + "\n")
+        self.settlement_logs[name] = sanitized
+        if result.returncode != 0:
+            detail = sanitized[-1200:]
+            raise LabError(f"settlement step {name} failed rc={result.returncode}: {detail}")
+        return result.returncode
+
+    def run_online_purchase(self) -> dict[str, Any]:
+        wallet_before = self._wallet_balance()
+        if (
+            wallet_before.get("available") != f"{TEST_CURRENCY}:3"
+            or wallet_before.get("pending_incoming") != f"{TEST_CURRENCY}:0"
+            or wallet_before.get("pending_outgoing") != f"{TEST_CURRENCY}:0"
+        ):
+            raise LabError(
+                f"wallet is not in the expected prefunded state before purchase: {wallet_before!r}"
+            )
+
+        product_request = {
+            "product_id": PRODUCT_ID,
+            "product_name": PRODUCT_NAME,
+            "description": PRODUCT_DESCRIPTION,
+            "quantity": PRODUCT_QUANTITY,
+            "unit": PRODUCT_UNIT,
+            "price": ORDER_AMOUNT,
+            "prices_are_net": True,
+        }
+        order_body = {
+            "refund_delay": {"d_us": REFUND_DELAY_US},
+            "order": {
+                "amount": ORDER_AMOUNT,
+                "summary": ORDER_SUMMARY,
+                "fulfillment_url": "taler://fulfillment-success/isoc-100mb",
+                "products": [product_request],
+            },
+        }
+        order_status, order_resp = self._http(
+            "POST",
+            f"{MERCHANT_URL}instances/default/private/orders",
+            body=order_body,
+            headers=self.merchant_bearer,
+            expected=(200, 201),
+        )
+        order_id = ""
+        if isinstance(order_resp, dict):
+            order_id = str(order_resp.get("order_id") or "")
+        if not order_id:
+            raise LabError("100 MB order creation returned no order_id")
+
+        initial_status, initial_detail = self._private_order_detail(order_id)
+        if initial_status != 200 or not isinstance(initial_detail, dict):
+            raise LabError("merchant initial private order detail is not a JSON object")
+        initial_state = str(initial_detail.get("order_status") or "")
+        if initial_state not in {"unpaid", "claimed"}:
+            raise LabError(f"unexpected initial merchant order status {initial_state!r}")
+        pay_uri = str(initial_detail.get("taler_pay_uri") or "")
+        if not pay_uri.startswith(
+            f"taler://pay/{MERCHANT_HOST}:{TLS_PORT}/instances/default/{order_id}"
+        ):
+            raise LabError("merchant order detail did not return an expected local pay URI")
+        initial_contract = (
+            initial_detail.get("proto_contract_terms")
+            or initial_detail.get("contract_terms")
+        )
+        product_evidence, _ = self._validate_merchant_contract(initial_contract, order_id)
+        unauth_initial_status, _ = self._private_order_detail(
+            order_id, expected=(401, 403), authenticated=False
+        )
+
+        prep = self._wallet("advanced", "pay-prepare", pay_uri, timeout=60)
+        match = re.search(r"^transaction\s+(\S+)\s*$", prep.stdout or "", re.MULTILINE)
+        if not match:
+            raise LabError("wallet pay-prepare did not report a transaction identifier")
+        transaction_id = match.group(1)
+        confirm = self._wallet(
+            "advanced", "pay-confirm", transaction_id, timeout=150
+        )
+        if confirm.returncode != 0:
+            raise LabError("wallet pay-confirm failed")
+        wallet_tx = self._wallet_payment_transaction(transaction_id, order_id)
+        tx_info = wallet_tx.get("info")
+        if not isinstance(tx_info, dict):
+            raise LabError("wallet payment transaction has no order info")
+        contract_hash = str(tx_info.get("contractTermsHash") or "")
+        if not contract_hash.strip():
+            raise LabError("wallet payment transaction has no contract terms hash")
+
+        deadline = time.monotonic() + 30.0
+        paid_detail: Any = None
+        paid_state = ""
+        while time.monotonic() < deadline:
+            _, paid_detail = self._private_order_detail(order_id)
+            if isinstance(paid_detail, dict):
+                paid_state = str(paid_detail.get("order_status") or "")
+                if paid_state == "paid":
+                    break
+            time.sleep(0.5)
+        if paid_state != "paid" or not isinstance(paid_detail, dict):
+            raise LabError(
+                f"merchant authenticated private order did not become paid (state={paid_state!r})"
+            )
+        paid_contract = paid_detail.get("contract_terms")
+        product_evidence, merchant_contract = self._validate_merchant_contract(
+            paid_contract, order_id
+        )
+        deposit_total_before_settlement = self._amount_str(
+            paid_detail.get("deposit_total")
+        )
+        last_payment = paid_detail.get("last_payment")
+        if not isinstance(last_payment, dict) or not last_payment:
+            raise LabError("merchant paid order has no last_payment evidence")
+        if paid_detail.get("refunded") is not False:
+            raise LabError("merchant paid order unexpectedly reports refunded")
+        unauth_paid_status, _ = self._private_order_detail(
+            order_id, expected=(401, 403), authenticated=False
+        )
+
+        tx_contract = wallet_tx.get("contractTerms")
+        tx_contract_match = isinstance(tx_contract, dict) and all(
+            tx_contract.get(key) == merchant_contract.get(key)
+            for key in (
+                "order_id",
+                "amount",
+                "summary",
+                "fulfillment_url",
+                "products",
+                "merchant_base_url",
+            )
+        )
+        if not tx_contract_match:
+            raise LabError("wallet transaction contract terms do not match merchant contract terms")
+        tx_merchant_match = (
+            isinstance(tx_contract, dict)
+            and tx_contract.get("merchant_base_url") == MERCHANT_INSTANCE_URL
+        )
+        tx_order_match = (
+            str(tx_info.get("orderId") or "") == order_id
+            and tx_merchant_match
+            and self._amount_str(wallet_tx.get("amountRaw")) == ORDER_AMOUNT
+        )
+        if not tx_order_match:
+            raise LabError(
+                "wallet payment order/merchant/amount do not match merchant order: "
+                f"order={tx_info.get('orderId')!r} expected_order={order_id!r} "
+                f"contract_merchant={tx_contract.get('merchant_base_url') if isinstance(tx_contract, dict) else None!r} "
+                f"expected_merchant={MERCHANT_INSTANCE_URL!r} "
+                f"amount={wallet_tx.get('amountRaw')!r}"
+            )
+
+        transactions_proc = self._wallet("transactions", "--json", timeout=20)
+        try:
+            transactions_payload = json.loads(transactions_proc.stdout)
+        except ValueError as exc:
+            raise LabError("wallet transactions did not return JSON") from exc
+        tx_list = (
+            transactions_payload.get("transactions")
+            if isinstance(transactions_payload, dict)
+            else None
+        )
+        if not isinstance(tx_list, list):
+            raise LabError("wallet transactions payload has no transaction list")
+        withdrawal_done = 0
+        payment_for_order = 0
+        for tx in tx_list:
+            if not isinstance(tx, dict):
+                continue
+            state = tx.get("txState")
+            major = state.get("major") if isinstance(state, dict) else None
+            if tx.get("type") == "withdrawal" and major == "done":
+                withdrawal_done += 1
+            info = tx.get("info")
+            if (
+                tx.get("type") == "payment"
+                and major == "done"
+                and isinstance(info, dict)
+                and info.get("orderId") == order_id
+            ):
+                payment_for_order += 1
+        if withdrawal_done != 1 or payment_for_order != 1:
+            raise LabError(
+                "wallet transaction list does not show exactly one withdrawal and one "
+                f"completed payment for the order (withdrawals={withdrawal_done}, "
+                f"payments={payment_for_order})"
+            )
+
+        wallet_after, refresh_polls = self._wait_refreshed_balance(
+            f"{TEST_CURRENCY}:2", timeout=30
+        )
+        self._stop_wallet_serve()
+        db_evidence = self._wallet_db_purchase_evidence(
+            order_id, contract_hash, merchant_contract
+        )
+        if not all(bool(value) for value in db_evidence.values()):
+            raise LabError(f"wallet purchase evidence failed: {db_evidence!r}")
+        if not db_evidence["stored_merchant_base_url_matches"]:
+            raise LabError("wallet stored merchant_base_url does not match the merchant instance")
+        if not db_evidence["download_hash_matches_transaction"]:
+            raise LabError("wallet stored contract hash does not match transaction info")
+        if not db_evidence["contract_terms_row_matches_merchant"]:
+            raise LabError("wallet stored raw contract terms do not match merchant contract terms")
+        if not db_evidence["merchant_pay_attestation_stored"]:
+            raise LabError("wallet did not store the merchant payment attestation")
+        if not db_evidence["purchase_status_done"]:
+            raise LabError("wallet purchase status is not Done")
+        if not 0 <= REFUND_DELAY_US <= 1_000_000_000:
+            raise LabError("invalid refund delay configuration")
+
+        deadline_ts = 0
+        wire_deadline = merchant_contract.get("wire_transfer_deadline")
+        if isinstance(wire_deadline, dict) and isinstance(wire_deadline.get("t_s"), int):
+            deadline_ts = int(wire_deadline["t_s"])
+        to_sleep = max(60, 3600 + deadline_ts - int(time.time()))
+        timetravel_us = to_sleep * 1_000_000
+        settlement_rcs: dict[str, int] = {}
+        settlement_rcs["aggregator_exit_code"] = self._run_settlement_step(
+            "aggregator",
+            [
+                "taler-exchange-aggregator", "-y", "-c", str(self.exchange_conf),
+                "-T", str(timetravel_us), "-t", "-L", "INFO",
+            ],
+        )
+        settlement_rcs["transfer_exit_code"] = self._run_settlement_step(
+            "transfer",
+            ["taler-exchange-transfer", "-c", str(self.exchange_conf), "-t", "-L", "INFO"],
+        )
+        settlement_rcs["wirewatch_exit_code"] = self._run_settlement_step(
+            "wirewatch",
+            ["taler-merchant-wirewatch", "-c", str(self.merchant_conf), "-t", "-L", "INFO"],
+        )
+        settlement_rcs["depositcheck_exit_code"] = self._run_settlement_step(
+            "depositcheck",
+            [
+                "taler-merchant-depositcheck", "-c", str(self.merchant_conf),
+                "-t", "-e", EXCHANGE_URL, "-T", str(timetravel_us), "-L", "INFO",
+            ],
+        )
+        settlement_rcs["reconciliation_exit_code"] = self._run_settlement_step(
+            "reconciliation",
+            [
+                "taler-merchant-reconciliation", "-c", str(self.merchant_conf),
+                "-T", str(timetravel_us), "-t", "-L", "INFO",
+            ],
+        )
+
+        wired = False
+        final_detail: Any = None
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            _, final_detail = self._private_order_detail(order_id, query="?transfer=YES")
+            if isinstance(final_detail, dict) and final_detail.get("wired") is True:
+                wired = True
+                break
+            time.sleep(0.5)
+        if not wired or not isinstance(final_detail, dict):
+            raise LabError("merchant private order is not wired after settlement")
+        if str(final_detail.get("order_status") or "") != "paid":
+            raise LabError("merchant private order lost paid status after settlement")
+        deposit_total = self._amount_str(final_detail.get("deposit_total"))
+        if deposit_total != ORDER_AMOUNT:
+            raise LabError(
+                f"merchant private order deposit_total is {deposit_total!r} "
+                f"after settlement, expected {ORDER_AMOUNT}"
+            )
+
+        transfer_count, transfers = self._merchant_wire_transfers()
+        if transfer_count != 1 or len(transfers) != 1:
+            raise LabError(
+                f"merchant private transfers count is {transfer_count}, expected 1; "
+                f"settlement logs: wirewatch={self.settlement_logs.get('wirewatch', '')[-1500:]!r} "
+                f"depositcheck={self.settlement_logs.get('depositcheck', '')[-1000:]!r}"
+            )
+        transfer_amount = self._amount_str(transfers[0].get("credit_amount"))
+        if transfer_amount != ORDER_AMOUNT:
+            raise LabError(
+                f"merchant wire transfer credit_amount is {transfer_amount!r}, expected {ORDER_AMOUNT}"
+            )
+        bank_credit = self._bank_credit_history()
+        if (
+            bank_credit["exchange_credit_count"] != 1
+            or bank_credit["exchange_credit_amounts"] != [ORDER_AMOUNT]
+            or not bank_credit["subject_matches_exchange"]
+        ):
+            raise LabError(
+                "merchant bank credit history does not prove exactly one expected "
+                f"exchange payment: {bank_credit!r}"
+            )
+        if not bank_credit["credit_account_matches_merchant"]:
+            raise LabError(
+                "merchant bank credit history credit_account does not match the "
+                "registered merchant account"
+            )
+
+        balance_ok = (
+            wallet_before.get("available") == f"{TEST_CURRENCY}:3"
+            and wallet_after.get("available") == f"{TEST_CURRENCY}:2"
+            and wallet_before.get("pending_incoming") == f"{TEST_CURRENCY}:0"
+            and wallet_before.get("pending_outgoing") == f"{TEST_CURRENCY}:0"
+            and wallet_after.get("pending_incoming") == f"{TEST_CURRENCY}:0"
+            and wallet_after.get("pending_outgoing") == f"{TEST_CURRENCY}:0"
+        )
+        flags = {
+            "test_currency_only": (
+                str(wallet_before.get("scope_currency")) == TEST_CURRENCY
+                and deposit_total.startswith(f"{TEST_CURRENCY}:")
+            ),
+            "order_100mb_entitlement": (
+                product_evidence["quantity"] == PRODUCT_QUANTITY
+                and product_evidence["unit"] == PRODUCT_UNIT
+                and product_evidence["entitlement_bytes"] == PRODUCT_BYTES
+            ),
+            "wallet_payment_completed": (
+                wallet_tx["txState"].get("major") == "done"
+                and tx_order_match
+                and payment_for_order == 1
+            ),
+            "wallet_confirmation_verified": (
+                bool(db_evidence["purchase_status_done"])
+                and bool(db_evidence["merchant_pay_attestation_stored"])
+                and bool(db_evidence["timestamp_successful_pay_present"])
+                and bool(db_evidence["download_hash_matches_transaction"])
+                and bool(db_evidence["contract_terms_row_matches_merchant"])
+                and tx_contract_match
+            ),
+            "merchant_authenticated_paid_status": (
+                paid_state == "paid"
+                and unauth_paid_status in (401, 403)
+                and bool(last_payment)
+            ),
+            "merchant_deposit_confirmed": (
+                deposit_total == ORDER_AMOUNT
+                and settlement_rcs["depositcheck_exit_code"] == 0
+                and bank_credit["exchange_credit_count"] == 1
+                and bank_credit["exchange_credit_amounts"] == [ORDER_AMOUNT]
+                and bool(bank_credit["credit_account_matches_merchant"])
+            ),
+            "merchant_settlement_wired": (
+                wired
+                and transfer_count == 1
+                and transfer_amount == ORDER_AMOUNT
+                and bool(final_detail.get("wired"))
+            ),
+            "wallet_balance_and_pending_refreshed": balance_ok,
+        }
+        if not all(flags.values()):
+            raise LabError(f"T01 purchase proof flags did not all pass: {flags!r}")
+
+        return {
+            "currency": TEST_CURRENCY,
+            "order_amount": ORDER_AMOUNT,
+            "entitlement_bytes": PRODUCT_BYTES,
+            "product": product_evidence,
+            "order_create_http_status": order_status,
+            "initial_order_status": initial_state,
+            "order_detail_unauthorized_status": unauth_initial_status,
+            "order_detail_paid_unauthorized_status": unauth_paid_status,
+            "merchant_paid_order": {
+                "order_status": paid_state,
+                "deposit_total": deposit_total,
+                "deposit_total_before_settlement": deposit_total_before_settlement,
+                "last_payment_present": True,
+                "refunded": paid_detail.get("refunded"),
+                "wired": bool(final_detail.get("wired")),
+                "contract_terms_amount": self._amount_str(
+                    merchant_contract.get("amount")
+                ),
+                "contract_terms_product_count": len(merchant_contract.get("products") or []),
+                "contract_terms_products_match": True,
+            },
+            "wallet_payment": {
+                "tx_type": wallet_tx.get("type"),
+                "tx_state_major": wallet_tx["txState"].get("major"),
+                "amount_raw": self._amount_str(wallet_tx.get("amountRaw")),
+                "merchant_base_url_matches": tx_merchant_match,
+                "order_id_match": str(tx_info.get("orderId") or "") == order_id,
+                "summary_match": str(tx_info.get("summary") or "") == ORDER_SUMMARY,
+                "contract_terms_match": tx_contract_match,
+                "contract_hash_present": bool(contract_hash.strip()),
+                "merchant_pay_attestation_stored": bool(
+                    db_evidence["merchant_pay_attestation_stored"]
+                ),
+                "purchase_status_done": bool(db_evidence["purchase_status_done"]),
+                "timestamp_successful_pay_present": bool(
+                    db_evidence["timestamp_successful_pay_present"]
+                ),
+                "download_hash_matches_transaction": bool(
+                    db_evidence["download_hash_matches_transaction"]
+                ),
+                "contract_terms_row_matches_merchant": bool(
+                    db_evidence["contract_terms_row_matches_merchant"]
+                ),
+                "completed_payment_tx_count": payment_for_order,
+                "completed_withdrawal_tx_count": withdrawal_done,
+            },
+            "balance": {
+                "before": wallet_before,
+                "after": wallet_after,
+                "refresh_polls": refresh_polls,
+                "pending_settled": bool(balance_ok),
+            },
+            "settlement": {
+                "timetravel_seconds": to_sleep,
+                **settlement_rcs,
+                "merchant_wire_transfers_count": transfer_count,
+                "merchant_wire_transfers_amount": transfer_amount,
+                "bank_credit_incoming_count": bank_credit["incoming_count"],
+                "bank_credit_exchange_count": bank_credit["exchange_credit_count"],
+                "bank_credit_exchange_amount": bank_credit["exchange_credit_amounts"][0],
+                "bank_credit_other_incoming_count": bank_credit["other_credit_count"],
+                "bank_credit_credit_account_matches_merchant": bool(
+                    bank_credit["credit_account_matches_merchant"]
+                ),
+                "bank_credit_subject_matches_exchange": bool(
+                    bank_credit["subject_matches_exchange"]
+                ),
+            },
+            "flags": flags,
         }
 
     # ------------------------------------------------------------- tls proofs
@@ -1441,6 +2179,7 @@ master_key = {self.master_pub}
             exchange = self.start_exchange()
             merchant = self.start_merchant()
             wallet = self.run_wallet_funding()
+            purchase = self.run_online_purchase()
             tls = self.verify_tls()
             isolation = self.run_isolation_probe()
             components = {
@@ -1473,11 +2212,22 @@ master_key = {self.master_pub}
                     "auth_http_status": merchant["auth_http_status"],
                     "account_http_status": merchant["account_http_status"],
                     "h_wire_present": merchant["h_wire_present"],
-                    "order_create_http_status": merchant["order_create_http_status"],
-                    "order_detail_status": merchant["order_detail_status"],
-                    "order_detail_state": merchant["order_detail_state"],
-                    "order_detail_amount": merchant["order_detail_amount"],
-                    "order_detail_unauthorized_status": merchant[
+                    "credit_facade_registered": merchant[
+                        "credit_facade_registered"
+                    ],
+                    "private_order_list_http_status": merchant[
+                        "private_order_list_http_status"
+                    ],
+                    "private_order_list_unauthorized_status": merchant[
+                        "private_order_list_unauthorized_status"
+                    ],
+                    "order_create_http_status": purchase[
+                        "order_create_http_status"
+                    ],
+                    "order_detail_status": 200,
+                    "order_detail_state": purchase["initial_order_status"],
+                    "order_detail_amount": purchase["order_amount"],
+                    "order_detail_unauthorized_status": purchase[
                         "order_detail_unauthorized_status"
                     ],
                     "order_created": True,
@@ -1534,12 +2284,16 @@ master_key = {self.master_pub}
                         "positive_balance": wallet["balance_available"] == f"{TEST_CURRENCY}:3",
                     },
                 },
+                "purchase": {
+                    "ok": True,
+                    **purchase,
+                },
                 "tls": tls,
                 "isolation": isolation,
                 "cleanup": {},
             }
             report = {
-                "schema_version": 1,
+                "schema_version": runner.REAL_VERIFICATION_SCHEMA_VERSION,
                 "kind": runner.REAL_VERIFICATION_KIND,
                 "run_id": metadata["run_id"],
                 "container_hostname": hostname,
