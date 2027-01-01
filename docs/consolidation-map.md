@@ -74,6 +74,12 @@ Updated 2026-10-13. Statuses are facts about trackers, not aspirations.
 | 17 | Fail-closed outcomes for required tests (skip ≠ PASS, venue rule) | PRTA [#227](https://github.com/OpenTollGate/physical-router-test-automation/pull/227) | PRTA | **merged**; required-set curation is incremental |
 | 18 | Alpha-rig quick-test entry point (one-command cycle: feed artifact → setup → e2e suite, timed) + pytest rail | PRTA [#274](https://github.com/OpenTollGate/physical-router-test-automation/pull/274) + [#275](https://github.com/OpenTollGate/physical-router-test-automation/pull/275) | PRTA | **merged**; A/B cycles PASS (≈130 s full / 64 s steady), review-hardened, payment E2E over flat L2 proven |
 
+Owner payout setup acceptance (2026-12-29): backend #1349 / portal #112 /
+installer #182 now have proposed read-only API privacy/persisted-state checks
+and forced admin-gate checks in the existing runners. See
+[fixture and evidence requirements](owner-payout-acceptance.md).
+Offline controls only; router/artifact/reboot/manual acceptance **NOT VERIFIED**.
+
 ## Milestones ahead (smallest effective first)
 
 1. **Enforce behavior at publication** — implemented as module
