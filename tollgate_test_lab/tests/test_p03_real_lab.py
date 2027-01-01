@@ -42,9 +42,13 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
     assert purchase["wallet_payment"]["merchant_pay_attestation_stored"] is True
     assert purchase["wallet_payment"]["contract_terms_match"] is True
     assert purchase["balance"]["before"]["available"] == "TESTKUDOS:3"
+    assert purchase["restricted"] is True
+    assert purchase["restriction_context"]["exchange_denied_before_and_through_checkout"] is True
+    assert purchase["refresh_observation"]["exchange_denied_during_checkout"] is True
+    assert purchase["refresh_observation"]["exchange_unreachable_if_refresh_attempted"] is True
+    assert purchase["refresh_observation"]["checkout_proven_independently_of_refresh"] is True
+    assert purchase["refresh_observation"]["denied_refresh_not_conflated_with_checkout_failure"] is True
     assert purchase["balance"]["after"]["available"] == "TESTKUDOS:2"
-    assert purchase["balance"]["after"]["pending_incoming"] == "TESTKUDOS:0"
-    assert purchase["balance"]["after"]["pending_outgoing"] == "TESTKUDOS:0"
     assert purchase["settlement"]["merchant_wire_transfers_count"] == 1
     assert purchase["settlement"]["merchant_wire_transfers_amount"] == "TESTKUDOS:1"
     assert purchase["settlement"]["bank_credit_exchange_count"] == 1
@@ -52,7 +56,15 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
     assert purchase["settlement"]["bank_credit_subject_matches_exchange"] is True
     assert purchase["settlement"]["bank_credit_credit_account_matches_merchant"] is True
     assert purchase["settlement"]["bank_credit_incoming_count"] >= 1
-    assert all(purchase["flags"].values())
+    for flag in runner.REAL_REQUIRED_PURCHASE_FLAGS:
+        assert purchase["flags"][flag] is True, flag
+    restriction = components["restriction"]
+    for flag in runner.REAL_REQUIRED_RESTRICTION_FLAGS:
+        assert restriction["flags"][flag] is True, flag
+    assert restriction["post_purchase_check"]["rules_persisted"] is True
+    assert restriction["post_purchase_check"]["probe"]["status"] == "blocked"
+    assert restriction["buyer_identity_status"]["cap_eff"] == "0000000000000000"
+    assert restriction["wallet_process_identity"]["effective_uid"] == runner.T02_BUYER_UID
     assert components["exchange"]["keys"]["denomination_count"] > 0
     assert components["tls"]["distinct_sni_leaf_certificates"] is True
     assert components["isolation"]["flags"]["probes_while_services_running"] is True

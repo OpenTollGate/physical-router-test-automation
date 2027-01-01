@@ -49,14 +49,26 @@ DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_TIMEOUT_SECONDS = 3600.0
 REAL_VERIFICATION_FILENAME = "verification.json"
 REAL_VERIFICATION_KIND = "isoc_taler_real_lab_verification"
-REAL_VERIFICATION_SCHEMA_VERSION = 2
-REAL_RUN_RECORD_SCHEMA_VERSION = 2
+REAL_VERIFICATION_SCHEMA_VERSION = 3
+REAL_RUN_RECORD_SCHEMA_VERSION = 3
+REAL_CASE_ID = "T02"
+REAL_PARENT_CONTROL = "T01"
+T02_BUYER_UID = 2001
+T02_SELLER_UID = 2002
+T02_HOST_IPS = {
+    "bank.taler.test": "127.0.0.11",
+    "exchange.taler.test": "127.0.0.12",
+    "merchant.taler.test": "127.0.0.13",
+}
+T02_BUYER_ALLOWED_IP = T02_HOST_IPS["merchant.taler.test"]
+CONTAINER_ALLOWED_CAP_ADD = ("CAP_NET_ADMIN",)
 REAL_REQUIRED_COMPONENTS = (
     "wallet",
     "merchant",
     "exchange",
     "funding",
     "purchase",
+    "restriction",
     "tls",
     "isolation",
     "cleanup",
@@ -84,6 +96,7 @@ REAL_REQUIRED_VERSIONS = (
     "taler-merchant",
     "libeufin-bank",
     "taler-wallet-cli",
+    "nftables",
 )
 REAL_REQUIRED_FUNDING_FLAGS = (
     "test_currency_only",
@@ -98,13 +111,56 @@ REAL_REQUIRED_PURCHASE_FLAGS = (
     "merchant_authenticated_paid_status",
     "merchant_deposit_confirmed",
     "merchant_settlement_wired",
-    "wallet_balance_and_pending_refreshed",
+    "restricted_checkout_while_exchange_denied",
+)
+REAL_REQUIRED_RESTRICTION_FLAGS = (
+    "buyer_identity_nonprivileged",
+    "wallet_process_runs_as_buyer_uid",
+    "prefund_completed_before_restriction",
+    "buyer_pre_restriction_exchange_allowed",
+    "firewall_uid_rules_present",
+    "buyer_exchange_ipv4_denied",
+    "buyer_exchange_ipv6_denied",
+    "buyer_bank_denied",
+    "buyer_alternate_paths_denied",
+    "buyer_proxy_env_scrubbed",
+    "buyer_proxy_bypass_denied",
+    "buyer_merchant_tls_allowed",
+    "buyer_local_resolution_only",
+    "seller_exchange_ipv4_allowed",
+    "seller_exchange_ipv6_allowed",
+    "seller_probes_do_not_hit_buyer_counters",
+    "firewall_counters_show_buyer_drops",
+    "server_side_buyer_merchant_observed",
+    "server_side_buyer_exchange_not_observed",
+    "server_side_seller_exchange_observed",
+    "restriction_persisted_after_checkout_and_settlement",
+    "buyer_post_purchase_exchange_denied",
+)
+REAL_REQUIRED_BUYER_DENIED_PROBES = (
+    "exchange_https_ipv4",
+    "exchange_https_ipv6",
+    "bank_https_ipv4",
+    "bank_https_ipv6",
+    "alternate_loopback_8443",
+    "exchange_backend_8081",
+    "bank_backend_8080",
+    "merchant_backend_8083",
+    "postgres_5432",
+    "dns_loopback_53",
+    "proxy_env_switch_exchange",
+    "proxy_via_merchant_exchange",
+)
+REAL_REQUIRED_SELLER_ALLOWED_PROBES = (
+    "seller_exchange_https_ipv4",
+    "seller_exchange_https_ipv6",
 )
 REAL_REQUIRED_CLEANUP_FLAGS = (
     "services_stopped",
     "ports_closed",
     "postgres_stopped",
     "temp_removed",
+    "firewall_table_removed",
 )
 EXTERNAL_PROBE_TARGETS = (
     ("external", "1.1.1.1", 443),
@@ -738,6 +794,8 @@ def build_docker_create_args(
         container_name,
         "--network",
         "none",
+        "--cap-add",
+        "NET_ADMIN",
         "--restart",
         "no",
         "--label",
@@ -829,8 +887,24 @@ def validate_container_inspect(
         fail(f"HostConfig.UsernsMode is not private: {host_config.get('UsernsMode')!r}")
     if host_config.get("Devices") not in (None, []):
         fail("container has host devices attached")
-    if host_config.get("CapAdd") not in (None, []):
-        fail("container adds capabilities")
+    cap_add = host_config.get("CapAdd")
+    if cap_add is None:
+        cap_add = []
+    if not isinstance(cap_add, list):
+        fail("HostConfig.CapAdd is not a list")
+    normalized_cap_add = []
+    for item in cap_add:
+        text = str(item).strip().upper()
+        if not text.startswith("CAP_"):
+            text = f"CAP_{text}"
+        normalized_cap_add.append(text)
+    normalized_cap_add = sorted(normalized_cap_add)
+    if normalized_cap_add != sorted(CONTAINER_ALLOWED_CAP_ADD):
+        fail(
+            "container capabilities must be exactly one NET_ADMIN "
+            f"({list(CONTAINER_ALLOWED_CAP_ADD)}) for the T02 per-actor firewall, "
+            f"got {normalized_cap_add!r}"
+        )
     security_opt = host_config.get("SecurityOpt") or []
     if any(
         str(item) in {"seccomp=unconfined", "apparmor=unconfined", "label=disable"}
@@ -918,6 +992,7 @@ def validate_container_inspect(
         "mounts": sorted(seen_destinations),
         "extra_hosts": sorted(str(item) for item in actual_hosts),
         "env_keys": sorted(actual_env),
+        "cap_add": normalized_cap_add,
         "image_ref": image_ref,
         "image_id": image_id,
     }
@@ -974,9 +1049,13 @@ def validate_verification_report(
     ):
         fail(
             "schema_version must be integer "
-            f"{REAL_VERIFICATION_SCHEMA_VERSION} (stack-only schema 1 is not "
-            "a T01 purchase verification)"
+            f"{REAL_VERIFICATION_SCHEMA_VERSION} (schemas 1/2 are not a T02 "
+            "restricted-purchase verification)"
         )
+    if report.get("case") != REAL_CASE_ID:
+        fail("case must be T02")
+    if report.get("comparison_control") != REAL_PARENT_CONTROL:
+        fail("comparison_control must be T01")
     if report.get("kind") != REAL_VERIFICATION_KIND:
         fail("kind mismatch")
     if report.get("run_id") != run_id:
@@ -1015,6 +1094,7 @@ def validate_verification_report(
     require_flags("isolation", REAL_REQUIRED_ISOLATION_FLAGS)
     require_flags("funding", REAL_REQUIRED_FUNDING_FLAGS)
     require_flags("purchase", REAL_REQUIRED_PURCHASE_FLAGS)
+    require_flags("restriction", REAL_REQUIRED_RESTRICTION_FLAGS)
     require_flags("cleanup", REAL_REQUIRED_CLEANUP_FLAGS)
 
     funding = _as_dict(components.get("funding"))
@@ -1062,12 +1142,195 @@ def validate_verification_report(
         or before.get("pending_outgoing") != "TESTKUDOS:0"
     ):
         fail("purchase pre-balance evidence is not the expected prefunded balance")
-    if (
-        after.get("available") != "TESTKUDOS:2"
-        or after.get("pending_incoming") != "TESTKUDOS:0"
-        or after.get("pending_outgoing") != "TESTKUDOS:0"
+    if after.get("available") != "TESTKUDOS:2":
+        fail("purchase post-checkout available balance is not TESTKUDOS:2")
+    for key in ("pending_incoming", "pending_outgoing"):
+        value = after.get(key)
+        if not isinstance(value, str) or not value.startswith("TESTKUDOS:"):
+            fail(f"purchase post-checkout {key} evidence is missing")
+    if purchase.get("restricted") is not True:
+        fail("purchase evidence is not marked as a restricted purchase")
+    restriction_context = _as_dict(purchase.get("restriction_context"))
+    for key in (
+        "buyer_identity_nonprivileged",
+        "wallet_process_runs_as_buyer_uid",
+        "buyer_exchange_ipv4_denied",
+        "buyer_exchange_ipv6_denied",
+        "buyer_merchant_tls_allowed",
+        "buyer_local_resolution_only",
+        "firewall_counters_show_buyer_drops",
+        "exchange_denied_before_and_through_checkout",
     ):
-        fail("purchase post-balance/pending evidence is not refreshed")
+        if restriction_context.get(key) is not True:
+            fail(f"purchase restriction_context flag {key} is not true")
+    refresh = _as_dict(purchase.get("refresh_observation"))
+    if refresh.get("exchange_denied_during_checkout") is not True:
+        fail("purchase refresh evidence does not show exchange denied during checkout")
+    if refresh.get("exchange_unreachable_if_refresh_attempted") is not True:
+        fail("purchase refresh evidence does not cover a blocked refresh attempt")
+    if refresh.get("checkout_proven_independently_of_refresh") is not True:
+        fail("purchase checkout is not proven independently of refresh")
+    if refresh.get("denied_refresh_not_conflated_with_checkout_failure") is not True:
+        fail("purchase does not separate denied refresh from checkout outcome")
+    if not isinstance(refresh.get("refresh_transaction_count"), int):
+        fail("purchase refresh transaction count is missing")
+    for key in ("refresh_attempted", "refresh_or_change_pending"):
+        if not isinstance(refresh.get(key), bool):
+            fail(f"purchase refresh field {key} is missing")
+    if _as_dict(refresh.get("balance_after_checkout")) != after:
+        fail("purchase refresh balance observation does not match post-checkout balance")
+
+    restriction = _as_dict(components.get("restriction"))
+    if restriction.get("buyer_uid") != T02_BUYER_UID:
+        fail("restriction buyer_uid is not the dedicated unprivileged buyer UID")
+    if restriction.get("seller_uid") != T02_SELLER_UID:
+        fail("restriction seller_uid is not the seller probe UID")
+    wallet_identity = _as_dict(restriction.get("wallet_process_identity"))
+    if (
+        wallet_identity.get("real_uid") != T02_BUYER_UID
+        or wallet_identity.get("effective_uid") != T02_BUYER_UID
+        or wallet_identity.get("cap_eff") != "0000000000000000"
+        or wallet_identity.get("no_new_privs") != 1
+        or wallet_identity.get("wallet_db_owner_uid") != T02_BUYER_UID
+        or wallet_identity.get("wallet_socket_owner_uid") != T02_BUYER_UID
+    ):
+        fail("wallet process is not proven to run as the restricted buyer UID")
+    buyer_status = _as_dict(restriction.get("buyer_identity_status"))
+    if (
+        buyer_status.get("real_uid") != T02_BUYER_UID
+        or buyer_status.get("effective_uid") != T02_BUYER_UID
+        or buyer_status.get("real_gid") != T02_BUYER_UID
+        or buyer_status.get("effective_gid") != T02_BUYER_UID
+        or buyer_status.get("groups") != []
+        or buyer_status.get("cap_eff") != "0000000000000000"
+        or buyer_status.get("cap_prm") != "0000000000000000"
+        or buyer_status.get("cap_inh") != "0000000000000000"
+        or buyer_status.get("no_new_privs") != 1
+    ):
+        fail("buyer probe process identity is not the unprivileged buyer UID")
+    if restriction.get("proxy_env_keys") != []:
+        fail("buyer proxy environment was not scrubbed")
+    if restriction.get("hosts_write_denied") is not True:
+        fail("buyer could write /etc/hosts")
+    if restriction.get("hosts_mapping") != T02_HOST_IPS:
+        fail("local /etc/hosts mapping is not the expected loopback topology")
+    if restriction.get("resolv_conf_nameservers") != []:
+        fail("container resolver is not local-only")
+    if restriction.get("buyer_getaddrinfo") != {
+        host: [ip] for host, ip in T02_HOST_IPS.items()
+    }:
+        fail("buyer hostname resolution is not the expected local-only mapping")
+    if restriction.get("pre_restriction_exchange_allowed") is not True:
+        fail("pre-restriction exchange positive control did not pass")
+    buyer_probes = restriction.get("buyer_probes")
+    if not isinstance(buyer_probes, list):
+        fail("buyer restriction probes are missing")
+    buyer_probe_map = {
+        str(item.get("name")): item for item in buyer_probes if isinstance(item, dict)
+    }
+    for name in REAL_REQUIRED_BUYER_DENIED_PROBES:
+        probe = _as_dict(buyer_probe_map.get(name))
+        if probe.get("expected") != "denied":
+            fail(f"buyer forbidden probe {name} lacks denied expectation")
+        if probe.get("exchange_config_reached") is True:
+            fail(f"buyer forbidden probe {name} reached the exchange")
+        if name == "proxy_via_merchant_exchange":
+            if (
+                probe.get("status") not in {"blocked", "failed", "refused"}
+                or probe.get("http_status") == 200
+                or probe.get("exchange_config_reached") is not False
+            ):
+                fail("buyer proxy bypass through merchant did not fail closed")
+        elif (
+            probe.get("status") != "blocked"
+            or probe.get("result_class") not in {"timeout", "network_denied"}
+        ):
+            fail(f"buyer forbidden probe {name} was not blocked at the network layer")
+    merchant_probe = _as_dict(buyer_probe_map.get("merchant_https_ipv4"))
+    if (
+        merchant_probe.get("expected") != "allowed"
+        or merchant_probe.get("status") != "allowed"
+        or merchant_probe.get("tls_verified") is not True
+        or merchant_probe.get("tls_verified_without_insecure_flags") is not True
+        or merchant_probe.get("http_status") != 200
+        or merchant_probe.get("response_json_currency") != "TESTKUDOS"
+        or merchant_probe.get("address") != T02_BUYER_ALLOWED_IP
+        or T02_BUYER_ALLOWED_IP
+        not in (merchant_probe.get("resolved_addresses") or [])
+    ):
+        fail("buyer merchant-only HTTPS positive probe did not pass with valid TLS")
+    pre_probe = _as_dict(restriction.get("pre_restriction_probe"))
+    if (
+        pre_probe.get("status") != "allowed"
+        or pre_probe.get("tls_verified") is not True
+        or pre_probe.get("http_status") != 200
+    ):
+        fail("pre-restriction buyer exchange positive control is missing")
+    seller_probes = restriction.get("seller_probes")
+    if not isinstance(seller_probes, list):
+        fail("seller restriction probes are missing")
+    seller_probe_map = {
+        str(item.get("name")): item for item in seller_probes if isinstance(item, dict)
+    }
+    for name in REAL_REQUIRED_SELLER_ALLOWED_PROBES:
+        probe = _as_dict(seller_probe_map.get(name))
+        if (
+            probe.get("expected") != "allowed"
+            or probe.get("status") != "allowed"
+            or probe.get("tls_verified") is not True
+            or probe.get("http_status") != 200
+            or probe.get("response_json_currency") != "TESTKUDOS"
+        ):
+            fail(f"seller positive probe {name} did not prove exchange reachability")
+    seller_status = _as_dict(restriction.get("seller_identity_status"))
+    if (
+        seller_status.get("real_uid") != T02_SELLER_UID
+        or seller_status.get("effective_uid") != T02_SELLER_UID
+        or seller_status.get("real_gid") != T02_SELLER_UID
+        or seller_status.get("effective_gid") != T02_SELLER_UID
+        or seller_status.get("groups") != []
+        or seller_status.get("cap_eff") != "0000000000000000"
+        or seller_status.get("cap_prm") != "0000000000000000"
+        or seller_status.get("cap_inh") != "0000000000000000"
+        or seller_status.get("no_new_privs") != 1
+    ):
+        fail("seller probe process identity is not the unprivileged seller UID")
+    nft_rules = str(restriction.get("nft_rules") or "")
+    for fragment in (
+        f"skuid {T02_BUYER_UID}",
+        f"ip daddr {T02_BUYER_ALLOWED_IP} tcp dport 8443",
+        "accept",
+        "drop",
+    ):
+        if fragment not in nft_rules:
+            fail(f"nft restriction evidence is missing rule fragment {fragment!r}")
+    counters = _as_dict(restriction.get("counters"))
+    buyer_delta = _as_dict(counters.get("buyer_phase"))
+    seller_delta = _as_dict(counters.get("seller_phase"))
+    if (
+        not isinstance(buyer_delta.get("drop_packets_delta"), int)
+        or buyer_delta.get("drop_packets_delta", 0) < 1
+        or buyer_delta.get("allow_packets_delta", 0) < 1
+    ):
+        fail("nft buyer-phase counters do not show buyer drops and merchant allow")
+    if (
+        seller_delta.get("drop_packets_delta") != 0
+        or seller_delta.get("allow_packets_delta") != 0
+    ):
+        fail("seller probes changed the UID-scoped buyer counters")
+    post_check = _as_dict(restriction.get("post_purchase_check"))
+    post_probe = _as_dict(post_check.get("probe"))
+    post_delta = _as_dict(post_check.get("counter_delta"))
+    post_rules = str(post_check.get("nft_rules") or "")
+    if (
+        post_check.get("rules_persisted") is not True
+        or f"skuid {T02_BUYER_UID}" not in post_rules
+        or "drop" not in post_rules
+        or post_probe.get("status") != "blocked"
+        or not isinstance(post_delta.get("drop_packets_delta"), int)
+        or post_delta.get("drop_packets_delta", 0) < 1
+    ):
+        fail("restriction persistence after checkout/settlement is not proven")
     settlement = _as_dict(purchase.get("settlement"))
     for key in (
         "aggregator_exit_code",
@@ -1106,6 +1369,9 @@ def validate_verification_report(
         fail("isolation probes did not include discovered host/management targets")
     if "external" not in categories:
         fail("isolation probes did not include external targets")
+    cleanup = _as_dict(components.get("cleanup"))
+    if cleanup.get("firewall_table_removed") is not True:
+        fail("cleanup did not prove per-actor firewall table removal")
 
 
 def probe_docker_isolation(image: str, timeout: float) -> None:

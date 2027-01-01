@@ -52,3 +52,10 @@ RUN apt-get update \
       libtalerexchange-dev=1.6.16-0+trixie \
  && rm -rf /var/lib/apt/lists/* \
  && taler-fakebank-run --version
+
+# T02 per-actor in-container firewall: nftables is pinned from trixie.
+RUN apt-get update \
+ && apt-get install --no-install-recommends -y \
+      nftables=1.1.3-1 \
+ && rm -rf /var/lib/apt/lists/* \
+ && nft --version

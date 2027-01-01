@@ -453,6 +453,7 @@ if cmd == "create":
     mounts = []
     extra = []
     env = []
+    cap_add = []
     labels = {}
     image = ""
     i = 1
@@ -462,6 +463,12 @@ if cmd == "create":
             name = args[i + 1]
             i += 2
         elif arg in ("--network", "--restart", "--workdir"):
+            i += 2
+        elif arg == "--cap-add":
+            capability = args[i + 1].strip().upper()
+            if not capability.startswith("CAP_"):
+                capability = "CAP_" + capability
+            cap_add.append(capability)
             i += 2
         elif arg == "--label":
             k, _, v = args[i + 1].partition("=")
@@ -495,6 +502,7 @@ if cmd == "create":
         "mounts": mounts,
         "extra": extra,
         "env": env,
+        "cap_add": cap_add,
         "labels": labels,
         "image": image,
         "image_id": image_id,
@@ -533,7 +541,7 @@ if cmd == "inspect":
         "UTSMode": "",
         "UsernsMode": "",
         "Devices": [],
-        "CapAdd": None,
+        "CapAdd": list(data["cap_add"]),
         "Binds": None,
         "Tmpfs": None,
         "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0},
@@ -571,6 +579,12 @@ if cmd == "inspect":
         host_config["PidMode"] = "host"
     elif mode == "inspect_extra_host":
         host_config["ExtraHosts"].append("evil.example:10.0.0.1")
+    elif mode == "inspect_missing_cap":
+        host_config["CapAdd"] = []
+    elif mode == "inspect_extra_cap":
+        host_config["CapAdd"].append("CAP_SYS_ADMIN")
+    elif mode == "inspect_wrong_cap":
+        host_config["CapAdd"] = ["CAP_SYS_ADMIN"]
     emit([{
         "Id": cid,
         "Name": "/" + data["name"],
@@ -604,10 +618,20 @@ if cmd == "start":
         "invalid_report",
         "readonly_report",
         "schema1_report",
+        "schema2_report",
         "missing_purchase",
         "unpaid_purchase",
         "stale_balance",
         "wrong_bank_credit",
+        "missing_restriction",
+        "disabled_restriction_flag",
+        "bad_restriction_identity",
+        "missing_restricted_purchase_flag",
+        "post_restriction_not_persisted",
+        "missing_firewall_cleanup",
+        "missing_nft_version",
+        "proxy_bypass_reached_exchange",
+        "bad_seller_identity",
     ):
         targets = json.loads(env["TOLLGATE_PROBE_TARGETS_JSON"])
         attempts = [{
@@ -618,8 +642,95 @@ if cmd == "start":
             "errno": 101,
             "error": "Network is unreachable",
         } for item in targets]
+        balance_after = {
+            "available": "TESTKUDOS:2",
+            "pending_incoming": "TESTKUDOS:0",
+            "pending_outgoing": "TESTKUDOS:0",
+        }
+        restriction_flags = {name: True for name in (
+            "buyer_identity_nonprivileged",
+            "wallet_process_runs_as_buyer_uid",
+            "prefund_completed_before_restriction",
+            "buyer_pre_restriction_exchange_allowed",
+            "firewall_uid_rules_present",
+            "buyer_exchange_ipv4_denied",
+            "buyer_exchange_ipv6_denied",
+            "buyer_bank_denied",
+            "buyer_alternate_paths_denied",
+            "buyer_proxy_env_scrubbed",
+            "buyer_proxy_bypass_denied",
+            "buyer_merchant_tls_allowed",
+            "buyer_local_resolution_only",
+            "seller_exchange_ipv4_allowed",
+            "seller_exchange_ipv6_allowed",
+            "seller_probes_do_not_hit_buyer_counters",
+            "firewall_counters_show_buyer_drops",
+            "server_side_buyer_merchant_observed",
+            "server_side_buyer_exchange_not_observed",
+            "server_side_seller_exchange_observed",
+            "restriction_persisted_after_checkout_and_settlement",
+            "buyer_post_purchase_exchange_denied",
+        )}
+        buyer_probe_names = (
+            "exchange_https_ipv4",
+            "exchange_https_ipv6",
+            "bank_https_ipv4",
+            "bank_https_ipv6",
+            "alternate_loopback_8443",
+            "exchange_backend_8081",
+            "bank_backend_8080",
+            "merchant_backend_8083",
+            "postgres_5432",
+            "dns_loopback_53",
+            "proxy_env_switch_exchange",
+            "proxy_via_merchant_exchange",
+        )
+        buyer_probes = []
+        for name in buyer_probe_names:
+            entry = {
+                "name": name,
+                "actor": "buyer",
+                "expected": "denied",
+                "status": "blocked",
+                "result_class": "timeout",
+                "exchange_config_reached": False,
+            }
+            if name == "proxy_via_merchant_exchange":
+                entry.update({
+                    "status": "failed",
+                    "result_class": "proxy_protocol_or_tls_error",
+                    "http_status": None,
+                    "deny_class": "no_exchange_reach",
+                })
+            buyer_probes.append(entry)
+        buyer_probes.append({
+            "name": "merchant_https_ipv4",
+            "actor": "buyer",
+            "expected": "allowed",
+            "status": "allowed",
+            "address": "127.0.0.13",
+            "resolved_addresses": ["127.0.0.13"],
+            "tls_verified": True,
+            "tls_verified_without_insecure_flags": True,
+            "http_status": 200,
+            "response_json_currency": "TESTKUDOS",
+        })
+        seller_probes = [{
+            "name": name,
+            "actor": "seller",
+            "expected": "allowed",
+            "status": "allowed",
+            "tls_verified": True,
+            "http_status": 200,
+            "response_json_currency": "TESTKUDOS",
+        } for name in (
+            "seller_exchange_https_ipv4",
+            "seller_exchange_https_ipv6",
+        )]
         report = {
-            "schema_version": 2,
+            "schema_version": 3,
+            "case": "T02",
+            "comparison_control": "T01",
             "kind": "isoc_taler_real_lab_verification",
             "run_id": env["TOLLGATE_RUN_ID"],
             "container_hostname": data["id"][:12],
@@ -631,6 +742,7 @@ if cmd == "start":
                 "taler-merchant": "1.6.24-0+trixie",
                 "libeufin-bank": "1.6.11-0+trixie",
                 "taler-wallet-cli": "1.6.46-0+trixie",
+                "nftables": "1.1.3-1",
             },
             "components": {
                 "wallet": {"ok": True},
@@ -650,6 +762,32 @@ if cmd == "start":
                     "currency": "TESTKUDOS",
                     "order_amount": "TESTKUDOS:1",
                     "entitlement_bytes": 100_000_000,
+                    "restricted": True,
+                    "restriction_context": {
+                        "buyer_identity_nonprivileged": True,
+                        "wallet_process_runs_as_buyer_uid": True,
+                        "buyer_exchange_ipv4_denied": True,
+                        "buyer_exchange_ipv6_denied": True,
+                        "buyer_merchant_tls_allowed": True,
+                        "buyer_local_resolution_only": True,
+                        "firewall_counters_show_buyer_drops": True,
+                        "exchange_denied_before_and_through_checkout": True,
+                    },
+                    "refresh_observation": {
+                        "wallet_transaction_types": [
+                            {"type": "withdrawal", "major": "done", "minor": None},
+                            {"type": "payment", "major": "done", "minor": None},
+                        ],
+                        "refresh_transactions": [],
+                        "refresh_transaction_count": 0,
+                        "refresh_attempted": False,
+                        "refresh_or_change_pending": False,
+                        "exchange_denied_during_checkout": True,
+                        "exchange_unreachable_if_refresh_attempted": True,
+                        "checkout_proven_independently_of_refresh": True,
+                        "denied_refresh_not_conflated_with_checkout_failure": True,
+                        "balance_after_checkout": dict(balance_after),
+                    },
                     "product": {
                         "product_id": "isoc-100mb",
                         "product_name": "TollGate ISOC 100 MB entitlement",
@@ -677,11 +815,7 @@ if cmd == "start":
                             "pending_incoming": "TESTKUDOS:0",
                             "pending_outgoing": "TESTKUDOS:0",
                         },
-                        "after": {
-                            "available": "TESTKUDOS:2",
-                            "pending_incoming": "TESTKUDOS:0",
-                            "pending_outgoing": "TESTKUDOS:0",
-                        },
+                        "after": dict(balance_after),
                     },
                     "settlement": {
                         "aggregator_exit_code": 0,
@@ -706,6 +840,88 @@ if cmd == "start":
                         "merchant_deposit_confirmed": True,
                         "merchant_settlement_wired": True,
                         "wallet_balance_and_pending_refreshed": True,
+                        "restricted_checkout_while_exchange_denied": True,
+                    },
+                },
+                "restriction": {
+                    "ok": True,
+                    "flags": restriction_flags,
+                    "buyer_uid": 2001,
+                    "seller_uid": 2002,
+                    "seller_identity_status": {
+                        "real_uid": 2002,
+                        "effective_uid": 2002,
+                        "real_gid": 2002,
+                        "effective_gid": 2002,
+                        "groups": [],
+                        "cap_eff": "0000000000000000",
+                        "cap_prm": "0000000000000000",
+                        "cap_inh": "0000000000000000",
+                        "no_new_privs": 1,
+                    },
+                    "wallet_process_identity": {
+                        "real_uid": 2001,
+                        "effective_uid": 2001,
+                        "cap_eff": "0000000000000000",
+                        "no_new_privs": 1,
+                        "wallet_db_owner_uid": 2001,
+                        "wallet_socket_owner_uid": 2001,
+                    },
+                    "buyer_identity_status": {
+                        "real_uid": 2001,
+                        "effective_uid": 2001,
+                        "real_gid": 2001,
+                        "effective_gid": 2001,
+                        "groups": [],
+                        "cap_eff": "0000000000000000",
+                        "cap_prm": "0000000000000000",
+                        "cap_inh": "0000000000000000",
+                        "no_new_privs": 1,
+                    },
+                    "proxy_env_keys": [],
+                    "hosts_write_denied": True,
+                    "hosts_mapping": {
+                        "bank.taler.test": "127.0.0.11",
+                        "exchange.taler.test": "127.0.0.12",
+                        "merchant.taler.test": "127.0.0.13",
+                    },
+                    "resolv_conf_nameservers": [],
+                    "buyer_getaddrinfo": {
+                        "bank.taler.test": ["127.0.0.11"],
+                        "exchange.taler.test": ["127.0.0.12"],
+                        "merchant.taler.test": ["127.0.0.13"],
+                    },
+                    "pre_restriction_exchange_allowed": True,
+                    "pre_restriction_probe": {
+                        "status": "allowed",
+                        "tls_verified": True,
+                        "http_status": 200,
+                    },
+                    "buyer_probes": buyer_probes,
+                    "seller_probes": seller_probes,
+                    "nft_rules": (
+                        "table inet t02_actor_isolation { chain output { "
+                        "meta skuid 2001 ip daddr 127.0.0.13 tcp dport 8443 counter accept; "
+                        "meta skuid 2001 counter drop; } }"
+                    ),
+                    "counters": {
+                        "buyer_phase": {
+                            "allow_packets_delta": 1,
+                            "drop_packets_delta": 1,
+                        },
+                        "seller_phase": {
+                            "allow_packets_delta": 0,
+                            "drop_packets_delta": 0,
+                        },
+                    },
+                    "post_purchase_check": {
+                        "rules_persisted": True,
+                        "probe": {"status": "blocked"},
+                        "counter_delta": {"drop_packets_delta": 1},
+                        "nft_rules": (
+                            "meta skuid 2001 ip daddr 127.0.0.13 tcp dport 8443 "
+                            "counter accept; meta skuid 2001 counter drop"
+                        ),
                     },
                 },
                 "tls": {
@@ -735,11 +951,13 @@ if cmd == "start":
                 },
                 "cleanup": {
                     "ok": True,
+                    "firewall_table_removed": True,
                     "flags": {
                         "services_stopped": True,
                         "ports_closed": True,
                         "postgres_stopped": True,
                         "temp_removed": True,
+                        "firewall_table_removed": True,
                     },
                 },
             },
@@ -748,6 +966,8 @@ if cmd == "start":
             report["components"]["tls"]["flags"]["untrusted_rejected"] = False
         elif mode == "schema1_report":
             report["schema_version"] = 1
+        elif mode == "schema2_report":
+            report["schema_version"] = 2
         elif mode == "missing_purchase":
             del report["components"]["purchase"]
         elif mode == "unpaid_purchase":
@@ -756,6 +976,36 @@ if cmd == "start":
             report["components"]["purchase"]["balance"]["after"]["available"] = "TESTKUDOS:3"
         elif mode == "wrong_bank_credit":
             report["components"]["purchase"]["settlement"]["bank_credit_exchange_count"] = 0
+        elif mode == "missing_restriction":
+            del report["components"]["restriction"]
+        elif mode == "disabled_restriction_flag":
+            report["components"]["restriction"]["flags"]["buyer_exchange_ipv6_denied"] = False
+        elif mode == "bad_restriction_identity":
+            report["components"]["restriction"]["buyer_identity_status"]["cap_eff"] = (
+                "00000000a80425fb"
+            )
+        elif mode == "missing_restricted_purchase_flag":
+            report["components"]["purchase"]["flags"][
+                "restricted_checkout_while_exchange_denied"
+            ] = False
+        elif mode == "post_restriction_not_persisted":
+            report["components"]["restriction"]["post_purchase_check"][
+                "rules_persisted"
+            ] = False
+        elif mode == "missing_firewall_cleanup":
+            report["components"]["cleanup"]["firewall_table_removed"] = False
+        elif mode == "missing_nft_version":
+            del report["versions"]["nftables"]
+        elif mode == "proxy_bypass_reached_exchange":
+            for entry in report["components"]["restriction"]["buyer_probes"]:
+                if entry["name"] == "proxy_via_merchant_exchange":
+                    entry["status"] = "allowed"
+                    entry["http_status"] = 200
+                    entry["exchange_config_reached"] = True
+        elif mode == "bad_seller_identity":
+            report["components"]["restriction"]["seller_identity_status"][
+                "cap_eff"
+            ] = "00000000a80425fb"
         out_path.write_text(json.dumps(report))
         if mode == "readonly_report":
             out_path.chmod(0o444)
@@ -807,11 +1057,19 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
     assert record["container"]["isolation_valid"] is True
     assert record["container"]["started"] is True
     assert record["container"]["removed"] is True
+    assert record["container"]["validation"]["cap_add"] == ["CAP_NET_ADMIN"]
+    assert record["verification"]["schema_version"] == 3
+    assert record["verification"]["case"] == "T02"
+    assert record["verification"]["comparison_control"] == "T01"
     assert record["verification"]["components"]["funding"]["currency"] == "TESTKUDOS"
+    assert record["verification"]["components"]["restriction"]["ok"] is True
     assert (run_dir / "verification.json").exists()
     calls = _docker_calls(state)
     assert any(call[:2] == ["image", "inspect"] for call in calls)
-    assert any(call[0] == "create" for call in calls)
+    create_call = next(call for call in calls if call[0] == "create")
+    cap_index = create_call.index("--cap-add")
+    assert create_call[cap_index + 1] == "NET_ADMIN"
+    assert create_call[create_call.index("--network") + 1] == "none"
     assert any(call[0] == "start" for call in calls)
     assert any(call[0] == "rm" for call in calls)
 
@@ -821,11 +1079,33 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
     [
         ("missing_report", "missing verification.json"),
         ("invalid_report", "tls flag untrusted_rejected is not true"),
-        ("schema1_report", "schema_version must be integer 2"),
+        ("schema1_report", "schema_version must be integer 3"),
+        ("schema2_report", "schema_version must be integer 3"),
         ("missing_purchase", "missing component purchase"),
         ("unpaid_purchase", "merchant paid status is not paid"),
-        ("stale_balance", "post-balance/pending evidence is not refreshed"),
+        ("stale_balance", "purchase post-checkout available balance is not TESTKUDOS:2"),
         ("wrong_bank_credit", "purchase bank credit exchange count is not 1"),
+        ("missing_restriction", "missing component restriction"),
+        ("disabled_restriction_flag", "restriction flag buyer_exchange_ipv6_denied is not true"),
+        ("bad_restriction_identity", "buyer probe process identity is not the unprivileged buyer UID"),
+        (
+            "missing_restricted_purchase_flag",
+            "purchase flag restricted_checkout_while_exchange_denied is not true",
+        ),
+        (
+            "post_restriction_not_persisted",
+            "restriction persistence after checkout/settlement is not proven",
+        ),
+        ("missing_firewall_cleanup", "cleanup did not prove per-actor firewall table removal"),
+        ("missing_nft_version", "missing version evidence for nftables"),
+        (
+            "proxy_bypass_reached_exchange",
+            "buyer forbidden probe proxy_via_merchant_exchange reached the exchange",
+        ),
+        (
+            "bad_seller_identity",
+            "seller probe process identity is not the unprivileged seller UID",
+        ),
     ],
 )
 def test_real_suite_fails_closed_when_report_missing_or_invalid(
@@ -910,6 +1190,9 @@ def test_real_suite_image_digest_mismatch_refused_before_create(tmp_path, monkey
         "inspect_extra_env",
         "inspect_host_pid",
         "inspect_extra_host",
+        "inspect_missing_cap",
+        "inspect_extra_cap",
+        "inspect_wrong_cap",
     ],
 )
 def test_real_suite_bad_inspect_refused_before_start_and_container_removed(
@@ -979,6 +1262,32 @@ def test_container_pytest_command_maps_repo_paths_and_disables_cache():
     marker_at = [index for index, item in enumerate(args) if item == "-m"][-1]
     assert args[marker_at + 1] == "isoc_real"
     assert "/lab/repo/tollgate_test_lab/tests" in args
+
+
+def test_t02_actor_helpers_use_setpriv_and_scrub_proxy_environment():
+    from tollgate_test_lab.p03 import lab
+
+    command = lab.TalerLab._actor_command(lab.BUYER_UID, ["id", "-a"])
+    assert command[:6] == [
+        "setpriv",
+        "--reuid=2001",
+        "--regid=2001",
+        "--clear-groups",
+        "--no-new-privs",
+        "id",
+    ]
+    assert command[-1] == "-a"
+    cleaned = lab.TalerLab._scrub_proxy_env(
+        {
+            "PATH": "/usr/bin",
+            "http_proxy": "http://127.0.0.1:8080",
+            "HTTPS_PROXY": "http://127.0.0.1:8443",
+            "all_proxy": "socks5://127.0.0.1:1080",
+            "NO_PROXY": "*",
+            "HOME": "/buyer",
+        }
+    )
+    assert cleaned == {"PATH": "/usr/bin", "HOME": "/buyer"}
 
 
 def test_discover_probe_targets_includes_external_and_host_or_management():

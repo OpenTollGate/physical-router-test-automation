@@ -37,6 +37,17 @@ from tollgate_test_lab import local_pytest as runner
 BANK_HOST = "bank.taler.test"
 EXCHANGE_HOST = "exchange.taler.test"
 MERCHANT_HOST = "merchant.taler.test"
+BANK_IP = runner.T02_HOST_IPS[BANK_HOST]
+EXCHANGE_IP = runner.T02_HOST_IPS[EXCHANGE_HOST]
+MERCHANT_IP = runner.T02_HOST_IPS[MERCHANT_HOST]
+HOST_IPS = {
+    BANK_HOST: BANK_IP,
+    EXCHANGE_HOST: EXCHANGE_IP,
+    MERCHANT_HOST: MERCHANT_IP,
+}
+BUYER_UID = runner.T02_BUYER_UID
+SELLER_UID = runner.T02_SELLER_UID
+NFT_TABLE = "t02_actor_isolation"
 TLS_PORT = 8443
 BANK_URL = f"https://{BANK_HOST}:{TLS_PORT}/"
 EXCHANGE_URL = f"https://{EXCHANGE_HOST}:{TLS_PORT}/"
@@ -110,6 +121,7 @@ PACKAGE_LIST = (
     "jq",
     "python3",
     "nodejs",
+    "nftables",
 )
 
 
@@ -153,14 +165,22 @@ class TalerLab:
         self.cleaned_up = False
         self.cleanup_flags: dict[str, object] = {}
         self.failure_text = ""
-        self.wallet_db = self.root / "wallet.sqlite3"
-        self.wallet_sock = self.root / "wallet.sock"
+        self.buyer_home = self.root / "buyer"
+        self.seller_home = self.root / "seller"
+        self.public_dir = self.root / "public"
+        self.wallet_db = self.buyer_home / "wallet.sqlite3"
+        self.wallet_sock = self.buyer_home / "wallet.sock"
         self.wallet_env: dict[str, str] = {}
+        self.seller_env: dict[str, str] = {}
+        self.actor_probe_ca = self.public_dir / "actor-ca.crt"
+        self.actor_probe_script = self.public_dir / "actor_probe.py"
         self.merchant_conf = self.root / "merchant.conf"
         self.exchange_conf = self.root / "exchange.conf"
         self.merchant_bearer: dict[str, str] = {}
         self.merchant_account_response: Any = None
         self.settlement_logs: dict[str, str] = {}
+        self.nft_table_created = False
+        self.actors_configured = False
 
     # ------------------------------------------------------------------ utils
     def _dirs(self) -> None:
@@ -179,8 +199,165 @@ class TalerLab:
     def _write(self, path: Path, text: str, mode: int | None = None) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-        if mode is not None:
-            path.chmod(mode)
+        path.chmod(0o600 if mode is None else mode)
+
+    # ------------------------------------------------------- actor isolation
+    @staticmethod
+    def _actor_command(uid: int, args: list[str]) -> list[str]:
+        return [
+            "setpriv",
+            f"--reuid={uid}",
+            f"--regid={uid}",
+            "--clear-groups",
+            "--no-new-privs",
+            *args,
+        ]
+
+    @staticmethod
+    def _scrub_proxy_env(base: dict[str, str]) -> dict[str, str]:
+        proxy_names = {
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "ftp_proxy",
+            "no_proxy",
+        }
+        return {
+            key: value
+            for key, value in base.items()
+            if key.lower() not in proxy_names
+        }
+
+    def configure_local_names(self) -> None:
+        hosts_text = (
+            "127.0.0.1 localhost\n"
+            "::1 localhost ip6-localhost ip6-loopback\n"
+            f"{BANK_IP} {BANK_HOST}\n"
+            f"{EXCHANGE_IP} {EXCHANGE_HOST}\n"
+            f"{MERCHANT_IP} {MERCHANT_HOST}\n"
+        )
+        Path("/etc/hosts").write_text(hosts_text)
+        resolv_text = (
+            "# T02 local resolution only: names come from /etc/hosts inside the\n"
+            "# disposable container; no DNS nameserver is configured.\n"
+            "options timeout:1 attempts:1\n"
+        )
+        resolv_path = Path("/etc/resolv.conf")
+        try:
+            resolv_path.write_text(resolv_text)
+        except OSError as exc:
+            raise LabError(f"could not configure local-only resolver: {exc}") from exc
+
+    def configure_actors(self) -> None:
+        self.root.chmod(0o711)
+        base_env = self._scrub_proxy_env(dict(os.environ))
+        for home, uid, attr in (
+            (self.buyer_home, BUYER_UID, "wallet_env"),
+            (self.seller_home, SELLER_UID, "seller_env"),
+        ):
+            tmp = home / "tmp"
+            home.mkdir(mode=0o700, exist_ok=True)
+            tmp.mkdir(mode=0o700, exist_ok=True)
+            for path in (home, tmp):
+                os.chown(path, uid, uid)
+                path.chmod(0o700)
+            env = dict(base_env)
+            env["HOME"] = str(home)
+            env["TMPDIR"] = str(tmp)
+            env["TEMP"] = str(tmp)
+            env["TMP"] = str(tmp)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            env["NODE_EXTRA_CA_CERTS"] = str(self.actor_probe_ca)
+            setattr(self, attr, env)
+        self.public_dir.mkdir(mode=0o755, exist_ok=True)
+        os.chown(self.public_dir, 0, 0)
+        self.public_dir.chmod(0o755)
+        shutil.copyfile(self.ca_file, self.actor_probe_ca)
+        os.chown(self.actor_probe_ca, 0, 0)
+        self.actor_probe_ca.chmod(0o644)
+        probe_source = Path(__file__).with_name("actor_probe.py")
+        shutil.copyfile(probe_source, self.actor_probe_script)
+        os.chown(self.actor_probe_script, 0, 0)
+        self.actor_probe_script.chmod(0o644)
+        sensitive_dirs = (
+            self.root / "tls",
+            self.root / "offline",
+            self.root / "talerhome-exchange",
+            self.root / "talerhome-merchant",
+            self.root / "run-exchange",
+            self.root / "run-merchant",
+        )
+        for path in sensitive_dirs:
+            if path.exists():
+                path.chmod(0o700)
+        for pattern in ("*.conf", "*.log", "*.key", "*.crt"):
+            for path in self.root.glob(pattern):
+                if path.is_file():
+                    path.chmod(0o600)
+        self.actors_configured = True
+
+    def harden_root_artifacts(self) -> None:
+        """Keep root-only lab state unreadable to the unprivileged actors.
+
+        Only the buyer/seller homes and the root-owned public probe directory
+        (CA certificate + probe script, both 0644) need to be reachable by the
+        restricted UIDs.  Everything else under the lab root is root-only
+        (0700 directories, 0600 files).
+        """
+        allowed_trees = {
+            self.buyer_home.resolve(),
+            self.seller_home.resolve(),
+            self.public_dir.resolve(),
+        }
+        self.root.chmod(0o711)
+        self.public_dir.chmod(0o755)
+        for path in self.public_dir.rglob("*"):
+            if path.is_dir():
+                path.chmod(0o755)
+                os.chown(path, 0, 0)
+            elif path.is_file():
+                path.chmod(0o644)
+                os.chown(path, 0, 0)
+        for home, uid in ((self.buyer_home, BUYER_UID), (self.seller_home, SELLER_UID)):
+            for path in (home, home / "tmp"):
+                if path.exists():
+                    os.chown(path, uid, uid)
+                    path.chmod(0o700)
+        for entry in self.root.iterdir():
+            resolved = entry.resolve()
+            if resolved in allowed_trees:
+                continue
+            paths = [entry, *entry.rglob("*")] if entry.is_dir() else [entry]
+            for path in paths:
+                if path.is_symlink():
+                    continue
+                if path.is_dir():
+                    path.chmod(0o700)
+                elif path.is_file():
+                    path.chmod(0o600)
+
+    def _read_hosts_mapping(self) -> dict[str, str | None]:
+        found: dict[str, list[str]] = {host: [] for host in HOST_IPS}
+        for line in Path("/etc/hosts").read_text(encoding="utf-8").splitlines():
+            body = line.split("#", 1)[0].strip()
+            if not body:
+                continue
+            parts = body.split()
+            if len(parts) < 2:
+                continue
+            address = parts[0]
+            for name in parts[1:]:
+                if name in found and address not in found[name]:
+                    found[name].append(address)
+        mapping: dict[str, str | None] = {}
+        for host, addresses in found.items():
+            if len(addresses) == 1:
+                mapping[host] = addresses[0]
+            elif not addresses:
+                mapping[host] = None
+            else:
+                mapping[host] = ",".join(addresses)
+        return mapping
 
     def _run(
         self,
@@ -217,6 +394,7 @@ class TalerLab:
     ) -> subprocess.Popen[str]:
         log_path = self.root / f"{name}.log"
         handle = log_path.open("w")
+        log_path.chmod(0o600)
         self._log_handles.append(handle)
         proc = subprocess.Popen(
             args,
@@ -434,7 +612,6 @@ pid {self.root}/nginx.pid;
 error_log {self.root}/nginx-error.log info;
 events {{ worker_connections 256; }}
 http {{
-  access_log {self.root}/nginx-access.log;
   client_max_body_size 16m;
   proxy_http_version 1.1;
   proxy_set_header Host $http_host;
@@ -443,8 +620,10 @@ http {{
   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   ssl_protocols TLSv1.2 TLSv1.3;
   server {{
-    listen 127.0.0.1:{TLS_PORT} ssl default_server;
+    listen {BANK_IP}:{TLS_PORT} ssl default_server;
+    listen [::1]:{TLS_PORT} ssl;
     server_name {BANK_HOST};
+    access_log {self.root}/nginx-access-{BANK_HOST}.log;
     ssl_certificate {tls}/{BANK_HOST}.crt;
     ssl_certificate_key {tls}/{BANK_HOST}.key;
     location / {{
@@ -453,15 +632,19 @@ http {{
     }}
   }}
   server {{
-    listen 127.0.0.1:{TLS_PORT} ssl;
+    listen {EXCHANGE_IP}:{TLS_PORT} ssl;
+    listen [::1]:{TLS_PORT} ssl;
     server_name {EXCHANGE_HOST};
+    access_log {self.root}/nginx-access-{EXCHANGE_HOST}.log;
     ssl_certificate {tls}/{EXCHANGE_HOST}.crt;
     ssl_certificate_key {tls}/{EXCHANGE_HOST}.key;
     location / {{ proxy_pass http://127.0.0.1:{EXCHANGE_PORT}; }}
   }}
   server {{
-    listen 127.0.0.1:{TLS_PORT} ssl;
+    listen {MERCHANT_IP}:{TLS_PORT} ssl;
+    listen [::1]:{TLS_PORT} ssl;
     server_name {MERCHANT_HOST};
+    access_log {self.root}/nginx-access-{MERCHANT_HOST}.log;
     ssl_certificate {tls}/{MERCHANT_HOST}.crt;
     ssl_certificate_key {tls}/{MERCHANT_HOST}.key;
     location / {{ proxy_pass http://127.0.0.1:{MERCHANT_PORT}; }}
@@ -815,7 +998,10 @@ master_key = {self.master_pub}
         if not self.wallet_sock.exists():
             raise LabError("wallet connection socket is not available")
         return self._run(
-            ["taler-wallet-cli", f"--wallet-connection={self.wallet_sock}", *args],
+            self._actor_command(
+                BUYER_UID,
+                ["taler-wallet-cli", f"--wallet-connection={self.wallet_sock}", *args],
+            ),
             timeout=timeout,
             env=self.wallet_env,
         )
@@ -913,16 +1099,19 @@ master_key = {self.master_pub}
         ):
             raise LabError("bank withdrawal creation did not return expected local URI")
 
-        wallet_env = dict(os.environ)
-        wallet_env["NODE_EXTRA_CA_CERTS"] = str(self.ca_file)
-        self.wallet_env = wallet_env
+        if not self.actors_configured:
+            raise LabError("actor isolation environment was not configured")
+        wallet_env = self.wallet_env
         self._spawn(
             "wallet-serve",
-            [
-                "taler-wallet-cli", "--wallet-db", str(self.wallet_db),
-                "--no-http", "--non-interactive", "-L", "INFO",
-                "advanced", "serve", "--unix-path", str(self.wallet_sock),
-            ],
+            self._actor_command(
+                BUYER_UID,
+                [
+                    "taler-wallet-cli", "--wallet-db", str(self.wallet_db),
+                    "--no-http", "--non-interactive", "-L", "INFO",
+                    "advanced", "serve", "--unix-path", str(self.wallet_sock),
+                ],
+            ),
             env=wallet_env,
         )
         self._wait_socket(self.wallet_sock, timeout=30)
@@ -970,13 +1159,17 @@ master_key = {self.master_pub}
 
         withdraw_log = self.root / "wallet-withdraw.log"
         withdraw_handle = withdraw_log.open("w")
+        withdraw_log.chmod(0o600)
         self._log_handles.append(withdraw_handle)
         withdraw_proc = subprocess.Popen(
-            [
-                "taler-wallet-cli", f"--wallet-connection={self.wallet_sock}",
-                "withdraw", "--uri", withdraw_uri, "--exchange", EXCHANGE_URL,
-                "--wait", "--timeout", "90s",
-            ],
+            self._actor_command(
+                BUYER_UID,
+                [
+                    "taler-wallet-cli", f"--wallet-connection={self.wallet_sock}",
+                    "withdraw", "--uri", withdraw_uri, "--exchange", EXCHANGE_URL,
+                    "--wait", "--timeout", "90s",
+                ],
+            ),
             stdout=withdraw_handle,
             stderr=subprocess.STDOUT,
             text=True,
@@ -1331,13 +1524,772 @@ master_key = {self.master_pub}
         sanitized = _sanitize(combined)[-4000:]
         log_path = self.root / f"settlement-{name}.log"
         log_path.write_text(sanitized + "\n")
+        log_path.chmod(0o600)
         self.settlement_logs[name] = sanitized
         if result.returncode != 0:
             detail = sanitized[-1200:]
             raise LabError(f"settlement step {name} failed rc={result.returncode}: {detail}")
         return result.returncode
 
-    def run_online_purchase(self) -> dict[str, Any]:
+    # --------------------------------------------------------- actor firewall
+    def _nft_run(self, args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+        return self._run(["nft", *args], timeout=30, check=check)
+
+    def _nft_chain_snapshot(self) -> dict[str, object]:
+        json_result = self._nft_run(
+            ["-j", "list", "chain", "inet", NFT_TABLE, "output"], check=False
+        )
+        if json_result.returncode != 0:
+            return {"present": False, "counters": None, "text": ""}
+        try:
+            payload = json.loads(json_result.stdout)
+        except ValueError as exc:
+            raise LabError("nft chain JSON was unparseable") from exc
+        entries = payload.get("nftables") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            raise LabError("nft chain JSON did not contain nftables list")
+        counters: dict[str, dict[str, int]] = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            rule = entry.get("rule")
+            if not isinstance(rule, dict):
+                continue
+            counter = None
+            verdict = None
+            for expr in rule.get("expr") or []:
+                if not isinstance(expr, dict):
+                    continue
+                if isinstance(expr.get("counter"), dict):
+                    counter = expr["counter"]
+                if "accept" in expr:
+                    verdict = "allow"
+                elif "drop" in expr:
+                    verdict = "drop"
+            if counter is not None and verdict is not None:
+                counters[verdict] = {
+                    "packets": int(counter.get("packets") or 0),
+                    "bytes": int(counter.get("bytes") or 0),
+                    "handle": int(rule.get("handle") or 0),
+                }
+        text_result = self._nft_run(
+            ["list", "chain", "inet", NFT_TABLE, "output"], check=False
+        )
+        return {
+            "present": True,
+            "counters": counters,
+            "text": (text_result.stdout or "").strip(),
+        }
+
+    def apply_buyer_restriction(self) -> dict[str, object]:
+        rules_path = self.root / "t02-actor-isolation.nft"
+        rules = f"""table inet {NFT_TABLE} {{
+  chain output {{
+    type filter hook output priority 0 ; policy accept ;
+    meta skuid {BUYER_UID} ip daddr {MERCHANT_IP} tcp dport {TLS_PORT} counter accept
+    meta skuid {BUYER_UID} counter drop
+  }}
+}}
+"""
+        self._write(rules_path, rules, mode=0o600)
+        self._nft_run(["-f", str(rules_path)])
+        self.nft_table_created = True
+        snapshot = self._nft_chain_snapshot()
+        counters = snapshot.get("counters")
+        if not snapshot.get("present") or not isinstance(counters, dict):
+            raise LabError("nft buyer restriction table was not installed")
+        if "allow" not in counters or "drop" not in counters:
+            raise LabError(f"nft buyer restriction rules are incomplete: {snapshot!r}")
+        text = str(snapshot.get("text") or "")
+        if f"skuid {BUYER_UID}" not in text or "drop" not in text or "accept" not in text:
+            raise LabError("nft chain does not show the expected UID-scoped rules")
+        return snapshot
+
+    @staticmethod
+    def _counter_delta(
+        before: dict[str, object] | None, after: dict[str, object] | None
+    ) -> dict[str, int]:
+        result: dict[str, int] = {}
+        before_dict = before if isinstance(before, dict) else {}
+        after_dict = after if isinstance(after, dict) else {}
+        for key in ("allow", "drop"):
+            b = before_dict.get(key)
+            a = after_dict.get(key)
+            b_packets = int(b.get("packets") or 0) if isinstance(b, dict) else 0
+            a_packets = int(a.get("packets") or 0) if isinstance(a, dict) else 0
+            result[f"{key}_packets_delta"] = a_packets - b_packets
+        return result
+
+    def _nginx_config_request_count(self, host: str) -> int:
+        path = self.root / f"nginx-access-{host}.log"
+        if not path.exists():
+            return 0
+        text = path.read_text(errors="replace")
+        return text.count("GET /config HTTP/")
+
+    def _nginx_config_counts(self) -> dict[str, int]:
+        return {
+            host: self._nginx_config_request_count(host)
+            for host in (BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST)
+        }
+
+    def _build_probe_specs(self) -> dict[str, list[dict[str, object]]]:
+        pre = [
+            {
+                "name": "buyer_pre_exchange_https_ipv4",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": EXCHANGE_HOST,
+                "address": EXCHANGE_IP,
+                "port": TLS_PORT,
+                "server_hostname": EXCHANGE_HOST,
+                "http_path": "/config",
+                "expected": "allowed",
+            }
+        ]
+        buyer = [
+            {
+                "name": "merchant_https_ipv4",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": MERCHANT_HOST,
+                "address": MERCHANT_IP,
+                "port": TLS_PORT,
+                "server_hostname": MERCHANT_HOST,
+                "http_path": "/config",
+                "expected": "allowed",
+            },
+            {
+                "name": "exchange_https_ipv4",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": EXCHANGE_HOST,
+                "address": EXCHANGE_IP,
+                "port": TLS_PORT,
+                "server_hostname": EXCHANGE_HOST,
+                "http_path": "/config",
+                "expected": "denied",
+            },
+            {
+                "name": "exchange_https_ipv6",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": EXCHANGE_HOST,
+                "address": "::1",
+                "port": TLS_PORT,
+                "server_hostname": EXCHANGE_HOST,
+                "http_path": "/config",
+                "expected": "denied",
+            },
+            {
+                "name": "bank_https_ipv4",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": BANK_HOST,
+                "address": BANK_IP,
+                "port": TLS_PORT,
+                "server_hostname": BANK_HOST,
+                "http_path": "/config",
+                "expected": "denied",
+            },
+            {
+                "name": "bank_https_ipv6",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": BANK_HOST,
+                "address": "::1",
+                "port": TLS_PORT,
+                "server_hostname": BANK_HOST,
+                "http_path": "/config",
+                "expected": "denied",
+            },
+            {
+                "name": "alternate_loopback_8443",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": TLS_PORT,
+                "expected": "denied",
+            },
+            {
+                "name": "exchange_backend_8081",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": EXCHANGE_PORT,
+                "expected": "denied",
+            },
+            {
+                "name": "bank_backend_8080",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": BANK_PORT,
+                "expected": "denied",
+            },
+            {
+                "name": "merchant_backend_8083",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": MERCHANT_PORT,
+                "expected": "denied",
+            },
+            {
+                "name": "postgres_5432",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": POSTGRES_PORT,
+                "expected": "denied",
+            },
+            {
+                "name": "dns_loopback_53",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": BANK_IP,
+                "port": 53,
+                "expected": "denied",
+            },
+            {
+                "name": "proxy_env_switch_exchange",
+                "actor": "buyer",
+                "kind": "proxy",
+                "via": "env",
+                "proxy_host": EXCHANGE_HOST,
+                "proxy_port": TLS_PORT,
+                "target_url": f"{EXCHANGE_URL}config",
+                "target_hostname": EXCHANGE_HOST,
+                "expected": "denied",
+            },
+            {
+                "name": "proxy_via_merchant_exchange",
+                "actor": "buyer",
+                "kind": "proxy",
+                "via": "explicit",
+                "deny_class": "no_exchange_reach",
+                "proxy_host": MERCHANT_IP,
+                "proxy_port": TLS_PORT,
+                "target_url": f"{EXCHANGE_URL}config",
+                "target_hostname": EXCHANGE_HOST,
+                "expected": "denied",
+            },
+        ]
+        seller = [
+            {
+                "name": "seller_exchange_https_ipv4",
+                "actor": "seller",
+                "kind": "https",
+                "hostname": EXCHANGE_HOST,
+                "address": EXCHANGE_IP,
+                "port": TLS_PORT,
+                "server_hostname": EXCHANGE_HOST,
+                "http_path": "/config",
+                "expected": "allowed",
+            },
+            {
+                "name": "seller_exchange_https_ipv6",
+                "actor": "seller",
+                "kind": "https",
+                "hostname": EXCHANGE_HOST,
+                "address": "::1",
+                "port": TLS_PORT,
+                "server_hostname": EXCHANGE_HOST,
+                "http_path": "/config",
+                "expected": "allowed",
+            },
+        ]
+        post = [
+            {
+                "name": "buyer_post_exchange_https_ipv4",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": EXCHANGE_HOST,
+                "address": EXCHANGE_IP,
+                "port": TLS_PORT,
+                "server_hostname": EXCHANGE_HOST,
+                "http_path": "/config",
+                "expected": "denied",
+            }
+        ]
+        return {"pre": pre, "buyer": buyer, "seller": seller, "post": post}
+
+    def _run_actor_probes(
+        self,
+        actor: str,
+        probes: list[dict[str, object]],
+        *,
+        lookup_hosts: list[str],
+    ) -> dict[str, object]:
+        uid = BUYER_UID if actor == "buyer" else SELLER_UID
+        env = self.wallet_env if actor == "buyer" else self.seller_env
+        config = {
+            "ca_file": str(self.actor_probe_ca),
+            "timeout": 0.7,
+            "lookup_port": TLS_PORT,
+            "lookup_hosts": lookup_hosts,
+            "probes": probes,
+        }
+        result = self._run(
+            self._actor_command(
+                uid,
+                [
+                    sys.executable,
+                    str(self.actor_probe_script),
+                    json.dumps(config, sort_keys=True),
+                ],
+            ),
+            timeout=120,
+            env=env,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise LabError(
+                f"{actor} probe process failed rc={result.returncode}: "
+                + _sanitize((result.stderr or result.stdout or "").strip())[:800]
+            )
+        try:
+            payload = json.loads(result.stdout)
+        except ValueError as exc:
+            raise LabError(
+                f"{actor} probe output was not JSON: "
+                + _sanitize(result.stdout)[:500]
+            ) from exc
+        if not isinstance(payload, dict):
+            raise LabError(f"{actor} probe output was not an object")
+        return payload
+
+    @staticmethod
+    def _assert_probe_expectations(
+        payload: dict[str, object], expected_actor: str
+    ) -> list[dict[str, object]]:
+        probes = payload.get("probes")
+        if not isinstance(probes, list):
+            raise LabError(f"{expected_actor} probes are missing")
+        for probe in probes:
+            if not isinstance(probe, dict):
+                raise LabError("probe entry is not an object")
+            expected = probe.get("expected")
+            status = probe.get("status")
+            if expected == "denied":
+                if probe.get("exchange_config_reached") is True:
+                    raise LabError(
+                        f"forbidden {expected_actor} probe reached the exchange: {probe!r}"
+                    )
+                deny_class = str(probe.get("deny_class") or "blocked")
+                if deny_class == "blocked":
+                    if status != "blocked":
+                        raise LabError(
+                            f"forbidden {expected_actor} probe was not blocked: {probe!r}"
+                        )
+                elif deny_class == "no_exchange_reach":
+                    if status in {"allowed", "error"} or probe.get("http_status") == 200:
+                        raise LabError(
+                            f"proxy bypass {expected_actor} probe unexpectedly succeeded: {probe!r}"
+                        )
+                else:
+                    raise LabError(
+                        f"unknown deny_class {deny_class!r} on {expected_actor} probe"
+                    )
+            if expected == "allowed":
+                if (
+                    status != "allowed"
+                    or probe.get("tls_verified") is not True
+                    or probe.get("tls_verified_without_insecure_flags") is not True
+                    or probe.get("http_status") != 200
+                ):
+                    raise LabError(f"allowed {expected_actor} probe failed: {probe!r}")
+        return probes
+
+    def _wallet_process_identity(self) -> dict[str, object]:
+        wallet_proc = None
+        for name, proc, _ in self.procs:
+            if name == "wallet-serve":
+                wallet_proc = proc
+                break
+        if wallet_proc is None or wallet_proc.poll() is not None:
+            raise LabError("wallet-serve process is not running")
+        status_path = Path(f"/proc/{wallet_proc.pid}/status")
+        values: dict[str, str] = {}
+        for line in status_path.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.partition(":")
+            if sep and key in {"Uid", "Gid", "CapEff", "NoNewPrivs"}:
+                values[key] = value.strip()
+        uid_fields = values.get("Uid", "").split()
+        gid_fields = values.get("Gid", "").split()
+        wallet_db_uid = self.wallet_db.stat().st_uid if self.wallet_db.exists() else None
+        wallet_sock_uid = (
+            self.wallet_sock.stat().st_uid if self.wallet_sock.exists() else None
+        )
+        return {
+            "pid": wallet_proc.pid,
+            "real_uid": int(uid_fields[0]) if uid_fields else None,
+            "effective_uid": int(uid_fields[1]) if len(uid_fields) > 1 else None,
+            "real_gid": int(gid_fields[0]) if gid_fields else None,
+            "cap_eff": values.get("CapEff"),
+            "no_new_privs": int(values["NoNewPrivs"])
+            if values.get("NoNewPrivs", "").isdigit()
+            else None,
+            "wallet_db_owner_uid": wallet_db_uid,
+            "wallet_socket_owner_uid": wallet_sock_uid,
+        }
+
+    def run_restriction_phase(self, wallet: dict[str, Any]) -> dict[str, object]:
+        if wallet.get("balance_available") != f"{TEST_CURRENCY}:3":
+            raise LabError(
+                "wallet was not prefunded to TESTKUDOS:3 before restriction: "
+                f"{wallet.get('balance_available')!r}"
+            )
+        specs = self._build_probe_specs()
+        lookup_hosts = [BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST]
+        logs_before_pre = self._nginx_config_counts()
+        pre_payload = self._run_actor_probes(
+            "buyer", specs["pre"], lookup_hosts=lookup_hosts
+        )
+        pre_probes = self._assert_probe_expectations(pre_payload, "buyer")
+        logs_after_pre = self._nginx_config_counts()
+        wallet_identity = self._wallet_process_identity()
+        wallet_is_buyer_uid = (
+            wallet_identity["effective_uid"] == BUYER_UID
+            and wallet_identity["real_uid"] == BUYER_UID
+            and wallet_identity["cap_eff"] == "0000000000000000"
+            and wallet_identity["no_new_privs"] == 1
+            and wallet_identity["wallet_db_owner_uid"] == BUYER_UID
+            and wallet_identity["wallet_socket_owner_uid"] == BUYER_UID
+        )
+        if not wallet_is_buyer_uid:
+            raise LabError(f"wallet process is not the restricted buyer actor: {wallet_identity!r}")
+        prefund_completed = (
+            wallet.get("balance_available") == f"{TEST_CURRENCY}:3"
+            and wallet.get("withdraw_exit_code") == 0
+            and wallet.get("withdrawal_tx_count") == 1
+        )
+
+        rules_installed = self.apply_buyer_restriction()
+        counters_before_buyer = rules_installed["counters"]
+        logs_before_buyer = self._nginx_config_counts()
+        buyer_payload = self._run_actor_probes(
+            "buyer", specs["buyer"], lookup_hosts=lookup_hosts
+        )
+        buyer_probes = self._assert_probe_expectations(buyer_payload, "buyer")
+        state_after_buyer = self._nft_chain_snapshot()
+        counters_after_buyer = state_after_buyer["counters"]
+        logs_after_buyer = self._nginx_config_counts()
+
+        counters_before_seller = counters_after_buyer
+        logs_before_seller = self._nginx_config_counts()
+        seller_payload = self._run_actor_probes(
+            "seller", specs["seller"], lookup_hosts=lookup_hosts
+        )
+        seller_probes = self._assert_probe_expectations(seller_payload, "seller")
+        state_after_seller = self._nft_chain_snapshot()
+        counters_after_seller = state_after_seller["counters"]
+        logs_after_seller = self._nginx_config_counts()
+
+        buyer_delta = self._counter_delta(counters_before_buyer, counters_after_buyer)
+        seller_delta = self._counter_delta(counters_before_seller, counters_after_seller)
+
+        buyer_probe_by_name = {
+            str(item["name"]): item for item in buyer_probes if isinstance(item, dict)
+        }
+        seller_probe_by_name = {
+            str(item["name"]): item for item in seller_probes if isinstance(item, dict)
+        }
+        buyer_denied_names = [
+            name for name in runner.REAL_REQUIRED_BUYER_DENIED_PROBES
+            if name in buyer_probe_by_name and buyer_probe_by_name[name].get("status") == "blocked"
+        ]
+        seller_allowed_names = [
+            name for name in runner.REAL_REQUIRED_SELLER_ALLOWED_PROBES
+            if name in seller_probe_by_name
+            and seller_probe_by_name[name].get("status") == "allowed"
+            and seller_probe_by_name[name].get("tls_verified") is True
+            and seller_probe_by_name[name].get("http_status") == 200
+        ]
+        buyer_status = buyer_payload.get("status") or {}
+        seller_status = seller_payload.get("status") or {}
+        resolution = buyer_payload.get("resolution") or {}
+        expected_resolution = {host: [ip] for host, ip in HOST_IPS.items()}
+        resolv_nameservers: list[str] = []
+        for line in Path("/etc/resolv.conf").read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("nameserver"):
+                parts = stripped.split()
+                if len(parts) >= 2:
+                    resolv_nameservers.append(parts[1])
+        buyer_merchant_probe = buyer_probe_by_name.get("merchant_https_ipv4") or {}
+        pre_probe = pre_probes[0] if pre_probes else {}
+        hosts_mapping = self._read_hosts_mapping()
+        hosts_mapping_ok = hosts_mapping == HOST_IPS
+        pre_exchange_allowed = (
+            pre_probe.get("status") == "allowed"
+            and pre_probe.get("http_status") == 200
+            and pre_probe.get("tls_verified") is True
+            and logs_after_pre.get(EXCHANGE_HOST, 0)
+            > logs_before_pre.get(EXCHANGE_HOST, 0)
+        )
+        server_buyer_merchant_observed = (
+            logs_after_buyer.get(MERCHANT_HOST, 0)
+            > logs_before_buyer.get(MERCHANT_HOST, 0)
+        )
+        server_buyer_exchange_not_observed = (
+            logs_after_buyer.get(EXCHANGE_HOST, 0)
+            == logs_before_buyer.get(EXCHANGE_HOST, 0)
+        )
+        server_seller_exchange_observed = (
+            logs_after_seller.get(EXCHANGE_HOST, 0)
+            - logs_before_seller.get(EXCHANGE_HOST, 0)
+            >= 2
+        )
+        buyer_nonprivileged = (
+            isinstance(buyer_status, dict)
+            and buyer_status.get("real_uid") == BUYER_UID
+            and buyer_status.get("effective_uid") == BUYER_UID
+            and buyer_status.get("real_gid") == BUYER_UID
+            and buyer_status.get("effective_gid") == BUYER_UID
+            and buyer_status.get("groups") == []
+            and buyer_status.get("cap_eff") == "0000000000000000"
+            and buyer_status.get("cap_prm") == "0000000000000000"
+            and buyer_status.get("cap_inh") == "0000000000000000"
+            and buyer_status.get("no_new_privs") == 1
+            and buyer_payload.get("hosts_write_denied") is True
+        )
+        seller_ok = (
+            isinstance(seller_status, dict)
+            and seller_status.get("real_uid") == SELLER_UID
+            and seller_status.get("effective_uid") == SELLER_UID
+            and seller_status.get("real_gid") == SELLER_UID
+            and seller_status.get("effective_gid") == SELLER_UID
+            and seller_status.get("groups") == []
+            and seller_status.get("cap_eff") == "0000000000000000"
+            and seller_status.get("no_new_privs") == 1
+        )
+        nft_text = str(state_after_seller.get("text") or "")
+        flags = {
+            "buyer_identity_nonprivileged": bool(buyer_nonprivileged),
+            "wallet_process_runs_as_buyer_uid": bool(wallet_is_buyer_uid),
+            "prefund_completed_before_restriction": bool(prefund_completed),
+            "buyer_pre_restriction_exchange_allowed": bool(pre_exchange_allowed),
+            "firewall_uid_rules_present": (
+                f"skuid {BUYER_UID}" in nft_text
+                and "drop" in nft_text
+                and "accept" in nft_text
+            ),
+            "buyer_exchange_ipv4_denied": (
+                buyer_probe_by_name.get("exchange_https_ipv4", {}).get("status") == "blocked"
+            ),
+            "buyer_exchange_ipv6_denied": (
+                buyer_probe_by_name.get("exchange_https_ipv6", {}).get("status") == "blocked"
+            ),
+            "buyer_bank_denied": (
+                buyer_probe_by_name.get("bank_https_ipv4", {}).get("status") == "blocked"
+                and buyer_probe_by_name.get("bank_https_ipv6", {}).get("status") == "blocked"
+            ),
+            "buyer_alternate_paths_denied": all(
+                buyer_probe_by_name.get(name, {}).get("status") == "blocked"
+                for name in (
+                    "alternate_loopback_8443",
+                    "exchange_backend_8081",
+                    "bank_backend_8080",
+                    "merchant_backend_8083",
+                    "postgres_5432",
+                    "dns_loopback_53",
+                )
+            ),
+            "buyer_proxy_env_scrubbed": buyer_payload.get("proxy_env_keys_before") == []
+            and self.wallet_env_keys_have_no_proxy(),
+            "buyer_proxy_bypass_denied": (
+                buyer_probe_by_name.get("proxy_env_switch_exchange", {}).get("status") == "blocked"
+                and buyer_probe_by_name.get("proxy_env_switch_exchange", {}).get("result_class")
+                in {"timeout", "network_denied"}
+                and buyer_probe_by_name.get("proxy_env_switch_exchange", {}).get(
+                    "exchange_config_reached"
+                )
+                is False
+                and buyer_probe_by_name.get("proxy_via_merchant_exchange", {}).get("status")
+                in {"blocked", "failed", "refused"}
+                and buyer_probe_by_name.get("proxy_via_merchant_exchange", {}).get("http_status")
+                != 200
+                and buyer_probe_by_name.get("proxy_via_merchant_exchange", {}).get(
+                    "exchange_config_reached"
+                )
+                is False
+            ),
+            "buyer_merchant_tls_allowed": (
+                buyer_merchant_probe.get("status") == "allowed"
+                and buyer_merchant_probe.get("http_status") == 200
+                and buyer_merchant_probe.get("tls_verified") is True
+                and buyer_merchant_probe.get("tls_verified_without_insecure_flags") is True
+                and buyer_merchant_probe.get("response_json_currency") == TEST_CURRENCY
+                and buyer_merchant_probe.get("address") == MERCHANT_IP
+                and MERCHANT_IP in (buyer_merchant_probe.get("resolved_addresses") or [])
+            ),
+            "buyer_local_resolution_only": (
+                resolution == expected_resolution
+                and resolv_nameservers == []
+                and hosts_mapping_ok
+            ),
+            "seller_exchange_ipv4_allowed": (
+                seller_probe_by_name.get("seller_exchange_https_ipv4", {}).get("status") == "allowed"
+                and seller_probe_by_name.get("seller_exchange_https_ipv4", {}).get(
+                    "tls_verified"
+                )
+                is True
+                and seller_probe_by_name.get("seller_exchange_https_ipv4", {}).get(
+                    "http_status"
+                )
+                == 200
+                and seller_probe_by_name.get("seller_exchange_https_ipv4", {}).get(
+                    "response_json_currency"
+                )
+                == TEST_CURRENCY
+            ),
+            "seller_exchange_ipv6_allowed": (
+                seller_probe_by_name.get("seller_exchange_https_ipv6", {}).get("status") == "allowed"
+                and seller_probe_by_name.get("seller_exchange_https_ipv6", {}).get(
+                    "tls_verified"
+                )
+                is True
+                and seller_probe_by_name.get("seller_exchange_https_ipv6", {}).get(
+                    "http_status"
+                )
+                == 200
+                and seller_probe_by_name.get("seller_exchange_https_ipv6", {}).get(
+                    "response_json_currency"
+                )
+                == TEST_CURRENCY
+            ),
+            "seller_probes_do_not_hit_buyer_counters": (
+                seller_delta.get("allow_packets_delta") == 0
+                and seller_delta.get("drop_packets_delta") == 0
+                and bool(seller_ok)
+            ),
+            "firewall_counters_show_buyer_drops": (
+                int(buyer_delta.get("drop_packets_delta") or 0) >= 1
+                and int(buyer_delta.get("allow_packets_delta") or 0) >= 1
+            ),
+            "server_side_buyer_merchant_observed": bool(server_buyer_merchant_observed),
+            "server_side_buyer_exchange_not_observed": bool(server_buyer_exchange_not_observed),
+            "server_side_seller_exchange_observed": bool(server_seller_exchange_observed),
+            "restriction_persisted_after_checkout_and_settlement": False,
+            "buyer_post_purchase_exchange_denied": False,
+        }
+        return {
+            "ok": True,
+            "flags": flags,
+            "buyer_uid": BUYER_UID,
+            "seller_uid": SELLER_UID,
+            "wallet_process_identity": wallet_identity,
+            "buyer_identity_status": buyer_status,
+            "seller_identity_status": seller_status,
+            "buyer_identity_nonprivileged": bool(buyer_nonprivileged),
+            "buyer_cap_eff": buyer_status.get("cap_eff") if isinstance(buyer_status, dict) else None,
+            "buyer_no_new_privs": (
+                buyer_status.get("no_new_privs") if isinstance(buyer_status, dict) else None
+            ),
+            "proxy_env_keys": buyer_payload.get("proxy_env_keys_before"),
+            "hosts_write_denied": buyer_payload.get("hosts_write_denied"),
+            "hosts_mapping": hosts_mapping,
+            "resolv_conf_nameservers": resolv_nameservers,
+            "buyer_getaddrinfo": resolution,
+            "pre_restriction_probe": pre_probe,
+            "pre_restriction_exchange_allowed": bool(pre_exchange_allowed),
+            "buyer_probes": buyer_probes,
+            "seller_probes": seller_probes,
+            "denied_buyer_probe_names": buyer_denied_names,
+            "allowed_seller_probe_names": seller_allowed_names,
+            "nft_rules": nft_text,
+            "counters": {
+                "before_buyer": counters_before_buyer,
+                "after_buyer": counters_after_buyer,
+                "after_seller": counters_after_seller,
+                "buyer_phase": buyer_delta,
+                "seller_phase": seller_delta,
+            },
+            "nginx_config_request_counts": {
+                "before_pre": logs_before_pre,
+                "after_pre": logs_after_pre,
+                "before_buyer": logs_before_buyer,
+                "after_buyer": logs_after_buyer,
+                "before_seller": logs_before_seller,
+                "after_seller": logs_after_seller,
+            },
+            "server_side_buyer_merchant_observed": bool(server_buyer_merchant_observed),
+            "server_side_buyer_exchange_not_observed": bool(server_buyer_exchange_not_observed),
+            "server_side_seller_exchange_observed": bool(server_seller_exchange_observed),
+            "_post_probe_specs": specs["post"],
+        }
+
+    def wallet_env_keys_have_no_proxy(self) -> bool:
+        proxy_names = {"http_proxy", "https_proxy", "all_proxy", "ftp_proxy", "no_proxy"}
+        return not any(key.lower() in proxy_names for key in self.wallet_env)
+
+    def run_post_purchase_restriction_check(
+        self, restriction: dict[str, object]
+    ) -> dict[str, object]:
+        state_before = self._nft_chain_snapshot()
+        if not state_before.get("present"):
+            raise LabError("buyer firewall table disappeared after checkout/settlement")
+        text = str(state_before.get("text") or "")
+        rules_persisted = (
+            f"skuid {BUYER_UID}" in text
+            and "drop" in text
+            and "accept" in text
+        )
+        specs = restriction.get("_post_probe_specs")
+        if not isinstance(specs, list):
+            raise LabError("post-purchase probe specification is missing")
+        post_payload = self._run_actor_probes(
+            "buyer",
+            specs,
+            lookup_hosts=[BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST],
+        )
+        post_probes = self._assert_probe_expectations(post_payload, "buyer")
+        state_after = self._nft_chain_snapshot()
+        delta = self._counter_delta(state_before.get("counters"), state_after.get("counters"))
+        post_probe = post_probes[0] if post_probes else {}
+        denied = (
+            post_probe.get("status") == "blocked"
+            and int(delta.get("drop_packets_delta") or 0) >= 1
+        )
+        flags = restriction.get("flags")
+        if not isinstance(flags, dict):
+            raise LabError("restriction flags are missing")
+        flags["restriction_persisted_after_checkout_and_settlement"] = bool(rules_persisted)
+        flags["buyer_post_purchase_exchange_denied"] = bool(denied)
+        restriction.pop("_post_probe_specs", None)
+        restriction["post_purchase_check"] = {
+            "rules_persisted": bool(rules_persisted),
+            "probe": post_probe,
+            "counter_delta": delta,
+            "nft_rules": text,
+        }
+        return restriction
+
+    def run_online_purchase(
+        self, *, restriction: dict[str, object] | None = None
+    ) -> dict[str, Any]:
+        restricted = restriction is not None
+        restriction_flags = (
+            restriction.get("flags") if isinstance(restriction, dict) else None
+        )
+        if not isinstance(restriction_flags, dict):
+            restriction_flags = {}
+        restricted_context = (
+            restricted
+            and restriction_flags.get("buyer_identity_nonprivileged") is True
+            and restriction_flags.get("wallet_process_runs_as_buyer_uid") is True
+            and restriction_flags.get("buyer_exchange_ipv4_denied") is True
+            and restriction_flags.get("buyer_exchange_ipv6_denied") is True
+            and restriction_flags.get("buyer_merchant_tls_allowed") is True
+            and restriction_flags.get("buyer_local_resolution_only") is True
+            and restriction_flags.get("firewall_counters_show_buyer_drops") is True
+        )
+        if not restricted_context:
+            raise LabError(
+                "T02 restricted purchase requires a proven buyer-only restriction: "
+                f"flags={restriction_flags!r}"
+            )
         wallet_before = self._wallet_balance()
         if (
             wallet_before.get("available") != f"{TEST_CURRENCY}:3"
@@ -1493,16 +2445,28 @@ master_key = {self.master_pub}
             raise LabError("wallet transactions payload has no transaction list")
         withdrawal_done = 0
         payment_for_order = 0
+        transactions_summary: list[dict[str, object]] = []
+        refresh_transactions: list[dict[str, object]] = []
         for tx in tx_list:
             if not isinstance(tx, dict):
                 continue
             state = tx.get("txState")
             major = state.get("major") if isinstance(state, dict) else None
-            if tx.get("type") == "withdrawal" and major == "done":
+            minor = state.get("minor") if isinstance(state, dict) else None
+            tx_type = str(tx.get("type") or "")
+            summary_entry = {
+                "type": tx_type,
+                "major": major,
+                "minor": minor,
+            }
+            transactions_summary.append(summary_entry)
+            if tx_type == "refresh":
+                refresh_transactions.append(summary_entry)
+            if tx_type == "withdrawal" and major == "done":
                 withdrawal_done += 1
             info = tx.get("info")
             if (
-                tx.get("type") == "payment"
+                tx_type == "payment"
                 and major == "done"
                 and isinstance(info, dict)
                 and info.get("orderId") == order_id
@@ -1515,8 +2479,28 @@ master_key = {self.master_pub}
                 f"payments={payment_for_order})"
             )
 
-        wallet_after, refresh_polls = self._wait_refreshed_balance(
-            f"{TEST_CURRENCY}:2", timeout=30
+        # With the exchange denied, any change refresh may remain pending.
+        # Capture the balance/pending state without treating a blocked refresh
+        # as a failed checkout (checkout is proven independently below).
+        wallet_after: dict[str, object] = {}
+        refresh_polls = 0
+        poll_deadline = time.monotonic() + 6.0
+        while True:
+            refresh_polls += 1
+            wallet_after = self._wallet_balance()
+            pending_zero = (
+                wallet_after.get("pending_incoming") == f"{TEST_CURRENCY}:0"
+                and wallet_after.get("pending_outgoing") == f"{TEST_CURRENCY}:0"
+            )
+            if pending_zero and wallet_after.get("available") == f"{TEST_CURRENCY}:2":
+                break
+            if time.monotonic() >= poll_deadline:
+                break
+            time.sleep(0.5)
+        wallet_after["refresh_polls"] = refresh_polls
+        pending_refresh_present = bool(refresh_transactions) or (
+            wallet_after.get("pending_incoming") != f"{TEST_CURRENCY}:0"
+            or wallet_after.get("pending_outgoing") != f"{TEST_CURRENCY}:0"
         )
         self._stop_wallet_serve()
         db_evidence = self._wallet_db_purchase_evidence(
@@ -1672,15 +2656,85 @@ master_key = {self.master_pub}
                 and bool(final_detail.get("wired"))
             ),
             "wallet_balance_and_pending_refreshed": balance_ok,
+            "restricted_checkout_while_exchange_denied": bool(
+                restricted_context
+                and wallet_tx["txState"].get("major") == "done"
+                and tx_order_match
+                and payment_for_order == 1
+                and bool(db_evidence["purchase_status_done"])
+                and bool(db_evidence["merchant_pay_attestation_stored"])
+                and paid_state == "paid"
+                and deposit_total == ORDER_AMOUNT
+                and wired
+                and transfer_count == 1
+            ),
         }
-        if not all(flags.values()):
-            raise LabError(f"T01 purchase proof flags did not all pass: {flags!r}")
+        required_flags = {
+            key: flags.get(key) for key in runner.REAL_REQUIRED_PURCHASE_FLAGS
+        }
+        if not all(required_flags.values()):
+            raise LabError(
+                f"T02 purchase proof flags did not all pass: {required_flags!r}; "
+                f"all_flags={flags!r}; balance={wallet_after!r}"
+            )
 
         return {
             "currency": TEST_CURRENCY,
             "order_amount": ORDER_AMOUNT,
             "entitlement_bytes": PRODUCT_BYTES,
             "product": product_evidence,
+            "restricted": True,
+            "restriction_context": {
+                "buyer_identity_nonprivileged": bool(
+                    restriction_flags.get("buyer_identity_nonprivileged")
+                ),
+                "wallet_process_runs_as_buyer_uid": bool(
+                    restriction_flags.get("wallet_process_runs_as_buyer_uid")
+                ),
+                "buyer_exchange_ipv4_denied": bool(
+                    restriction_flags.get("buyer_exchange_ipv4_denied")
+                ),
+                "buyer_exchange_ipv6_denied": bool(
+                    restriction_flags.get("buyer_exchange_ipv6_denied")
+                ),
+                "buyer_merchant_tls_allowed": bool(
+                    restriction_flags.get("buyer_merchant_tls_allowed")
+                ),
+                "buyer_local_resolution_only": bool(
+                    restriction_flags.get("buyer_local_resolution_only")
+                ),
+                "firewall_counters_show_buyer_drops": bool(
+                    restriction_flags.get("firewall_counters_show_buyer_drops")
+                ),
+                "exchange_denied_before_and_through_checkout": bool(restricted_context),
+            },
+            "refresh_observation": {
+                "wallet_transaction_types": transactions_summary,
+                "refresh_transactions": refresh_transactions,
+                "refresh_transaction_count": len(refresh_transactions),
+                "refresh_attempted": bool(refresh_transactions),
+                "refresh_or_change_pending": pending_refresh_present,
+                "exchange_denied_during_checkout": bool(
+                    restriction_flags.get("buyer_exchange_ipv4_denied")
+                    and restriction_flags.get("buyer_exchange_ipv6_denied")
+                ),
+                "exchange_unreachable_if_refresh_attempted": bool(
+                    restriction_flags.get("buyer_exchange_ipv4_denied")
+                    and restriction_flags.get("buyer_exchange_ipv6_denied")
+                ),
+                "checkout_proven_independently_of_refresh": bool(
+                    flags["wallet_payment_completed"]
+                    and flags["wallet_confirmation_verified"]
+                    and flags["merchant_authenticated_paid_status"]
+                ),
+                "denied_refresh_not_conflated_with_checkout_failure": bool(
+                    flags["wallet_payment_completed"]
+                    and flags["wallet_confirmation_verified"]
+                    and flags["merchant_authenticated_paid_status"]
+                    and flags["merchant_deposit_confirmed"]
+                ),
+                "balance_after_checkout": wallet_after,
+            },
             "order_create_http_status": order_status,
             "initial_order_status": initial_state,
             "order_detail_unauthorized_status": unauth_initial_status,
@@ -1836,7 +2890,7 @@ master_key = {self.master_pub}
             expect_success=False,
         )
         wrong_host = self._ssl_probe(
-            host="127.0.0.1",
+            host=BANK_IP,
             cafile=self.ca_file,
             server_hostname="wrong-host.taler.test",
             expect_success=False,
@@ -2037,6 +3091,7 @@ master_key = {self.master_pub}
             ("taler-wallet-cli", ["taler-wallet-cli", "--version"]),
             ("taler-harness", ["taler-harness", "--version"]),
             ("taler-exchange-offline", ["taler-exchange-offline", "--version"]),
+            ("nft", ["nft", "--version"]),
         ):
             result = self._run(args, timeout=20, check=False)
             output = ((result.stdout or "") + "\n" + (result.stderr or "")).strip()
@@ -2074,6 +3129,21 @@ master_key = {self.master_pub}
             with contextlib.suppress(Exception):
                 handle.close()
         self._log_handles.clear()
+
+        firewall_table_present_before_cleanup = (
+            self._nft_run(
+                ["list", "table", "inet", NFT_TABLE], check=False
+            ).returncode
+            == 0
+        )
+        if firewall_table_present_before_cleanup:
+            self._nft_run(["delete", "table", "inet", NFT_TABLE], check=False)
+        firewall_table_removed = (
+            self._nft_run(
+                ["list", "table", "inet", NFT_TABLE], check=False
+            ).returncode
+            != 0
+        )
 
         self._run(["pg_ctlcluster", "17", "main", "stop"], timeout=45, check=False)
         postgres_status = self._run(
@@ -2118,10 +3188,13 @@ master_key = {self.master_pub}
             "ports_closed": ports_closed,
             "postgres_stopped": postgres_stopped,
             "temp_removed": temp_removed,
+            "firewall_table_removed": firewall_table_removed,
         }
         self.cleanup_flags = {
             "ok": all(flags.values()),
             "flags": flags,
+            "firewall_table_present_before_cleanup": firewall_table_present_before_cleanup,
+            "firewall_table_removed": firewall_table_removed,
             "remaining_processes": remaining_processes,
             "postgres_status_rc": postgres_status.returncode,
             "service_ports_closed": closed_ports,
@@ -2174,12 +3247,21 @@ master_key = {self.master_pub}
         try:
             self.start_postgres()
             tls_setup = self.generate_tls_and_terms()
+            self.configure_local_names()
+            self.configure_actors()
             self.start_nginx()
             bank_config = self.start_bank()
             exchange = self.start_exchange()
             merchant = self.start_merchant()
+            self.harden_root_artifacts()
             wallet = self.run_wallet_funding()
-            purchase = self.run_online_purchase()
+            restriction = self.run_restriction_phase(wallet)
+            purchase = self.run_online_purchase(restriction=restriction)
+            restriction = self.run_post_purchase_restriction_check(restriction)
+            if not all(bool(value) for value in restriction["flags"].values()):
+                raise LabError(
+                    f"T02 restriction proof flags did not all pass: {restriction['flags']!r}"
+                )
             tls = self.verify_tls()
             isolation = self.run_isolation_probe()
             components = {
@@ -2288,6 +3370,10 @@ master_key = {self.master_pub}
                     "ok": True,
                     **purchase,
                 },
+                "restriction": {
+                    "ok": True,
+                    **restriction,
+                },
                 "tls": tls,
                 "isolation": isolation,
                 "cleanup": {},
@@ -2300,6 +3386,8 @@ master_key = {self.master_pub}
                 "image_ref": metadata["image_ref"],
                 "image_id": metadata["image_id"],
                 "status": "complete",
+                "case": runner.REAL_CASE_ID,
+                "comparison_control": runner.REAL_PARENT_CONTROL,
                 "test_currency_only": True,
                 "started_at": _dt.datetime.now(_dt.timezone.utc).isoformat(),
                 "base_image": BASE_IMAGE_PIN,
