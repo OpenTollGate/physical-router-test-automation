@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import subprocess
@@ -412,3 +413,496 @@ def test_intentional_timeout():
     assert record["scratch_removed"] is True
     assert not Path(record["scratch_dir"]).exists()
     assert record["duration_seconds"] < 15
+
+
+FAKE_DOCKER_SCRIPT = r'''#!/usr/bin/env python3
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+state = Path(os.environ["FAKE_DOCKER_STATE"])
+mode = os.environ.get("FAKE_DOCKER_MODE", "valid")
+args = sys.argv[1:]
+with (state / "calls.jsonl").open("a") as handle:
+    handle.write(json.dumps(args) + "\n")
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+
+if not args:
+    sys.exit(2)
+cmd = args[0]
+if cmd in ("info", "kill"):
+    sys.exit(0)
+if cmd == "run":
+    sys.exit(0)
+if cmd == "image" and len(args) >= 3 and args[1] == "inspect":
+    ref = args[2]
+    image_id = ref.rsplit("@", 1)[1]
+    repo_digests = [ref]
+    if mode == "image_mismatch":
+        image_id = "sha256:" + "b" * 64
+        repo_digests = ["registry.local/isoc-lab@sha256:" + "b" * 64]
+    emit([{"Id": image_id, "RepoDigests": repo_digests}])
+    sys.exit(0)
+if cmd == "create":
+    cid = "c" * 64
+    name = ""
+    mounts = []
+    extra = []
+    env = []
+    labels = {}
+    image = ""
+    i = 1
+    while i < len(args):
+        arg = args[i]
+        if arg == "--name":
+            name = args[i + 1]
+            i += 2
+        elif arg in ("--network", "--restart", "--workdir"):
+            i += 2
+        elif arg == "--label":
+            k, _, v = args[i + 1].partition("=")
+            labels[k] = v
+            i += 2
+        elif arg == "--mount":
+            spec = args[i + 1]
+            parts = dict(piece.split("=", 1) for piece in spec.split(",") if "=" in piece)
+            mounts.append({
+                "Type": "bind",
+                "Source": parts.get("source", ""),
+                "Destination": parts.get("target", ""),
+                "Mode": "",
+                "RW": "readonly" not in spec.split(","),
+                "Propagation": "rprivate",
+            })
+            i += 2
+        elif arg == "--add-host":
+            extra.append(args[i + 1])
+            i += 2
+        elif arg == "-e":
+            env.append(args[i + 1])
+            i += 2
+        else:
+            image = arg
+            break
+    image_id = image.rsplit("@", 1)[1]
+    (state / "create.json").write_text(json.dumps({
+        "id": cid,
+        "name": name,
+        "mounts": mounts,
+        "extra": extra,
+        "env": env,
+        "labels": labels,
+        "image": image,
+        "image_id": image_id,
+    }))
+    sys.stdout.write(cid + "\n")
+    sys.exit(0)
+if cmd == "inspect":
+    if (state / "removed").exists():
+        sys.stdout.write("[]\n")
+        sys.exit(1)
+    create_path = state / "create.json"
+    if not create_path.exists():
+        sys.stdout.write("[]\n")
+        sys.exit(1)
+    data = json.loads(create_path.read_text())
+    cid = data["id"]
+    hostname = cid[:12]
+    config = {
+        "Hostname": hostname,
+        "Image": data["image"],
+        "Env": data["env"] + ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"],
+        "ExposedPorts": None,
+        "Labels": data["labels"],
+        "User": "",
+        "Tty": False,
+        "OpenStdin": False,
+        "WorkingDir": "/lab/repo",
+    }
+    host_config = {
+        "NetworkMode": "none",
+        "PortBindings": {},
+        "PublishAllPorts": False,
+        "Privileged": False,
+        "PidMode": "",
+        "IpcMode": "private",
+        "UTSMode": "",
+        "UsernsMode": "",
+        "Devices": [],
+        "CapAdd": None,
+        "Binds": None,
+        "Tmpfs": None,
+        "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0},
+        "AutoRemove": False,
+        "ExtraHosts": list(data["extra"]),
+        "SecurityOpt": None,
+    }
+    mounts = [dict(m) for m in data["mounts"]]
+    network_settings = {"Networks": {"none": {}}, "Ports": {}}
+    if mode == "inspect_bad_network":
+        host_config["NetworkMode"] = "bridge"
+        network_settings["Networks"] = {"bridge": {}}
+    elif mode == "inspect_bad_port":
+        host_config["PortBindings"] = {"8443/tcp": [{"HostPort": "8443"}]}
+        config["ExposedPorts"] = {"8443/tcp": {}}
+        network_settings["Ports"] = {"8443/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8443"}]}
+    elif mode == "inspect_privileged":
+        host_config["Privileged"] = True
+    elif mode == "inspect_bad_mount":
+        mounts.append({
+            "Type": "bind",
+            "Source": str(state),
+            "Destination": "/var/run/docker.sock",
+            "Mode": "",
+            "RW": True,
+            "Propagation": "rprivate",
+        })
+    elif mode == "inspect_repo_rw":
+        for mount in mounts:
+            if mount["Destination"] == "/lab/repo":
+                mount["RW"] = True
+    elif mode == "inspect_extra_env":
+        config["Env"].append("DOCKER_HOST=tcp://host:2375")
+    elif mode == "inspect_host_pid":
+        host_config["PidMode"] = "host"
+    elif mode == "inspect_extra_host":
+        host_config["ExtraHosts"].append("evil.example:10.0.0.1")
+    emit([{
+        "Id": cid,
+        "Name": "/" + data["name"],
+        "Image": data["image_id"],
+        "Config": config,
+        "HostConfig": host_config,
+        "Mounts": mounts,
+        "State": {"Status": "created", "Running": False},
+        "NetworkSettings": network_settings,
+    }])
+    sys.exit(0)
+if cmd == "start":
+    if mode == "timeout":
+        time.sleep(30)
+        sys.exit(0)
+    data = json.loads((state / "create.json").read_text())
+    env = {}
+    for entry in data["env"]:
+        key, _, value = entry.partition("=")
+        env[key] = value
+    out_source = next(m["Source"] for m in data["mounts"] if m["Destination"] == "/out")
+    out_path = Path(out_source) / "verification.json"
+    if mode == "symlink_report":
+        target = state / "host-secret.txt"
+        target.write_text("DO NOT READ")
+        out_path.symlink_to(target)
+        sys.exit(0)
+    if mode in ("valid", "pytest_fail", "invalid_report", "readonly_report"):
+        targets = json.loads(env["TOLLGATE_PROBE_TARGETS_JSON"])
+        attempts = [{
+            "category": item["category"],
+            "host": item["host"],
+            "port": item["port"],
+            "status": "blocked",
+            "errno": 101,
+            "error": "Network is unreachable",
+        } for item in targets]
+        report = {
+            "schema_version": 1,
+            "kind": "isoc_taler_real_lab_verification",
+            "run_id": env["TOLLGATE_RUN_ID"],
+            "container_hostname": data["id"][:12],
+            "image_ref": env["TOLLGATE_ISOLATION_IMAGE"],
+            "image_id": env["TOLLGATE_ISOLATION_IMAGE_ID"],
+            "status": "complete",
+            "versions": {
+                "taler-exchange": "1.6.16-0+trixie",
+                "taler-merchant": "1.6.24-0+trixie",
+                "libeufin-bank": "1.6.11-0+trixie",
+                "taler-wallet-cli": "1.6.46-0+trixie",
+            },
+            "components": {
+                "wallet": {"ok": True},
+                "merchant": {"ok": True},
+                "exchange": {"ok": True},
+                "funding": {
+                    "ok": True,
+                    "currency": "TESTKUDOS",
+                    "flags": {
+                        "test_currency_only": True,
+                        "wallet_withdrawal_completed": True,
+                        "positive_balance": True,
+                    },
+                },
+                "tls": {
+                    "ok": True,
+                    "flags": {
+                        "chain_verified": True,
+                        "hostname_verified": True,
+                        "sni_verified": True,
+                        "untrusted_rejected": True,
+                        "wrong_hostname_rejected": True,
+                        "verified_without_insecure_flags": True,
+                    },
+                },
+                "isolation": {
+                    "ok": True,
+                    "attempts": attempts,
+                    "flags": {
+                        "active_probes_blocked": True,
+                        "loopback_only": True,
+                        "no_default_route": True,
+                        "no_docker_socket": True,
+                        "host_and_external_unreachable": True,
+                        "probes_while_services_running": True,
+                        "loopback_positive": True,
+                        "services_responded_after_probe": True,
+                    },
+                },
+                "cleanup": {
+                    "ok": True,
+                    "flags": {
+                        "services_stopped": True,
+                        "ports_closed": True,
+                        "postgres_stopped": True,
+                        "temp_removed": True,
+                    },
+                },
+            },
+        }
+        if mode == "invalid_report":
+            report["components"]["tls"]["flags"]["untrusted_rejected"] = False
+        out_path.write_text(json.dumps(report))
+        if mode == "readonly_report":
+            out_path.chmod(0o444)
+    sys.exit(1 if mode == "pytest_fail" else 0)
+if cmd == "rm":
+    (state / "removed").write_text("removed\n")
+    sys.stdout.write("removed\n")
+    sys.exit(0)
+sys.exit(1)
+'''
+
+
+def _fake_docker(tmp_path: Path, monkeypatch, mode: str) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    state = tmp_path / "docker-state"
+    state.mkdir()
+    script = bin_dir / "docker"
+    script.write_text(FAKE_DOCKER_SCRIPT)
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("FAKE_DOCKER_STATE", str(state))
+    monkeypatch.setenv("FAKE_DOCKER_MODE", mode)
+    return state
+
+
+def _docker_calls(state: Path) -> list[list[str]]:
+    return [
+        json.loads(line)
+        for line in (state / "calls.jsonl").read_text().splitlines()
+        if line.strip()
+    ]
+
+
+def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeypatch):
+    state = _fake_docker(tmp_path, monkeypatch, "valid")
+    results = tmp_path / "results"
+    req = _real_req(results_dir=results, run_id="real-valid")
+    rc = model.run_request(req)
+    assert rc == 0
+    run_dir = results / "real-valid"
+    record = json.loads((run_dir / "run.json").read_text())
+    assert record["status"] == "PASS"
+    assert record["evidence_class"] == "real"
+    assert record["real_checkout"] is True
+    assert record["verification_valid"] is True
+    assert record["cleanup_ok"] is True
+    assert record["container"]["created"] is True
+    assert record["container"]["isolation_valid"] is True
+    assert record["container"]["started"] is True
+    assert record["container"]["removed"] is True
+    assert record["verification"]["components"]["funding"]["currency"] == "TESTKUDOS"
+    assert (run_dir / "verification.json").exists()
+    calls = _docker_calls(state)
+    assert any(call[:2] == ["image", "inspect"] for call in calls)
+    assert any(call[0] == "create" for call in calls)
+    assert any(call[0] == "start" for call in calls)
+    assert any(call[0] == "rm" for call in calls)
+
+
+@pytest.mark.parametrize(
+    "mode,expected_fragment",
+    [
+        ("missing_report", "missing verification.json"),
+        ("invalid_report", "tls flag untrusted_rejected is not true"),
+    ],
+)
+def test_real_suite_fails_closed_when_report_missing_or_invalid(
+    tmp_path, monkeypatch, mode, expected_fragment
+):
+    _fake_docker(tmp_path, monkeypatch, mode)
+    results = tmp_path / "results"
+    rc = model.run_request(_real_req(results_dir=results, run_id=f"real-{mode}"))
+    assert rc == 1
+    record = json.loads((results / f"real-{mode}" / "run.json").read_text())
+    assert record["status"] == "FAIL"
+    assert record["evidence_class"] == "unknown"
+    assert record["real_checkout"] is False
+    assert record["verification_valid"] is False
+    assert expected_fragment in str(record["verification_error"])
+
+
+def test_real_suite_replaces_readonly_report_with_sanitized_copy(tmp_path, monkeypatch):
+    state = _fake_docker(tmp_path, monkeypatch, "readonly_report")
+    results = tmp_path / "results"
+    rc = model.run_request(_real_req(results_dir=results, run_id="real-ro"))
+    assert rc == 0
+    run_dir = results / "real-ro"
+    record = json.loads((run_dir / "run.json").read_text())
+    assert record["status"] == "PASS"
+    assert record["real_checkout"] is True
+    assert record["evidence_class"] == "real"
+    report_path = run_dir / "verification.json"
+    assert report_path.stat().st_mode & 0o200
+    assert json.loads(report_path.read_text())["status"] == "complete"
+    assert (state / "removed").exists()
+
+
+def test_real_suite_rejects_symlinked_report_without_reading_target(tmp_path, monkeypatch):
+    state = _fake_docker(tmp_path, monkeypatch, "symlink_report")
+    results = tmp_path / "results"
+    rc = model.run_request(_real_req(results_dir=results, run_id="real-symlink"))
+    assert rc == 1
+    record = json.loads((results / "real-symlink" / "run.json").read_text())
+    assert record["status"] == "FAIL"
+    assert record["real_checkout"] is False
+    assert record["evidence_class"] == "unknown"
+    assert "must not be a symlink" in str(record["verification_error"])
+    target = state / "host-secret.txt"
+    assert target.read_text() == "DO NOT READ"
+    assert (state / "removed").exists()
+
+
+def test_real_suite_pytest_failure_never_sets_real_checkout(tmp_path, monkeypatch):
+    _fake_docker(tmp_path, monkeypatch, "pytest_fail")
+    results = tmp_path / "results"
+    rc = model.run_request(_real_req(results_dir=results, run_id="real-fail"))
+    assert rc == 1
+    record = json.loads((results / "real-fail" / "run.json").read_text())
+    assert record["status"] == "FAIL"
+    assert record["evidence_class"] == "unknown"
+    assert record["real_checkout"] is False
+    assert record["container"]["removed"] is True
+
+
+def test_real_suite_image_digest_mismatch_refused_before_create(tmp_path, monkeypatch):
+    state = _fake_docker(tmp_path, monkeypatch, "image_mismatch")
+    results = tmp_path / "results"
+    rc = model.run_request(_real_req(results_dir=results, run_id="real-mismatch"))
+    assert rc == 1
+    record = json.loads((results / "real-mismatch" / "run.json").read_text())
+    assert record["status"] == "FAIL"
+    assert record["evidence_class"] == "unknown"
+    assert record["real_checkout"] is False
+    assert "digest mismatch" in str(record["failure_reason"])
+    assert not any(call[0] == "create" for call in _docker_calls(state))
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "inspect_bad_network",
+        "inspect_bad_port",
+        "inspect_privileged",
+        "inspect_bad_mount",
+        "inspect_repo_rw",
+        "inspect_extra_env",
+        "inspect_host_pid",
+        "inspect_extra_host",
+    ],
+)
+def test_real_suite_bad_inspect_refused_before_start_and_container_removed(
+    tmp_path, monkeypatch, mode
+):
+    state = _fake_docker(tmp_path, monkeypatch, mode)
+    results = tmp_path / "results"
+    rc = model.run_request(_real_req(results_dir=results, run_id=f"real-{mode}"))
+    assert rc == 1
+    record = json.loads((results / f"real-{mode}" / "run.json").read_text())
+    assert record["status"] == "FAIL"
+    assert record["evidence_class"] == "unknown"
+    assert record["real_checkout"] is False
+    assert record["container"]["created"] is True
+    assert record["container"]["isolation_valid"] is False
+    assert "container isolation validation failed" in record["container"]["isolation_error"]
+    assert record["container"]["removed"] is True
+    assert record["cleanup_ok"] is True
+    calls = _docker_calls(state)
+    assert any(call[0] == "create" for call in calls)
+    assert any(call[0] == "inspect" for call in calls)
+    assert any(call[0] == "rm" for call in calls)
+    assert not any(call[0] == "start" for call in calls)
+    assert (state / "removed").exists()
+
+
+def test_real_suite_timeout_removes_container_and_never_sets_real_checkout(
+    tmp_path, monkeypatch
+):
+    state = _fake_docker(tmp_path, monkeypatch, "timeout")
+    results = tmp_path / "results"
+    req = _real_req(results_dir=results, run_id="real-timeout", timeout=1.0)
+    rc = model.run_request(req)
+    assert rc == 124
+    record = json.loads((results / "real-timeout" / "run.json").read_text())
+    assert record["status"] == "TIMEOUT"
+    assert record["timed_out"] is True
+    assert record["evidence_class"] == "unknown"
+    assert record["real_checkout"] is False
+    assert record["container"]["started"] is True
+    assert record["container"]["removed"] is True
+    assert record["cleanup_ok"] is True
+    assert record["duration_seconds"] < 15
+    calls = _docker_calls(state)
+    assert any(call[0] == "start" for call in calls)
+    assert any(call[0] == "rm" for call in calls)
+    assert (state / "removed").exists()
+
+
+def test_real_suite_refuses_test_paths_outside_repository(tmp_path):
+    outside = tmp_path / "outside_test.py"
+    outside.write_text("def test_noop():\n    pass\n")
+    with pytest.raises(model.RefusalError, match="inside the repository mount"):
+        model.validate_request(
+            _real_req(test_paths=[str(outside)]),
+            env={},
+            isolation_probe=lambda image, timeout: None,
+        )
+
+
+def test_container_pytest_command_maps_repo_paths_and_disables_cache():
+    args = model.build_container_pytest_args(_real_req())
+    assert args[:3] == ["python3", "-m", "pytest"]
+    assert args[args.index("-c") + 1] == "/lab/repo/tollgate_test_lab/pytest.ini"
+    assert "--noconftest" in args
+    assert "-p" in args and args[args.index("-p") + 1] == "no:cacheprovider"
+    marker_at = [index for index, item in enumerate(args) if item == "-m"][-1]
+    assert args[marker_at + 1] == "isoc_real"
+    assert "/lab/repo/tollgate_test_lab/tests" in args
+
+
+def test_discover_probe_targets_includes_external_and_host_or_management():
+    targets = model.discover_probe_targets()
+    categories = {item["category"] for item in targets}
+    hosts = {item["host"] for item in targets}
+    assert "external" in categories
+    assert "metadata" in categories
+    assert categories & {"host", "management"}
+    assert "169.254.169.254" in hosts
+    assert len(targets) == len({(item["host"], item["port"]) for item in targets})
+    for item in targets:
+        host = str(item["host"])
+        if ":" in host:
+            assert not ipaddress.ip_address(host).is_link_local
