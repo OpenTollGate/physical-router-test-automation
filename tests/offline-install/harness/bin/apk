@@ -73,7 +73,7 @@ case "$cmd" in
         ;;
     update)
         if [ -f "$HSTATE/no-uplink" ]; then
-            echo "ERROR: unable to fetch https://downloads.openwrt.org/releases/25.12.5/packages/aarch64_cortex-a53/packages/packages.adb: network unreachable" >&2
+            echo "ERROR: unable to fetch https://downloads.openwrt.org/releases/25.12.7/packages/aarch64_cortex-a53/packages/packages.adb: network unreachable" >&2
             echo "ERROR: unable to update repositories" >&2
             exit 1
         fi

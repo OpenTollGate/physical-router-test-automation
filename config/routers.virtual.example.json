@@ -9,7 +9,7 @@
       "sshPort": 2201,
       "arch": "x86_64",
       "tollgateSsidPrefix": "TollGate-",
-      "openwrtVersion": "24.10.1",
+      "openwrtVersion": "25.12.7",
       "openwrtTarget": "x86/64",
       "openwrtProfile": "generic"
     },
@@ -21,7 +21,7 @@
       "sshPort": 2202,
       "arch": "x86_64",
       "tollgateSsidPrefix": "TollGate-",
-      "openwrtVersion": "24.10.1",
+      "openwrtVersion": "25.12.7",
       "openwrtTarget": "x86/64",
       "openwrtProfile": "generic"
     }

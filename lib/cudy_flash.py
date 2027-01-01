@@ -62,9 +62,11 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from lib import fresh_flash as ff
+from lib import openwrt_minimum as om
 
 # ---------------------------------------------------------------------------
 # Device / target facts (all verified — see docs/cudy-wr3000-flashing.md)
@@ -80,8 +82,9 @@ BOARD_NAME_TOKEN = "cudy,wr3000-v1"
 SUPPORTED_DEVICES = (BOARD_NAME_TOKEN, "R31")
 ARCH = "aarch64_cortex-a53"
 
-#: the mainline release the lane targets (same target/board as the transitional)
-MAINLINE_RELEASE = "25.12.5"
+#: the mainline release the lane targets (same target/board as the transitional):
+#: 25.12.7, the minimum supported release (owner ruling 2026-12-25 — lib/openwrt_minimum.py)
+MAINLINE_RELEASE = om.MINIMUM_OPENWRT
 UPSTREAM_SUMS_URL = (
     f"https://downloads.openwrt.org/releases/{MAINLINE_RELEASE}/targets/{TARGET}/sha256sums"
 )
@@ -134,7 +137,7 @@ LOCAL_TRANSITIONAL_CANDIDATES = (
 def mainline_image_filename(
     release: str = MAINLINE_RELEASE, target: str = TARGET_TOKEN, board: str = BOARD
 ) -> str:
-    """``openwrt-25.12.5-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin``.
+    """``openwrt-25.12.7-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin``.
 
     Derived from the target/board token rather than hardcoded, so the lane cannot
     silently flash (or *claim* to flash) the MT3000 filename ``lib/fresh_flash.py``
@@ -143,10 +146,14 @@ def mainline_image_filename(
     return f"openwrt-{release}-{target}-{board}-squashfs-sysupgrade.bin"
 
 
-#: the operator's verified mainline image (matches downloads.openwrt.org
-#: ``sha256sums`` for 25.12.5/mediatek/filogic — verified 2026-09-27)
+#: the mainline image.  The sha256 is the release's own ``sha256sums`` entry for
+#: 25.12.7/mediatek/filogic (read 2026-12-26).  The two flash stages were
+#: exercised END TO END on hardware on 2026-09-27 with 25.12.5
+#: (:data:`HARDWARE_VERIFIED_DATE`); the first 25.12.7 stage-2 flash is a
+#: rehearsal — the pin moved for the minimum ruling, not after a bench run.
+MAINLINE_PIN_VERIFIED_DATE = "2026-12-26"
 MAINLINE_IMAGE_FILENAME = mainline_image_filename()
-MAINLINE_IMAGE_SHA256 = "be876cf5335ab757874cd19f806b01f2271d8c20a1a0e68f1680019346c4408a"
+MAINLINE_IMAGE_SHA256 = "04e0a451d64abdbbed196019fa01339ca0a12e51ecb7ce312f51c90b203a6409"
 MAINLINE_IMAGE_SIZE = 9699606
 MAINLINE_IMAGE_URL = (
     f"https://downloads.openwrt.org/releases/{MAINLINE_RELEASE}/targets/{TARGET}/"
@@ -347,13 +354,19 @@ def validate_transitional_filename(filename: str) -> list[str]:
 
 
 def validate_mainline_filename(
-    filename: str, *, release: str = MAINLINE_RELEASE, board: str = BOARD
+    filename: str,
+    *,
+    release: str = MAINLINE_RELEASE,
+    board: str = BOARD,
+    env: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Problems with a stage-2 filename (``[]`` = OK).
 
     Both the release and the board token are required, and the board token is the
     Cudy one — so the MT3000 image ``lib/fresh_flash.py`` pins can never be staged
-    here by accident.
+    here by accident.  And the named release must be at or above the minimum
+    (25.12.7): the one sentence from :mod:`lib.openwrt_minimum`, unless
+    ``PRTA_ALLOW_UNSUPPORTED_OPENWRT=1`` is set.
     """
     base = os.path.basename(filename or "").lower()
     problems: list[str] = []
@@ -362,6 +375,7 @@ def validate_mainline_filename(
             problems.append(f"stage-2 image filename {os.path.basename(filename or '')!r} is missing {token!r}")
     if not base.endswith(".bin"):
         problems.append(f"stage-2 image filename {os.path.basename(filename or '')!r} does not end in .bin")
+    problems += om.image_refusals(base, env=env)
     if "gl-mt3000" in base:
         problems.append(
             f"stage-2 image filename {os.path.basename(filename or '')!r} is the MT3000 bench image — "
@@ -966,14 +980,27 @@ def post_transitional_identity_violations(board_output: str) -> list[str]:
 
 
 def post_mainline_identity_violations(
-    board_output: str, *, expect_release: str = MAINLINE_RELEASE
+    board_output: str,
+    *,
+    expect_release: str = MAINLINE_RELEASE,
+    env: Mapping[str, str] | None = None,
 ) -> list[str]:
-    """After stage 2: the box must be the Cudy board on the mainline release."""
+    """After stage 2: the box must be the Cudy board on the mainline release.
+
+    The release the box *reports* is also judged against the minimum
+    (:mod:`lib.openwrt_minimum`): a box left below 25.12.7 — or on a build that
+    names no stable release — is a violation with the one sentence.
+    """
     text = (board_output or "").strip()
     lower = text.lower()
     problems: list[str] = []
     if BOARD_NAME_TOKEN not in lower and BOARD not in lower:
         problems.append(f"post-flash board is not {BOARD_NAME_TOKEN}: {text[:120]!r}")
+    standing = om.evaluate(
+        om.version_from_device_output(text), device="the flashed Cudy", env=env
+    )
+    if not standing.supported:
+        problems.append(standing.verdict)
     if expect_release not in text:
         problems.append(f"post-flash OpenWrt release is not {expect_release}: {text[:120]!r}")
     if "snapshot" in lower:

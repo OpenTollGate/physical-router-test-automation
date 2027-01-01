@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from lib import openwrt_minimum as om
 from lib.preflight import (
     RouterProbe,
     SshError,
@@ -38,7 +39,7 @@ HEALTHY_RESPONSES = {
     "uci -q get tollgate.device.code": "A1B2\n",
     "iwinfo 2>/dev/null | grep ESSID": 'ESSID: "TollGate-A1B2"\nESSID: "c08r4d0r-A1B2"\n',
     "uci show wireless 2>/dev/null | grep '\\.ssid='": "",
-    ". /etc/openwrt_release 2>/dev/null && echo $DISTRIB_DESCRIPTION": "OpenWrt 24.10.1\n",
+    ". /etc/openwrt_release 2>/dev/null && echo $DISTRIB_DESCRIPTION": "OpenWrt 25.12.7 r0-0\n",
     "opkg list-installed tollgate-wrt 2>/dev/null | awk '{print $3}'": "0.6.0-alpha4\n",
     "pidof tollgate-wrt": "1234\n",
     "pidof nodogsplash": "1235\n",
@@ -58,7 +59,7 @@ class TestProbeRouter:
         assert probe.device_code == "A1B2"
         assert probe.captive_ssid == "TollGate-A1B2"
         assert probe.private_ssid == "c08r4d0r-A1B2"
-        assert probe.firmware == "OpenWrt 24.10.1"
+        assert probe.firmware == "OpenWrt 25.12.7 r0-0"
         assert probe.tollgate_version == "0.6.0-alpha4"
         assert probe.tollgate_running
         assert probe.nodogsplash_running
@@ -251,7 +252,7 @@ def _snapshot(routers=None, adb=None, docker=None, virtual_lab=None):
 
 class TestComputeLanes:
     def _router(self, **kw):
-        base = {"ssh_ok": True, "tollgate_running": True}
+        base = {"ssh_ok": True, "tollgate_running": True, "firmware": "OpenWrt 25.12.7 r0-0"}
         base.update(kw)
         return base
 
@@ -265,6 +266,36 @@ class TestComputeLanes:
         lanes = compute_lanes(_snapshot(routers={"a": self._router()}))
         assert lanes["api"]["runnable"]
         assert lanes["scenarios"]["runnable"]
+
+    def test_router_below_the_minimum_is_not_a_device_under_test(self):
+        """The owner ruling (2026-12-25): below 25.12.7, or naming no stable release,
+        a router is out of every router lane — web (SSH only) is untouched."""
+        old = self._router(firmware="OpenWrt 24.10.1 r2886-27b9bfaf99")
+        snapshot = _snapshot(routers={"a": old}, adb={"available": True, "devices": [
+            {"serial": "X", "state": "device", "description": ""}]})
+        lanes = compute_lanes(snapshot)
+        assert not lanes["api"]["runnable"]
+        assert not lanes["phone"]["runnable"]
+        assert not lanes["scenarios"]["runnable"]
+        assert lanes["web"]["runnable"]
+        assert lanes["api"]["below_minimum"] == ["a"]
+        assert "BELOW the minimum" in lanes["api"]["detail"]
+        assert "24.10.1" in lanes["api"]["detail"]
+        for release in ("OpenWrt SNAPSHOT r34567-abcdef12", ""):
+            snap = _snapshot(routers={"a": self._router(firmware=release)})
+            assert not compute_lanes(snap)["api"]["runnable"], release
+
+    def test_override_keeps_a_below_minimum_router_a_candidate_but_names_it(self):
+        old = self._router(firmware="OpenWrt 25.12.6 r0-0")
+        snapshot = _snapshot(routers={"a": old})
+        env = {om.ALLOW_UNSUPPORTED_ENV: "1"}
+        lanes = compute_lanes(snapshot, env=env)
+        assert lanes["api"]["runnable"]
+        assert lanes["api"]["below_minimum"] == ["a"]
+        assert "BELOW the minimum" in lanes["api"]["detail"]
+        # "true" and "1 " are not the override: it is exactly 1
+        for value in ("true", "1 ", "yes"):
+            assert not compute_lanes(snapshot, env={om.ALLOW_UNSUPPORTED_ENV: value})["api"]["runnable"]
 
     def test_phone_needs_adb_device_state(self):
         routers = {"a": self._router()}
@@ -435,7 +466,7 @@ class TestFormatChecklist:
             "routers": {
                 "alpha": {"ssh_ok": True, "host": "10.0.0.1", "brand": "net4sats",
                           "device_code": "A1B2", "captive_ssid": "Net4sats-A1B2",
-                          "private_ssid": "c08r4d0r-A1B2", "firmware": "OpenWrt 24.10.1",
+                          "private_ssid": "c08r4d0r-A1B2", "firmware": "OpenWrt 25.12.7 r0-0",
                           "tollgate_version": "0.6.0", "tollgate_running": True,
                           "nodogsplash_running": True, "ssids": ["Net4sats-A1B2"]},
                 "beta": {"ssh_ok": False, "host": "10.0.0.2", "ssh_error": "timeout"},

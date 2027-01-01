@@ -51,7 +51,10 @@ APT_PACKAGES = [
     "python3",
 ]
 
-DEFAULT_OPENWRT_VERSION = "24.10.1"
+#: 25.12.7 — the minimum supported release (owner ruling 2026-12-25; lib/openwrt_minimum.py).
+#: The 24.10 generation is no longer the default: a VM on it is refused by the
+#: session gate unless PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set.
+DEFAULT_OPENWRT_VERSION = "25.12.7"
 DEFAULT_WORKDIR = "~/tollgate-virtual-lab"
 POC_BRIDGE = "tg-poc-br"
 POC_TAP = "tg-poc-tap"

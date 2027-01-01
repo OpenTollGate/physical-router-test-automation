@@ -18,10 +18,11 @@ Recovery    serial U-Boot; U-Boot web recovery is dead over the replicator
 
 ## Supported OS
 
-Either is acceptable; record it per router:
+**25.12.7 or later is the minimum** (owner ruling 2026-12-25); record the version per router:
 
-- **OpenWrt 24.10.x** — `opkg` / `.ipk`
-- **OpenWrt 25.x** — `apk` / `.apk`
+- **OpenWrt 25.12.7 or later** — `apk` / `.apk` — supported
+- **OpenWrt 24.10.x** — `opkg` / `.ipk` — below the minimum: refused by the session gate
+  unless `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is set (a deliberate exception, never a default)
 
 TollGate publishes `tollgate-wrt` for `mips_24kc` in both formats. The deploy
 layer already detects `apk` vs `opkg`; the profile records the expected format so

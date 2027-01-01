@@ -2,6 +2,7 @@
 import { existsSync } from 'fs';
 import { runCommand } from '../tests/helpers/command.mjs';
 import { copyToRouter, remotePathFor, shellQuote, ssh } from '../tests/helpers/ssh.mjs';
+import { requireSupportedImage } from './lib/openwrt-minimum.mjs';
 
 function usage() {
 	console.log('Usage: TOLLGATE_ENABLE_SYSUPGRADE_FLASHING=true TOLLGATE_ETHERNET_INTERFACES=enx0,enx1 TOLLGATE_LUCI_PASSWORD=<password> scripts/flash-routers.mjs <firmware-image>');
@@ -39,6 +40,11 @@ if (process.env.TOLLGATE_ENABLE_SYSUPGRADE_FLASHING !== 'true') {
 	usage();
 	throw new Error('sysupgrade flashing is disabled by default; set TOLLGATE_ENABLE_SYSUPGRADE_FLASHING=true only when recovery is available');
 }
+// The minimum supported OpenWrt (owner ruling 2026-12-25): the image is judged by
+// its name here, before any router is seen — so nothing is copied to or flashed
+// on any of them. Throws the refusal; PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 (exactly
+// 1) warns on stderr instead and the run proceeds.
+requireSupportedImage(imagePath, { device: 'every router this run sees' });
 const interfaces = (process.env.TOLLGATE_ETHERNET_INTERFACES || '').split(',').map(value => value.trim()).filter(Boolean);
 if (!interfaces.length) throw new Error('TOLLGATE_ETHERNET_INTERFACES is required');
 

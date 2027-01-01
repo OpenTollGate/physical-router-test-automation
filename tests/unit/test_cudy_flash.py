@@ -134,7 +134,8 @@ def test_classify_model_on_empty_input_is_unknown():
 
 
 def test_mainline_filename_is_derived_from_the_board_token_not_the_mt3000():
-    assert cf.MAINLINE_IMAGE_FILENAME == "openwrt-25.12.5-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin"
+    assert cf.MAINLINE_RELEASE == "25.12.7"  # the minimum supported release
+    assert cf.MAINLINE_IMAGE_FILENAME == "openwrt-25.12.7-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin"
     assert cf.mainline_image_filename("24.10.8", "mediatek-filogic", "cudy_wr3000-v1").startswith("openwrt-24.10.8-")
     # it must NOT be the MT3000 filename lib/fresh_flash.py pins for the other box
     assert cf.MAINLINE_IMAGE_FILENAME != ff.BENCH_IMAGE_FILENAME
@@ -145,7 +146,7 @@ def test_validate_transitional_filename_requires_the_exact_vendored_name():
     assert cf.validate_transitional_filename(cf.TRANSITIONAL_IMAGE_FILENAME) == []
     for wrong in (
         "openwrt-mediatek-filogic-cudy_wr3000-v1-sysupgrade(1).bin",
-        "openwrt-25.12.5-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin",
+        "openwrt-25.12.7-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin",
         "cudy3000.bin",
         "",
     ):
@@ -158,9 +159,24 @@ def test_validate_mainline_filename_rejects_the_mt3000_and_the_wrong_board():
     assert cf.validate_mainline_filename(cf.MAINLINE_IMAGE_FILENAME) == []
     problems = cf.validate_mainline_filename(ff.BENCH_IMAGE_FILENAME)
     assert problems and any("MT3000" in p for p in problems)
-    wrong_board = cf.mainline_image_filename("25.12.5", "mediatek-filogic", "cudy_wr3000-v2")
+    wrong_board = cf.mainline_image_filename("25.12.7", "mediatek-filogic", "cudy_wr3000-v2")
     assert cf.validate_mainline_filename(wrong_board)
-    assert cf.validate_mainline_filename("openwrt-25.12.5-mediatek-filogic-cudy_wr3000-v1-rootfs.tar.gz")
+    assert cf.validate_mainline_filename("openwrt-25.12.7-mediatek-filogic-cudy_wr3000-v1-rootfs.tar.gz")
+
+
+def test_validate_mainline_filename_refuses_a_release_below_the_minimum():
+    """The stage-2 image must be at or above 25.12.7 (owner ruling 2026-12-25)."""
+    old = cf.mainline_image_filename("25.12.5")
+    problems = cf.validate_mainline_filename(old, release="25.12.5")
+    assert problems == [
+        "image 'openwrt-25.12.5-mediatek-filogic-cudy_wr3000-v1-squashfs-sysupgrade.bin' (OpenWrt 25.12.5) "
+        "is below the minimum supported release 25.12.7 (owner ruling 2026-12-25: earlier releases lack its "
+        "security updates and are not supported here). Refusing. To proceed anyway, set "
+        "PRTA_ALLOW_UNSUPPORTED_OPENWRT=1: it warns and continues."
+    ]
+    assert cf.validate_mainline_filename(old, release="25.12.5", env={"PRTA_ALLOW_UNSUPPORTED_OPENWRT": "1"}) == []
+    # with the default (25.12.7) expected, the older image also lacks the release token
+    assert len(cf.validate_mainline_filename(old)) == 2
 
 
 def test_verify_image_refuses_a_sha256_mismatch(tmp_path):
@@ -193,7 +209,9 @@ def test_verify_image_reports_a_missing_file(tmp_path):
 def test_verify_transitional_and_mainline_pin_both_real_hashes():
     """The two hashes the docs publish are the two the code pins."""
     assert cf.TRANSITIONAL_IMAGE_SHA256 == "8ee579d1b970488ee06f47964ac27ef88bc627b563cea00b88f1cb3a2917ec64"
-    assert cf.MAINLINE_IMAGE_SHA256 == "be876cf5335ab757874cd19f806b01f2271d8c20a1a0e68f1680019346c4408a"
+    # mainline: the 25.12.7/mediatek/filogic sha256sums entry (read 2026-12-26)
+    assert cf.MAINLINE_IMAGE_SHA256 == "04e0a451d64abdbbed196019fa01339ca0a12e51ecb7ce312f51c90b203a6409"
+    assert cf.MAINLINE_PIN_VERIFIED_DATE == "2026-12-26"
     assert cf.TRANSITIONAL_IMAGE_SIZE == 9964331
     assert cf.MAINLINE_IMAGE_SIZE == 9699606
 
@@ -485,7 +503,9 @@ def test_post_mainline_identity_accepts_the_release_and_rejects_a_stale_snapshot
     problems = cf.post_mainline_identity_violations(stale)
     assert any("stage 2 did not land" in p for p in problems)
     wrong = "glinet,gl-mt3000\nOpenWrt 24.10.1|mips_24kc"
-    assert len(cf.post_mainline_identity_violations(wrong)) == 3  # board, release, arch
+    problems = cf.post_mainline_identity_violations(wrong)
+    assert len(problems) == 4  # board, below the minimum, release, arch
+    assert any("OpenWrt 24.10.1 on the flashed Cudy is below the minimum" in p for p in problems)
 
 
 def test_no_tollgate_state_violations_is_reused_from_fresh_flash():

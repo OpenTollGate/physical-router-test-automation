@@ -4,6 +4,7 @@ import { ssh, copyToRouter, remotePathFor, shellQuote } from '../helpers/ssh.mjs
 import { waitForRouterCommand } from '../helpers/router-config.mjs';
 import { isSafeForNetworkTests } from '../helpers/network.mjs';
 import { installPackage, listInstalledPackages } from '../helpers/router-packages.mjs';
+import { requireSupportedImage } from '../../scripts/lib/openwrt-minimum.mjs';
 
 /**
  * Upgrade tests support two paths, but only package install is enabled by
@@ -90,6 +91,11 @@ test.describe('firmware upgrade', () => {
 		test.skip(process.env.TOLLGATE_ENABLE_SYSUPGRADE_TESTS !== 'true', 'sysupgrade is disabled by default; enable only with external recovery available');
 		const imagePath = process.env.TOLLGATE_FIRMWARE_IMAGE;
 		test.skip(!imagePath, 'TOLLGATE_FIRMWARE_IMAGE is required (path to .img/.bin)');
+		// The minimum supported OpenWrt (owner ruling 2026-12-25): the image is
+		// judged by its name before anything is copied to the router. An image
+		// below 25.12.7, or one that names no stable release, fails here with the
+		// one sentence; PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 (exactly 1) warns and proceeds.
+		requireSupportedImage(imagePath, { device: 'the router about to be sysupgraded' });
 		test.skip(!isSafeForNetworkTests(), 'router must be reachable via ethernet');
 
 		const router = getRouter();

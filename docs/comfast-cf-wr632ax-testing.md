@@ -1,5 +1,14 @@
 # COMFAST CF-WR632AX — OpenWrt 25.12.5 + TollGate image: flash & test
 
+> **Read the versions here as the record of the run, not as the supported release.** The minimum
+> supported OpenWrt is **25.12.7** (owner ruling 2026-12-25), and `build-image.sh` now defaults to
+> `OPENWRT_RELEASE=25.12.7` (the 25.12.7 ImageBuilder and `comfast_cf-wr632ax` sysupgrade image
+> exist in that release). The commands, artifact names and hashes below were written on
+> **25.12.5** — below the minimum: such an image is refused by the session gate unless
+> `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` is set. A 25.12.7 build with this runbook has not been
+> exercised on hardware yet; the first one is a rehearsal. The device-specific floor stays:
+> OpenWrt >= 25.12.5 (the memory-speed fix).
+
 **Lane:** `scripts/comfast-cf-wr632ax/build-image.sh` (build) — this page is the tester's page
 **Artifact:** `openwrt-25.12.5-mediatek-filogic-comfast_cf-wr632ax-squashfs-sysupgrade-tollgate-0.6.0-alpha4-pre19.bin`
 **sha256:** `908d64c575c08c2623c12710811e9f4cb7c77fbb9deaae9cc2345897dc06a594`
@@ -166,7 +175,7 @@ The script:
    baked-in apk inside the assembled rootfs is byte-identical to the verified apk;
 4. copies the image and its `.manifest` back and re-verifies the sha256 locally.
 
-Env overrides: `BUILD_HOST`, `SSH`, `SCP`, `REMOTE_DIR`, `OPENWRT_RELEASE` (default `25.12.5`),
+Env overrides: `BUILD_HOST`, `SSH`, `SCP`, `REMOTE_DIR`, `OPENWRT_RELEASE` (default `25.12.7`, the minimum supported release),
 `TOLLGATE_RELEASE` (default `v0.6.0-alpha4-pre19`), `TOLLGATE_ASSET`, `TOLLGATE_REPO`,
 `WORK_DIR`, `OUT_DIR`. No secrets, no device access, no flashing.
 

@@ -467,6 +467,7 @@ def router(request, backend):
         port=int(ssh_port) if ssh_port else None,
         backend=backend,
     )
+    _openwrt_minimum_gate(router)
 
     # Rust backend's DhcpLeasesResolver needs the client IP in /tmp/dhcp.leases.
     # In cloud lab the container uses a static IP that never appears via DHCP.
@@ -508,6 +509,7 @@ def secondary_router(backend):
             port=int(port) if port else None,
             backend=backend,
         )
+        _openwrt_minimum_gate(secondary)
     finally:
         if original_password is None:
             os.environ.pop("TOLLGATE_SSH_PASSWORD", None)
@@ -538,12 +540,41 @@ def chain_routers(backend):
             domain="",
             backend=backend,
         )
+        _openwrt_minimum_gate(r)
         routers.append(r)
 
     yield routers
 
     for r in routers:
         r.close()
+
+
+def _openwrt_minimum_gate(router: Router) -> None:
+    """Refuse the whole session on a device below the minimum supported OpenWrt.
+
+    The minimum is 25.12.7 (owner ruling 2026-12-25; the rule lives in
+    :mod:`lib.openwrt_minimum`).  One sentence names the device's version, the
+    minimum and the override, and the session stops with exit status 10 — before
+    anything has been written to the device.  With
+    ``PRTA_ALLOW_UNSUPPORTED_OPENWRT=1`` set the same sentence is a WARNING and
+    the session continues.  A device that does not answer the probe is not judged
+    here: the session's own unreachable-router handling reports that.
+    """
+    from lib import openwrt_minimum as om
+
+    label = os.environ.get("TOLLGATE_ROUTER_ID") or f"the router {router.host}"
+    try:
+        output = router.ssh(om.DEVICE_RELEASE_COMMAND, timeout=15)
+    except Exception as exc:  # noqa: BLE001 - a timeout is "no answer", not a verdict
+        log.warning("OpenWrt minimum gate not judged: the device did not answer (%s)", exc)
+        return
+    verdict = om.session_gate_verdict(output, device=label, env=os.environ)
+    if verdict is None:
+        return
+    log.error(verdict)
+    print(f"\n*** {verdict} ***\n", flush=True)
+    if not om.override_set():
+        pytest.exit(verdict, returncode=om.SESSION_REFUSED_EXIT_STATUS)
 
 
 def _degrade_session_to_skips(request, reason: str) -> None:

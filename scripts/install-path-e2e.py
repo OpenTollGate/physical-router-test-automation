@@ -42,6 +42,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from lib import fresh_flash as ff  # noqa: E402
+from lib import openwrt_minimum as om  # noqa: E402
 from lib import install_paths as ip  # noqa: E402
 from lib.bench_lock import BenchBusy, BenchLock  # noqa: E402
 
@@ -465,7 +466,7 @@ def dry_run(args: argparse.Namespace) -> int:
         run.record(
             "fresh-flash-image-verified",
             not problems,
-            f"{os.path.basename(image)} sha256 ok (OpenWrt 25.12.x / mediatek-filogic / gl-mt3000)"
+            f"{os.path.basename(image)} sha256 ok (OpenWrt >= {om.MINIMUM_OPENWRT} / mediatek-filogic / gl-mt3000)"
             if not problems
             else "; ".join(problems),
             evidence={"path": image, "sha256": ip.sha256_file(image)},
@@ -559,6 +560,44 @@ def dry_run(args: argparse.Namespace) -> int:
             run.facts["bench_release"] = release
             run.facts["bench_installed"] = version_out.strip()
 
+            # how the bench's CURRENT release stands against the minimum.  This
+            # dry run flashes nothing, so a bench found below the minimum is
+            # reported, not failed.  But do not read that as "the e2e will
+            # upgrade it": the bench phase runs its own pytest session, whose
+            # gate refuses a below-minimum bench (exit status 10) BEFORE
+            # test_03 flashes anything.  The door for such a bench is
+            # scripts/fresh-flash.py — no session gate, it flashes the pinned
+            # 25.12.7 image — and only then this e2e.
+            standing = om.evaluate(
+                om.version_from_device_output(release),
+                device=f"the bench {args.host}",
+                env=os.environ,
+            )
+            run.record(
+                "bench-openwrt-minimum",
+                True,
+                (standing.verdict or f"OpenWrt {standing.version} is at or above the minimum")
+                + (f" — informational: the bench is at or above the minimum, so the e2e's own "
+                   f"session gate lets it flash the pinned {om.MINIMUM_OPENWRT} image"
+                   if standing.supported and standing.standing == om.SUPPORTED else
+                   " — informational here, but the bench phase CANNOT upgrade this bench: its own "
+                   "pytest session is refused by the session gate before the first flash. Flash it "
+                   "with scripts/fresh-flash.py first (no session gate)"),
+                evidence={
+                    "version": standing.version,
+                    "standing": standing.standing,
+                    "minimum": om.MINIMUM_OPENWRT,
+                    "override": standing.overridden,
+                },
+                skipped=standing.standing != om.SUPPORTED,
+            )
+            run.facts["bench_openwrt_minimum"] = {
+                "version": standing.version,
+                "standing": standing.standing,
+                "minimum": om.MINIMUM_OPENWRT,
+                "override_env": om.ALLOW_UNSUPPORTED_ENV,
+            }
+
             # informational: what the bench carries RIGHT NOW (read-only).  The
             # policy gate itself runs after the fresh flash; this snapshot is
             # here so a stale/partial install cannot be mistaken for a result.
@@ -613,7 +652,10 @@ def flash_and_run(args: argparse.Namespace) -> int:
       3. refuses unless ``TOLLGATE_ENABLE_SYSUPGRADE_FLASHING=true``;
       4. takes the bench lock for the whole window (the test module holds it too,
          but the operator sees the refusal here first);
-      5. checks the router wallet is EMPTY before it lets pytest flash anything;
+      5. checks the bench already runs OpenWrt >= 25.12.7 — this phase's own
+         pytest session is refused by the session gate before it flashes, so it
+         cannot be what upgrades a below-minimum bench (that door is
+         ``scripts/fresh-flash.py``) — and that the router wallet is EMPTY;
       6. runs the reused happy-path suite as part of the same pytest session.
     """
     from lib.bench_lock import BenchBusy as _BenchBusy
@@ -628,6 +670,20 @@ def flash_and_run(args: argparse.Namespace) -> int:
         print("[install-paths] FAIL-FAST: refusing to start two flash cycles for a release that "
               "cannot satisfy the POLICY/guard assertion.")
         return EXIT_POLICY_UNSUPPORTED
+
+    # 1b. the image the bench phase flashes is itself at or above the minimum --
+    # judged by name before the lock is taken; the sha256 check stays with the flash.
+    try:
+        image = ff.resolve_image_path(args.image)
+    except ff.ImageInvalid:
+        image = ""
+    if image:
+        image_problems = ff.validate_image_filename(image, env=os.environ)
+        if image_problems:
+            print("[install-paths] REFUSING: the fresh-flash image is not one this harness flashes:")
+            for problem in image_problems:
+                print(f"  - {problem}")
+            return EXIT_CHECK_FAILED
 
     # 2. the operator choice the installer needs -----------------------------
     if not args.ln_address:
@@ -664,6 +720,20 @@ def flash_and_run(args: argparse.Namespace) -> int:
 
     try:
         print(f"[install-paths] holding {lock.path} as {lock.holder.raw}")
+
+        # 4b. the bench must already be at or above the minimum ----------------
+        # The pytest session this phase starts is refused by its own gate before
+        # test_03 flashes anything, so saying so here saves an hour of lock.
+        release, _ = _ssh_rc(args.host, ip.openwrt_release_command())
+        bench = om.evaluate(
+            om.version_from_device_output(release), device=f"the bench {args.host}", env=os.environ
+        )
+        if not bench.supported:
+            print("[install-paths] REFUSING: this phase cannot upgrade a bench below the minimum — "
+                  "its own pytest session is refused by the session gate before the first flash.")
+            print(f"[install-paths] {bench.verdict}")
+            print("[install-paths] The door for this bench: scripts/fresh-flash.py (it has no session gate).")
+            return EXIT_CHECK_FAILED
 
         # 5. wallet gate (a flash destroys money) ---------------------------
         if not args.skip_wallet_gate:

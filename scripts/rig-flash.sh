@@ -16,6 +16,18 @@
 # (latest 24.10.x, verified available for ipq40xx/ap3915i). Rollback image:
 # 24.10.2 (the pre-flash version), kept in IMAGE_DIR.
 #
+# Minimum OpenWrt (owner ruling 2026-12-25): 25.12.7, and every lane below
+# judges the version it is asked to flash BEFORE its first write. The AP3915i
+# golden and rollback pins are BELOW that minimum and are left where they are
+# on purpose. The hardware record (conwrt's model JSON and the bench dossier):
+# on the TFTP path (`tftpboot` + `bootm`) both release lines boot; on the flash path (`sf read` + `bootm`) 25.12.6 and 25.12.7 boot from flash at load address 0x83600000 — the old “6.12 fails via sf read” result came from a unit whose CFG1 `boot_openwrt` still loads to 0x88000000, an address on which the 24.10.8 image fails too. What stays true: a unit whose CFG1 boot_openwrt
+# still loads to 0x88000000, or one that depends on `run boot_net`, flash-boots
+# no release. Moving this pin to 25.12.7 is therefore a bench rehearsal (ipq40xx
+# sysupgrade ab72e7c1..., 9,699,920 bytes) that verifies each unit's load
+# address first — a bench lane's work, not a pin edit. Until then a lane on
+# these pins is refused here by default (and by the PRTA session gate) unless
+# PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is set. The switch lane defaults to 25.12.7.
+#
 # Safety canon (~/conwrt-bench/docs/BENCH-CANON.md):
 #   - DHCP-disabled overlay is MANDATORY: the APs sit flat on the 192.168.13.0/24
 #     lab L2 via the stock switch; a default-config OpenWrt AP would be a rogue
@@ -31,6 +43,14 @@
 
 set -euo pipefail
 trap 'rm -rf "${overlay_dir:-}" 2>/dev/null || true' EXIT
+
+# The minimum supported OpenWrt (owner ruling 2026-12-25): the shared shell gate
+# (scripts/lib/openwrt-minimum.sh). Every lane judges the version it is asked to
+# flash BEFORE its first write to the unit; PRTA_ALLOW_UNSUPPORTED_OPENWRT=1 is
+# the deliberate exception (it warns and continues).
+readonly OPENWRT_MINIMUM_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/lib" && pwd)/openwrt-minimum.sh"
+# shellcheck source=lib/openwrt-minimum.sh
+. "$OPENWRT_MINIMUM_LIB"
 
 readonly IMAGE_DIR="${RIG_IMAGE_DIR:-$HOME/rig-flash-images}"
 readonly SOPS_KEY="${SOPS_AGE_KEY_FILE:-$HOME/.config/age/keys.txt}"
@@ -49,6 +69,8 @@ declare -A PINNED_INITRAMFS=(
 # GS1900-8HP #1 (OpenWrt lab switch) image pins — realtek/rtl838x.
 readonly SW_BOARD="zyxel,gs1900-8hp-a1"
 declare -A PINNED_SW_SYSUPGRADE=(
+  # 25.12.7 (the minimum): sha256 read from the release's sha256sums on 2026-12-26
+  [25.12.7]="8f32e8fa86acf1101cf9076d91cc653f888bcfeaa06791e0a89ae1e10ebd7dde"
   [25.12.5]="$(grep 'gs1900-8hp-a1-squashfs-sysupgrade' "$HOME/rig-flash-images/sha256sums-25.12.5-rtl838x" 2>/dev/null | cut -d' ' -f1)"
   [25.12.1]="$(grep 'gs1900-8hp-a1-squashfs-sysupgrade' "$HOME/rig-flash-images/sha256sums-25.12.1-rtl838x" 2>/dev/null | cut -d' ' -f1)"
 )
@@ -232,6 +254,7 @@ verify_unit() {
 
 cmd_in_place() {
   local unit="$1" version="${2:-24.10.8}" ip img overlay_dir backup
+  require_supported_openwrt "$version" "unit $unit (in-place)" || exit 1
   ip="$(unit_ip "$unit")"; img="$IMAGE_DIR/$(image_name "$version")"
   verify_local_image "$version"
 
@@ -275,6 +298,7 @@ cmd_from_scratch() {
   # sysupgrade -n with the same overlay. Requires --confirm.
   local unit="${1:-}" version="${2:-24.10.8}"
   [ "${3:-}" = "--confirm" ] || { echo "from-scratch is recovery-only: pass --confirm (see docs/rig-flash.md)"; exit 2; }
+  require_supported_openwrt "$version" "unit $unit (from-scratch)" || exit 1
   local port ip bootip img initramfs
   port="$(unit_port "$unit")"; ip="$(unit_ip "$unit")"; bootip="$(unit_bootip "$unit")"
   img="$IMAGE_DIR/$(image_name "$version")"; initramfs="$IMAGE_DIR/$(initramfs_name "$version")"
@@ -336,7 +360,7 @@ cmd_switch_upgrade() {
   # sysupgrade (NO -n) preserves /etc AND the overlay — including the
   # Amperstrand realtek-poe fork package (userspace apk pkg) — verified
   # post-upgrade. Kernel-pinned kmods would NOT survive; gate below.
-  local version="25.12.5" confirm=false a
+  local version="25.12.7" confirm=false a
   for a in "$@"; do
     case "$a" in
       --confirm) confirm=true ;;
@@ -344,6 +368,7 @@ cmd_switch_upgrade() {
       *) echo "unknown flag: $a" >&2; exit 2 ;;
     esac
   done
+  require_supported_openwrt "$version" "the lab switch (switch-upgrade)" || exit 1
   $confirm || { echo "REFUSED: this reboots the lab switch (cold-cycles every PD). Pass --confirm after the checklist in docs/rig-flash.md"; exit 2; }
   command -v herdr >/dev/null && herdr agent get phone 2>/dev/null | grep -q '"agent_status":"working"' \
     && { echo "REFUSED: herdr agent 'phone' is working (E2E in progress — a switch reboot kills its serial feed)"; exit 2; }
@@ -423,7 +448,7 @@ main() {
     download)     cmd_download "$@" ;;
     from-scratch) cmd_from_scratch "$@" ;;
     switch-upgrade) cmd_switch_upgrade "$@" ;;
-    *) sed -n '2,20p' "$0"; echo "usage: $0 {in-place|verify|download|from-scratch} <alpha|beta> [version] [--confirm]"; echo "       $0 switch-upgrade [25.12.5] --confirm"; exit 2 ;;
+    *) sed -n '2,20p' "$0"; echo "usage: $0 {in-place|verify|download|from-scratch} <alpha|beta> [version] [--confirm]"; echo "       $0 switch-upgrade [25.12.7] --confirm"; exit 2 ;;
   esac
 }
 

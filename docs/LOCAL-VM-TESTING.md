@@ -1,6 +1,7 @@
 # Local QEMU VM Testing
 
-Run TollGate E2E tests against a local OpenWrt 24.10.1 QEMU VM — no physical
+Run TollGate E2E tests against a local OpenWrt 25.12.7 QEMU VM (the minimum supported
+release, owner ruling 2026-12-25) — no physical
 router or cloud account needed.
 
 ## Prerequisites
@@ -187,20 +188,26 @@ python3 scripts/cloud-lab.py cleanup-stale
 python3 scripts/cloud-lab.py cleanup-all
 ```
 
-## Dual-OS lanes (24.10 + 25.12)
+## One OpenWrt generation per workdir (25.12.7 is the minimum)
 
 The lab runs one OpenWrt generation per **workdir**; the base image in each
 workdir is stamped with the version it was built from, and `prepare-image`
 refuses to rebuild it from a different one (use a new workdir instead).
 
+The default is **25.12.7**, the minimum supported release (owner ruling
+2026-12-25). A workdir still stamped with 24.10.x is below the minimum: the
+session gate refuses it with one message unless `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1`
+is set — build a new workdir instead (see §7 of
+[engineering-policy.md](engineering-policy.md)).
+
 ```bash
-# 24.10 lane (the long-standing default workdir)
-python3 scripts/virtual-lab.py prepare-image --host <lab> --openwrt-version 24.10.1
+# the 25.12.7 lane (the default version)
+python3 scripts/virtual-lab.py prepare-image --host <lab> --openwrt-version 25.12.7
 python3 scripts/virtual-lab.py start-poc --host <lab>
 
-# 25.12 lane — its own workdir, same flow
+# a second lane (another net-id) — its own workdir, same flow
 python3 scripts/virtual-lab.py prepare-image --host <lab> \
-    --openwrt-version 25.12.5 --workdir ~/tollgate-virtual-lab-2512
+    --openwrt-version 25.12.7 --workdir ~/tollgate-virtual-lab-2512
 python3 scripts/virtual-lab.py start-poc --host <lab> \
     --workdir ~/tollgate-virtual-lab-2512
 ```

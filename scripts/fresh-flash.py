@@ -7,7 +7,8 @@ this script:
   1. takes the bench lock (``~/.hermes/state/bench-mt3000.lock``) — the bench is
      a single-owner resource;
   2. verifies the image name + sha256 against the upstream ``sha256sums``
-     (OpenWrt 25.12.x / mediatek-filogic / glinet_gl-mt3000 sysupgrade);
+     (OpenWrt 25.12.7 or later — the minimum supported release — / mediatek-filogic /
+     glinet_gl-mt3000 sysupgrade; an image below the minimum is refused);
   3. probes the wallet and **REFUSES to flash a non-empty wallet** unless
      ``--allow-nonempty-wallet`` is given.  Draining is the operator's step:
      ``tollgate wallet drain cashu --yes`` on the router prints the Cashu tokens;
@@ -16,7 +17,7 @@ this script:
   4. stages the image with ``scp -O`` (OpenWrt has no sftp-server), re-verifies
      the sha256 **on the router**, and only then runs ``sysupgrade -n``;
   5. waits for SSH to come back (this router drops ICMP — TCP 22 only) and
-     verifies the board is a *fresh* 25.12.x MT3000 with no TollGate state.
+     verifies the board is a *fresh* MT3000 on OpenWrt >= 25.12.7 with no TollGate state.
 
 Usage::
 

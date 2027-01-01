@@ -5,15 +5,17 @@ mock subprocess):
 
   routers   every entry in config/routers.json: SSH reachable, brand
             (/etc/tollgate/brand), device code (uci tollgate.device.code),
-            SSIDs (runtime + classification), OpenWrt firmware, installed
-            tollgate-wrt version, tollgate-wrt + nodogsplash running
+            SSIDs (runtime + classification), OpenWrt firmware and how it
+            stands against the minimum (25.12.7 — lib/openwrt_minimum.py),
+            installed tollgate-wrt version, tollgate-wrt + nodogsplash running
   adb       ``adb devices -l`` and per-device state
   docker    daemon up + lab images (mint-zoo fleet: cashubtc/nutshell,
             cashubtc/mintd) present — the docker-backed cloud/mint tooling
   qemu      local virtual-lab liveness: ~/tollgate-virtual-lab/run/*.pid
             alive + tg-poc-br bridge up
   lanes     which pytest lanes (api/phone/web/scenarios/virtual-lab) are
-            runnable and what is missing when they are not
+            runnable and what is missing when they are not — a router below
+            the minimum OpenWrt is not ready for any router lane
 
 Output: a human checklist (``format_checklist``) and a JSON snapshot
 (``run_preflight`` writes results/preflight-latest.json; results/ is
@@ -27,8 +29,10 @@ import re
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field
+from dataclasses import fields as dataclasses_fields
 from typing import Callable, MutableMapping
 
+from lib import openwrt_minimum as om
 from lib.ssid import prefixes_from_inventory, probe_router_identity
 
 SNAPSHOT_SCHEMA_VERSION = 1
@@ -167,6 +171,21 @@ def probe_router(router_id: str, entry: dict, run_ssh: RunSsh | None = None) -> 
     return probe
 
 
+def firmware_standing(
+    probe: dict, env: MutableMapping[str, str] | None = None
+) -> om.OpenWrtStanding:
+    """How a probed router's *reported* OpenWrt stands against the minimum.
+
+    Judged by what the device reports (``DISTRIB_DESCRIPTION`` from the probe).
+    A router that reported nothing names no release, so it is not ready either.
+    """
+    return om.evaluate(
+        om.version_from_device_output(probe.get("firmware", "")),
+        device=f"router {probe.get('router_id') or probe.get('host') or '?'}",
+        env=env,
+    )
+
+
 def check_adb(run_cmd: RunCmd = default_run_cmd) -> dict:
     rc, out = run_cmd(["adb", "devices", "-l"])
     if rc != 0:
@@ -239,13 +258,41 @@ def check_virtual_lab(
     }
 
 
-def compute_lanes(snapshot: dict) -> dict:
+#: what a router must run to be a device under test (see lib/openwrt_minimum.py)
+MINIMUM_NOTE = f"OpenWrt >= {om.MINIMUM_OPENWRT}"
+
+
+def compute_lanes(
+    snapshot: dict, env: MutableMapping[str, str] | None = None
+) -> dict:
+    """Which lanes are runnable.  A router below the minimum OpenWrt is not ready.
+
+    The judgement is :mod:`lib.openwrt_minimum`'s: below 25.12.7, or naming no
+    stable release, takes the router out of the api/phone/scenarios lanes unless
+    ``PRTA_ALLOW_UNSUPPORTED_OPENWRT=1`` is set (then it counts, with the
+    warning logged and the ``below_minimum`` list still naming it).
+    """
     routers = snapshot.get("routers", {})
     ssh_ok = [rid for rid, r in routers.items() if r.get("ssh_ok")]
     backend_ok = [
         rid for rid, r in routers.items()
         if r.get("ssh_ok") and r.get("tollgate_running")
     ]
+    standings = {rid: firmware_standing(routers[rid], env=env) for rid in backend_ok}
+    # named even under the override: the exception is visible, never silent
+    below = [rid for rid in backend_ok if standings[rid].standing != om.SUPPORTED]
+    ready = [rid for rid in backend_ok if standings[rid].supported]
+    below_note = (
+        f"; BELOW the minimum ({MINIMUM_NOTE})"
+        + (
+            f", proceeded on {om.ALLOW_UNSUPPORTED_ENV}=1: "
+            if om.override_set(env)
+            else ", not a device under test: "
+        )
+        + ", ".join(f"{rid} ({standings[rid].version or 'no release'})" for rid in below)
+        if below
+        else ""
+    )
     adb_ready = any(
         d.get("state") == "device"
         for d in snapshot.get("adb", {}).get("devices", [])
@@ -253,29 +300,35 @@ def compute_lanes(snapshot: dict) -> dict:
     docker = snapshot.get("docker", {})
     vl = snapshot.get("virtual_lab", {})
 
-    def lane(runnable: bool, needs: str, detail: str = "") -> dict:
-        return {"runnable": runnable, "needs": needs, "detail": detail}
+    def lane(runnable: bool, needs: str, detail: str = "", below_minimum: list[str] | None = None) -> dict:
+        return {
+            "runnable": runnable,
+            "needs": needs,
+            "detail": detail,
+            "below_minimum": list(below_minimum or below),
+        }
 
     return {
         "api": lane(
-            bool(backend_ok),
-            "router with SSH + tollgate-wrt running",
-            f"routers ready: {', '.join(backend_ok) or 'none'}",
+            bool(ready),
+            f"router with SSH + tollgate-wrt running on {MINIMUM_NOTE}",
+            f"routers ready: {', '.join(ready) or 'none'}" + below_note,
         ),
         "phone": lane(
-            bool(backend_ok) and adb_ready,
+            bool(ready) and adb_ready,
             "api prerequisites + ADB device in 'device' state",
-            f"routers: {', '.join(backend_ok) or 'none'}; adb ready: {adb_ready}",
+            f"routers: {', '.join(ready) or 'none'}; adb ready: {adb_ready}" + below_note,
         ),
         "web": lane(
             bool(ssh_ok),
             "physical router SSH (LuCI/Playwright)",
             f"routers reachable: {', '.join(ssh_ok) or 'none'}",
+            below_minimum=[],
         ),
         "scenarios": lane(
-            bool(backend_ok),
-            "physical router with TollGate running",
-            f"routers ready: {', '.join(backend_ok) or 'none'}",
+            bool(ready),
+            f"physical router with TollGate running on {MINIMUM_NOTE}",
+            f"routers ready: {', '.join(ready) or 'none'}" + below_note,
         ),
         "virtual-lab": lane(
             bool(vl.get("alive")),
@@ -321,6 +374,24 @@ def format_checklist(snapshot: dict) -> str:
         ssids = r.get("ssids") or []
         if ssids:
             lines.append(f"         SSIDs: {', '.join(ssids)}")
+
+    lines.append(f"OpenWrt minimum ({om.MINIMUM_OPENWRT})")
+    minimum = snapshot.get("openwrt_minimum", {})
+    fields = {f.name for f in dataclasses_fields(om.OpenWrtStanding)}
+    judged = {
+        rid: om.OpenWrtStanding(**{k: v for k, v in raw.items() if k in fields})
+        for rid, raw in (minimum.get("routers") or {}).items()
+        if isinstance(raw, dict)
+    }
+    if not judged:
+        lines.append("  (no reachable router to judge)")
+    for rid, standing in judged.items():
+        if standing.standing == om.SUPPORTED:
+            lines.append(f"  [OK]   {rid}: OpenWrt {standing.version} is at or above the minimum")
+        elif standing.overridden:
+            lines.append(f"  [WARN] {rid}: {standing.verdict}")
+        else:
+            lines.append(f"  [FAIL] {rid}: {standing.verdict}")
 
     adb = snapshot.get("adb", {})
     lines.append("ADB")
@@ -404,6 +475,15 @@ def run_preflight(
         "docker": check_docker(run_cmd),
         "virtual_lab": check_virtual_lab(run_dir=virtual_lab_run_dir, run_cmd=run_cmd),
     }
+    minimum_routers = {
+        rid: asdict(firmware_standing(probe)) for rid, probe in routers.items() if probe.get("ssh_ok")
+    }
+    snapshot["openwrt_minimum"] = {
+        "minimum": om.MINIMUM_OPENWRT,
+        "override_env": om.ALLOW_UNSUPPORTED_ENV,
+        "override_set": om.override_set(),
+        "routers": minimum_routers,
+    }
     snapshot["lanes"] = compute_lanes(snapshot)
 
     out_path = out_path or os.path.join(repo_root, DEFAULT_SNAPSHOT_PATH)
@@ -447,6 +527,13 @@ def apply_env_defaults(
 
     probes = snapshot.get("routers", {})
     reachable = [(rid, p) for rid, p in probes.items() if p.get("ssh_ok")]
+    # a router below the minimum is never the automatic choice while a router at
+    # or above it is reachable; when every reachable router is below, the first
+    # one is still chosen — the session gate (tests/conftest.py) then says the
+    # one refusal, instead of a silent "no router configured"
+    at_minimum = [(rid, p) for rid, p in reachable if firmware_standing(p, env=env).supported]
+    if at_minimum:
+        reachable = at_minimum
     inventory_hosts = {p.get("host") for p in probes.values() if p.get("host")}
     reachable_hosts = {p.get("host") for _, p in reachable}
     configured_host = env.get("TOLLGATE_SSH_HOST") or env.get("ROUTER_IP")

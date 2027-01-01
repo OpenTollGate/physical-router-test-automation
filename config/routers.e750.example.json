@@ -11,7 +11,7 @@
       "tollgateSsidPrefix": "TollGate-",
       "captiveSsidPrefixes": ["TollGate-", "Net4sats-"],
       "privateSsidPrefix": "c08r4d0r",
-      "openwrtVersion": "24.10.x or 25.x",
+      "openwrtVersion": "25.12.7",
       "openwrtTarget": "ath79/nand",
       "openwrtProfile": "glinet_gl-e750",
       "packageFormat": "apk-or-ipk",

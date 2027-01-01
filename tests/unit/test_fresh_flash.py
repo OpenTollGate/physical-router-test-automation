@@ -13,7 +13,7 @@ import pytest
 
 from lib import fresh_flash as ff
 
-SAMPLE_FILENAME = "openwrt-25.12.5-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin"
+SAMPLE_FILENAME = "openwrt-25.12.7-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin"
 
 
 # ---------------------------------------------------------------------------
@@ -31,9 +31,9 @@ def test_validate_image_filename_accepts_the_bench_image():
     "filename",
     [
         "openwrt-24.10.1-mediatek-filogic-glinet_gl-mt3000-squashfs-sysupgrade.bin",
-        "openwrt-25.12.5-mediatek-filogic-glinet_gl-mt6000-squashfs-sysupgrade.bin",
-        "openwrt-25.12.5-ramips-mt7621-glinet_gl-mt3000-squashfs-sysupgrade.bin",
-        "openwrt-25.12.5-mediatek-filogic-glinet_gl-mt3000-squashfs-factory.img",
+        "openwrt-25.12.7-mediatek-filogic-glinet_gl-mt6000-squashfs-sysupgrade.bin",
+        "openwrt-25.12.7-ramips-mt7621-glinet_gl-mt3000-squashfs-sysupgrade.bin",
+        "openwrt-25.12.7-mediatek-filogic-glinet_gl-mt3000-squashfs-factory.img",
         "tollgate-os-glinet_gl-mt3000.img",
     ],
 )
@@ -60,7 +60,7 @@ def test_resolve_image_path_prefers_explicit_then_local_candidates(tmp_path, mon
 
 def test_expected_sha_from_upstream_sums():
     sums = (
-        "a" * 64 + " *openwrt-25.12.5-mediatek-filogic-glinet_gl-mt3000-kernel.bin\n"
+        "a" * 64 + " *openwrt-25.12.7-mediatek-filogic-glinet_gl-mt3000-kernel.bin\n"
         + ff.BENCH_IMAGE_SHA256 + " *" + SAMPLE_FILENAME + "\n"
     )
     assert ff.expected_sha_from_upstream_sums(sums, SAMPLE_FILENAME) == ff.BENCH_IMAGE_SHA256
@@ -318,7 +318,7 @@ def test_post_flash_readdress_and_board_commands():
 
 
 def test_fresh_image_ready_violations_accepts_a_real_fresh_board():
-    output = "glinet,gl-mt3000\nOpenWrt 25.12.5 r33051-f5dae5ece4|aarch64_cortex-a53"
+    output = "glinet,gl-mt3000\nOpenWrt 25.12.7 r33051-f5dae5ece4|aarch64_cortex-a53"
     assert ff.fresh_image_ready_violations(output) == []
 
 
@@ -326,7 +326,7 @@ def test_fresh_image_ready_violations_flags_stale_or_wrong_board():
     problems = ff.fresh_image_ready_violations("glinet,gl-mt6000\nOpenWrt 24.10.1|mips_24kc")
     assert len(problems) == 3
     assert any("gl-mt3000" in p for p in problems)
-    assert any("25.12.x" in p for p in problems)
+    assert any("minimum supported release 25.12.7" in p for p in problems)  # below the minimum
     assert any("arch" in p for p in problems)
 
 

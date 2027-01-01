@@ -19,7 +19,7 @@ Three testing venues, sharing one test suite (`tests/phone/`, `tests/browser/`, 
          ┌─────────────────┼─────────────────┐
          ▼                 ▼                 ▼
    Physical Router    QEMU OpenWrt      Cuttlefish Lab
-   (GL-MT3000)        (24.10 VM)        (Android VM + hwsim WiFi)
+   (GL-MT3000)        (25.12.7+ VM)     (Android VM + hwsim WiFi)
    wired or WiFi      Debian client     real phone UX
    prod-adjacent      fast iteration    captive portal detection
 ```
@@ -122,7 +122,7 @@ via AP VM `192.168.94.2`) and can be overridden with `--iface/--subnet/--gw`.
 ### QEMU Virtual Lab (local or ai-legion)
 
 ```bash
-# Start OpenWrt 24.10 + Debian client VMs
+# Start OpenWrt 25.12.7 + Debian client VMs (25.12.7 is the minimum supported release)
 python3 scripts/virtual-lab.py start-poc --host localhost
 
 # Run tests (uses Debian VM as the phone)
@@ -183,13 +183,26 @@ can wedge. Recovery: full cvd restart on ai-legion.
 
 ## OpenWrt Version Compatibility
 
+**25.12.7 is the minimum supported release** (owner ruling 2026-12-25; §7 of
+[engineering-policy.md](engineering-policy.md)). The session gate refuses anything below it by
+default, and refuses a build that names no stable release.
+
 | Version | Status | Notes |
 |---------|--------|-------|
-| 25.12.5 | ✅ Recommended | apk package manager, kernel 6.12, ucode WiFi scripts |
-| 24.10.x | ✅ Supported | opkg, fw4/nftables, net4sats-feed targets this |
-| 22.03.x | ⚠️ Known issues | NDS iptables-nft bug (issue #398), use workaround |
+| 25.12.7 and later | ✅ Minimum supported | apk package manager, kernel 6.12, ucode WiFi scripts. The rule lives in `lib/openwrt_minimum.py` |
+| 25.12.0 – 25.12.6 | ❌ Refused | below the minimum: lacks 25.12.7's security updates. `PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` for a deliberate exception |
+| 24.10.x | ❌ Refused (was "supported" until 2026-12-25) | opkg era; out of interest |
+| 22.03.x | ❌ Refused | NDS iptables-nft bug (issue #398) besides |
+| `SNAPSHOT`, `-rc`, git-describe | ❌ Refused | names no stable release, so the floor cannot be verified |
 
-### OpenWrt 25.12 Assessment (tested against 25.12.5)
+On refusal the session stops (**exit status 10**, outside pytest's own 0–5) with one message,
+and every flasher outside pytest says the same sentence before its first write:
+
+```
+OpenWrt 24.10.1 on the router 192.168.1.1 is below the minimum supported release 25.12.7 (owner ruling 2026-12-25: earlier releases lack its security updates and are not supported here). Refusing. To proceed anyway, set PRTA_ALLOW_UNSUPPORTED_OPENWRT=1: it warns and continues.
+```
+
+### OpenWrt 25.12 Assessment (recorded against 25.12.5 — now below the minimum)
 
 **Safe for tollgate — no breaking changes expected:**
 
@@ -208,9 +221,9 @@ parse WiFi script output may need adjustment.
 
 ### Recommendation for the Cuttlefish AP VM
 
-Upgrade the AP VM from OpenWrt 22.03 to 25.12:
+Upgrade the AP VM from OpenWrt 22.03 to 25.12.7 or later:
 
-1. Download `openwrt-25.12.5-x86-64-generic-ext4-combined.img.gz`
+1. Download `openwrt-25.12.7-x86-64-generic-ext4-combined.img.gz` (the minimum supported release)
 2. Extract kernel (from boot partition) and rootfs
 3. Replace `~/cf/etc/openwrt/images/openwrt_kernel_x86_64` and
    `openwrt_rootfs_x86_64` on ai-legion

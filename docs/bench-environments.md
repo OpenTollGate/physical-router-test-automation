@@ -1,5 +1,14 @@
 # Bench environments — which routers are ours, where they live, what runs where
 
+> **Below the minimum.** The minimum supported OpenWrt on a device under test is **25.12.7**
+> (owner ruling 2026-12-25: it carries the security updates that make every earlier release
+> uninteresting). The units, images and versions recorded on this page predate it and are the
+> record of their date, not a supported-version list: the session gate in `tests/conftest.py`
+> refuses such a device by default, with one message naming its version, the minimum and the
+> override (`PRTA_ALLOW_UNSUPPORTED_OPENWRT=1` — a deliberate exception, never a lane's default).
+> The rule lives in `lib/openwrt_minimum.py`; see "Minimum supported OpenWrt" in
+> [engineering-policy.md](engineering-policy.md).
+
 Written 2026-10-01 after a live session confused three different MT3000
 populations and nearly built infrastructure for the wrong one. If a doc,
 report, or session mentions a router, FIRST place it in one of the three
