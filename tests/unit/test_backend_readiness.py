@@ -19,6 +19,8 @@ GATEWAY_HTML = "<html>502 Bad Gateway</html>"
 
 def make_router(responses):
     router = Router("10.99.99.1", "10.99.99.186", "aa:bb:cc:dd:ee:ff", "test.lan")
+    # These cases fake the router-side probe (jump-host / virtual-lab vantage).
+    router._use_ssh_for_api = lambda: True
     remaining = list(responses)
 
     def fake_ssh(cmd, timeout=None):
@@ -81,3 +83,24 @@ def test_ssh_error_is_retried_not_raised():
 def test_wait_for_backend_warns_instead_of_raising():
     router = make_router([STARTING_BODY])
     router._wait_for_backend(timeout=0.1)
+
+
+def test_ad_is_read_through_the_host_vantage_when_the_host_reaches_the_api():
+    """A physical test host that reaches :2121 itself probes from the host.
+
+    Live evidence (2026-12-28, NR7101 a6e4, mipsel_24kc): the image has no
+    curl, so a router-side probe could never see the ad; api_body() from
+    the host does.
+    """
+    router = make_router([])
+    bodies = [STARTING_BODY, STARTING_BODY, AD_BODY]
+    ssh_calls = []
+
+    def fail_ssh(cmd, timeout=None):
+        ssh_calls.append(cmd)
+        raise AssertionError(f"router-side probe used in the host vantage: {cmd}")
+
+    router.ssh = fail_ssh
+    router.api_body = lambda path: bodies.pop(0) if bodies else AD_BODY
+    router.wait_for_backend_ad(timeout=5, interval=0)
+    assert ssh_calls == []

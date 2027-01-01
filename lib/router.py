@@ -953,15 +953,19 @@ class Router:
         and mint health still load — an HTTP answer is NOT readiness
         (readiness ≠ liveness). Raises TimeoutError if the ad is not
         served within `timeout` seconds.
+
+        The ad is read through the run's API vantage (`api_body`): on the
+        router for jump-host and virtual-lab images, from the test host
+        otherwise. Probing with curl on the router only left images built
+        without curl (NR7101 mipsel_24kc, 2026-12-28) waiting forever.
         """
         deadline = time.monotonic() + timeout
-        url = self.backend_url("/")
         while time.monotonic() < deadline:
             try:
                 # Any single probe failing (SSH blip, empty/garbage body,
                 # non-JSON "starting" body) just means not-ready-yet; poll
                 # until the deadline.
-                body = self.ssh(f"curl -s -m 5 '{url}'", timeout=10)
+                body = self.api_body("/")
                 if json.loads(body).get("kind") == 10021:
                     return
             except Exception:
@@ -1054,32 +1058,29 @@ class Router:
         self.ssh("killall cdk-mintd 2>/dev/null; true")
 
     @_mutating
-    def restart_backend(self, timeout: int = 30):
-        """Restart the backend service and wait for readiness."""
-        self.ssh("service tollgate-wrt restart 2>/dev/null; service tollgate restart 2>/dev/null; true", timeout=15)
-        time.sleep(2)
-        if self.api_status("/") != 200:
-            self.ssh("killall tollgate 2>/dev/null; sleep 1; setsid /tmp/tollgate > /tmp/tollgate.log 2>&1 < /dev/null &", timeout=10)
-            time.sleep(3)
+    def restart_backend(self, timeout: int = 60):
+        """Restart the backend service and wait for readiness.
 
-        if self.backend.is_rust_family:
-            url = self.backend_url("/")
-            start = time.time()
-            while time.time() - start < timeout:
-                try:
-                    out = self.ssh(
-                        f"curl -s -o /dev/null -w '%{{http_code}}' '{url}'",
-                        timeout=10,
-                    )
-                    if out.strip() == "200":
-                        return
-                except Exception:
-                    pass
-                time.sleep(1)
-            raise RuntimeError("Rust backend did not become healthy after restart")
+        Readiness is the kind=10021 pricing ad, for every backend family:
+        the port answers during startup while the wallet and mint health
+        load, and a status code alone returns against that body. Measured
+        on an NR7101 (mipsel_24kc, 2026-12-28): the API binds at +0 s and
+        the ad is served at +27-30 s, so a caller that returns early hands
+        a warming backend to the next test.
+        """
+        managed = self.ssh("test -f /etc/init.d/tollgate-wrt && echo yes || echo no", timeout=15).strip() == "yes"
+        if managed:
+            self.ssh("service tollgate-wrt restart 2>/dev/null; service tollgate restart 2>/dev/null; true", timeout=15)
         else:
-            if not self.wait_for_cli_socket(timeout=timeout):
-                raise RuntimeError("Backend CLI socket did not become ready after restart")
+            # Image without the init script: the binary was started by hand.
+            self.ssh("killall tollgate 2>/dev/null; sleep 1; setsid /tmp/tollgate > /tmp/tollgate.log 2>&1 < /dev/null &", timeout=10)
+        try:
+            self.wait_for_backend_ad(timeout=timeout)
+        except TimeoutError as exc:
+            raise RuntimeError(f"Backend did not serve its ad within {timeout}s of the restart: {exc}") from exc
+
+        if not self.backend.is_rust_family and not self.wait_for_cli_socket(timeout=timeout):
+            raise RuntimeError("Backend CLI socket did not become ready after restart")
 
     def get_portal_log(self) -> str:
         return self.ssh("cat /tmp/tollgate-portal.log 2>/dev/null")
