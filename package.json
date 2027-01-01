@@ -4,6 +4,7 @@
   "private": true,
   "description": "E2E test suite for physical router tollgate deployments",
   "scripts": {
+    "test:mining": "playwright test --config tests/mining/playwright.config.mjs",
     "test": "npx playwright test --config=tests/playwright.config.mjs",
     "test:list": "npx playwright test --config=tests/playwright.config.mjs --list",
     "test:ui": "npx playwright test --config=tests/playwright.config.mjs --ui",
