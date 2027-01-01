@@ -1,5 +1,19 @@
 # PROGRESS — t_a4aa351d (Consolidate bench locking into ONE machine-global lease)
 
+## Phone-exit APK lane (2026-12-04)
+
+Added six real-device acceptance tests and ADBDevice-based UI helper; see
+[docs/phone-exit-apk-lane.md](docs/phone-exit-apk-lane.md) for invocation and scope.
+One full run: **6 passed, 1 warning in 174.11s (0:02:54)**, UI + run-as evidence,
+updater reached after 11 scrolls. Final repeat: **3 passed, 1 warning, 3 errors
+in 49.91s** (uiautomator returned `Killed` during setup for invalid-buyer,
+persistence and updater). Do not call the final acceptance green.
+Absent selected-device control: **6 skipped, 1 warning in 0.05s**, all with
+`phone-exit: selected device not-attached not attached/authorized; available=['emulator-5554']`.
+Raw run logs and screenshots are local under `results/phone-exit-*`.
+No router operations or upstream app modifications; no forwarding claim.
+
+
 Worktree: /home/c03rad0r/worktrees/prta-revive  branch pr/prta-revive-hw-dispatch
 Head: 6ceb9fe (PUSHED to fork, ls-remote verified)
 
