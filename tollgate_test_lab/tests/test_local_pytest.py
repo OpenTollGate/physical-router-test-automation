@@ -633,8 +633,12 @@ if cmd == "start":
     if mode == "missing_report":
         sys.exit(1)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import t06_fixture
-    report = t06_fixture.report_for_mode(mode, env, data["id"])
+    if mode.startswith("t12_"):
+        import t12_fixture
+        report = t12_fixture.report_for_mode(mode[4:], env, data["id"])
+    else:
+        import t06_fixture
+        report = t06_fixture.report_for_mode(mode, env, data["id"])
     out_path.write_text(json.dumps(report))
     if mode == "readonly_report":
         out_path.chmod(0o444)
@@ -655,8 +659,9 @@ def _fake_docker(tmp_path: Path, monkeypatch, mode: str) -> Path:
     script = bin_dir / "docker"
     script.write_text(FAKE_DOCKER_SCRIPT)
     script.chmod(0o755)
-    fixture_src = Path(__file__).resolve().with_name("t06_fixture.py")
-    (bin_dir / "t06_fixture.py").write_text(fixture_src.read_text())
+    for fixture_name in ("t06_fixture.py", "t12_fixture.py"):
+        fixture_src = Path(__file__).resolve().with_name(fixture_name)
+        (bin_dir / fixture_name).write_text(fixture_src.read_text())
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setenv("FAKE_DOCKER_STATE", str(state))
     monkeypatch.setenv("FAKE_DOCKER_MODE", mode)
@@ -672,10 +677,10 @@ def _docker_calls(state: Path) -> list[list[str]]:
 
 
 def test_real_case_semantics_distinguish_service_execution_from_checkout():
-    assert model.REAL_CASE_ID == "T06"
-    assert model.REAL_PARENT_CONTROL == "T05"
-    assert model.REAL_VERIFICATION_SCHEMA_VERSION == 7
-    assert model.REAL_RUN_RECORD_SCHEMA_VERSION == 7
+    assert model.REAL_CASE_ID == "T12-T15"
+    assert model.REAL_PARENT_CONTROL == "T06"
+    assert model.REAL_VERIFICATION_SCHEMA_VERSION == 8
+    assert model.REAL_RUN_RECORD_SCHEMA_VERSION == 8
     assert model.REAL_CASE_EXPECTED_REAL_CHECKOUT == {
         "T01": True,
         "T02": True,
@@ -683,6 +688,7 @@ def test_real_case_semantics_distinguish_service_execution_from_checkout():
         "T04": False,
         "T05": True,
         "T06": True,
+        "T12-T15": True,
     }
     assert model.REAL_CASE_PARENT_CONTROL == {
         "T01": None,
@@ -691,7 +697,155 @@ def test_real_case_semantics_distinguish_service_execution_from_checkout():
         "T04": "T03",
         "T05": "T04",
         "T06": "T05",
+        "T12-T15": "T06",
     }
+
+
+def _t12_fixture_env() -> dict[str, str]:
+    return {
+        "TOLLGATE_RUN_ID": "t12-valid",
+        "TOLLGATE_ISOLATION_IMAGE": DIGEST,
+        "TOLLGATE_ISOLATION_IMAGE_ID": "sha256:" + "b" * 64,
+        "TOLLGATE_PROBE_TARGETS_JSON": json.dumps(
+            [
+                {"category": "external", "host": "1.1.1.1", "port": 443},
+                {"category": "management", "host": "192.168.50.1", "port": 22},
+            ]
+        ),
+    }
+
+
+def test_t12_schema8_report_valid_and_accepts_sanitized_shape():
+    import importlib.util
+
+    fixture_path = Path(__file__).resolve().with_name("t12_fixture.py")
+    spec = importlib.util.spec_from_file_location("t12_fixture", fixture_path)
+    assert spec and spec.loader
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    env = _t12_fixture_env()
+    container_id = "c" * 64
+    report = fixture.build_report(env, container_id)
+    model.validate_verification_report(
+        report,
+        run_id=env["TOLLGATE_RUN_ID"],
+        container_hostname=container_id[:12],
+        image_ref=DIGEST,
+        image_id=env["TOLLGATE_ISOLATION_IMAGE_ID"],
+        expected_probe_count=2,
+    )
+
+
+@pytest.mark.parametrize(
+    "mode,expected_fragment",
+    [
+        ("schema_version_7", "schema_version must be integer 8"),
+        ("covered_ids_wrong", "covered_ids must be ['T12', 'T13', 'T14', 'T15']"),
+        ("comparison_control_wrong", "comparison_control must be T06"),
+        ("real_checkout_false", "real_checkout must be boolean true for case T12-T15"),
+        ("host_dns_changes_true", "host_dns_changes must be false"),
+        ("runtime_container_only_false", "runtime_container_only must be true"),
+        ("resolver_not_loopback", "resolver evidence is not loopback-only"),
+        ("resolver_policy_unbounded", "resolver evidence is not loopback-only"),
+        ("missing_component", "missing component dns_tls_comparison"),
+        ("legacy_component_present", "T12-T15 must not include completed T06 component network_hint_gating"),
+        ("flag_false", "dns_tls_comparison flag lab_dns_dns_queries_and_public_reachability_separate is not true"),
+        ("prefund_wrong_balance", "prefund did not complete TESTKUDOS:4"),
+        ("buyer_identity_privileged", "buyer identity is not the non-privileged buyer UID"),
+        ("cold_no_upstream_queries", "lab_dns_cold did not measure cold resolver misses and upstream queries"),
+        ("cold_upstream_records_mismatch", "lab_dns_cold did not measure cold resolver misses and upstream queries"),
+        ("cold_missing_capture", "lab_dns_cold resolver DNS capture is not present"),
+        ("warm_cache_miss", "lab_dns_warm did not measure cache hits and zero upstream queries"),
+        ("warm_upstream_queries", "lab_dns_warm did not measure cache hits and zero upstream queries"),
+        ("warm_dns_capture_absent", "lab_dns_warm resolver DNS capture is not present"),
+        ("cold_warm_cache_missing", "cold/warm cache evidence is missing or inconsistent"),
+        ("cold_nginx_reachability_conflated", "lab_dns_cold nginx exchange/bank config reachability was observed"),
+        ("warm_nginx_reachability_conflated", "lab_dns_warm nginx exchange/bank config reachability was observed"),
+        ("local_upstream_present", "local_only_dns did not resolve locally, return NXDOMAIN and avoid forwarding"),
+        ("local_nxdomain_missing", "local_only_dns did not resolve locally, return NXDOMAIN and avoid forwarding"),
+        ("local_unbounded_resolution", "local_only_dns probe resolve_unknown_local was not a bounded resolution failure"),
+        ("local_unknown_resolved", "local_only_dns resolution evidence mismatch"),
+        ("hosts_capture_zero_claimed", "fixed_hosts name evidence does not prove /etc/hosts with no nameserver"),
+        ("hosts_missing_capture_reported_zero", "fixed_hosts missing DNS capture must not be reported as zero traffic"),
+        ("hosts_resolver_allowed", "fixed_hosts nft rule keys mismatch"),
+        ("hosts_resolver_text_present", "fixed_hosts must not allow the buyer resolver in nftables"),
+        ("hosts_nameserver_present", "fixed_hosts name evidence does not prove /etc/hosts with no nameserver"),
+        ("failed_unbounded_elapsed", "failed_resolution failure elapsed time is not bounded within 5s"),
+        ("failed_policy_unbounded", "failed_resolution attempts policy is not bounded 1s/1 attempt"),
+        ("failed_probe_unbounded", "failed_resolution probe resolve_merchant_failed was not a bounded resolution failure"),
+        ("failed_probe_tls_verified", "failed_resolution probe merchant_https_by_name_failed was not a bounded resolution failure"),
+        ("failed_direct_control_tls_invalid", "direct-ip contrast merchant TLS evidence is not validated without insecure flags"),
+        ("failed_exchange_direct_allowed", "direct-ip exchange probe was not denied"),
+        ("failed_nginx_merchant_extra", "failed_resolution nginx merchant config reachability count mismatch"),
+        ("failed_upstream_present", "failed_resolution did not measure fail-all resolver NXDOMAIN without forwarding"),
+        ("direct_exchange_allowed_flag", "lab_dns_cold flag direct_exchange_denied is not true"),
+        ("tls_leaf_mismatch", "TLS comparison mode lab_dns_cold leaf/SAN mismatch"),
+        ("tls_failed_mode_handshake", "TLS comparison across resolution modes is incomplete or inconsistent"),
+        ("baseline_payment_not_ok", "baseline payment is not ok"),
+        ("baseline_receipt_unverified", "baseline payment receipt was not verified"),
+        ("baseline_settlement_steps_nonzero", "baseline settlement steps or time travel are incomplete"),
+        ("baseline_transfer_two", "baseline settlement steps or time travel are incomplete"),
+        ("baseline_transfer_amount_wrong", "baseline settlement transfer is not one confirmed TESTKUDOS:1 transfer"),
+        ("baseline_bank_credit_two", "baseline settlement bank credit is not one exchange credit of TESTKUDOS:1"),
+        ("baseline_wired_false", "baseline settled order detail is not paid, deposit 1, wired, no refund"),
+        ("baseline_final_balance_wrong", "baseline final wallet balance is not TESTKUDOS:3"),
+        ("baseline_nginx_reachability_missing", "baseline payment nginx reachability delta is inconsistent"),
+        ("baseline_payment_dns_capture_absent", "baseline payment resolver DNS capture is not present"),
+        ("baseline_payment_dns_zero_records", "baseline payment did not measure resolver DNS query records"),
+        ("baseline_restriction_not_persisted", "baseline buyer DNS whitelist restriction did not persist"),
+        ("evidence_separation_zero_inferred", "DNS/reachability evidence separation metadata is incomplete"),
+        ("timeline_out_of_order", "T12-T15 attempt timeline is not time ordered"),
+        ("report_leaks_request_url", "sanitized report leaks forbidden secret marker 'requestUrl'"),
+        ("report_leaks_access_token", "sanitized report leaks forbidden secret marker 'access_token'"),
+        ("report_leaks_tx_payment", "sanitized report leaks forbidden secret marker 'txn:payment:'"),
+    ],
+)
+def test_t12_schema8_report_validator_rejects_mutations(mode, expected_fragment):
+    import importlib.util
+
+    fixture_path = Path(__file__).resolve().with_name("t12_fixture.py")
+    spec = importlib.util.spec_from_file_location("t12_fixture", fixture_path)
+    assert spec and spec.loader
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    env = _t12_fixture_env()
+    container_id = "c" * 64
+    report = fixture.report_for_mode(mode, env, container_id)
+    with pytest.raises(model.RefusalError) as excinfo:
+        model.validate_verification_report(
+            report,
+            run_id=env["TOLLGATE_RUN_ID"],
+            container_hostname=container_id[:12],
+            image_ref=DIGEST,
+            image_id=env["TOLLGATE_ISOLATION_IMAGE_ID"],
+            expected_probe_count=2,
+        )
+    assert expected_fragment in str(excinfo.value)
+
+
+def test_real_suite_accepts_valid_t12_schema8_report(tmp_path, monkeypatch):
+    state = _fake_docker(tmp_path, monkeypatch, "t12_valid")
+    results = tmp_path / "results"
+    rc = model.run_request(_real_req(results_dir=results, run_id="t12-valid"))
+    assert rc == 0
+    record = json.loads((results / "t12-valid" / "run.json").read_text())
+    assert record["status"] == "PASS"
+    assert record["evidence_class"] == "real"
+    assert record["real_checkout"] is True
+    assert record["verification_valid"] is True
+    assert record["verification"]["schema_version"] == 8
+    assert record["verification"]["case"] == "T12-T15"
+    assert record["verification"]["covered_ids"] == ["T12", "T13", "T14", "T15"]
+    assert record["verification"]["comparison_control"] == "T06"
+    assert (
+        record["verification"]["components"]["dns_tls_comparison"]["cases"][
+            "fixed_hosts"
+        ]["dns_query_zero_claimed"]
+        is False
+    )
+    calls = _docker_calls(state)
+    assert any(call[0] == "start" for call in calls)
+    assert any(call[0] == "rm" for call in calls)
 
 
 def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeypatch):

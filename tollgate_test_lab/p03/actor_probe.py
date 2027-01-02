@@ -14,6 +14,7 @@ import os
 import socket
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -64,22 +65,49 @@ def proc_status() -> dict[str, object]:
     }
 
 
-def lookup_host(name: str, port: int) -> list[str]:
-    addresses: set[str] = set()
+def lookup_host_detailed(name: str, port: int) -> dict[str, object]:
+    started = time.monotonic()
     try:
         infos = socket.getaddrinfo(name, port, type=socket.SOCK_STREAM)
-    except OSError:
-        return []
+    except socket.gaierror as exc:
+        return {
+            "addresses": [],
+            "error_class": "name_resolution_failed",
+            "eai_code": exc.errno,
+            "error": str(exc)[:200],
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+        }
+    except OSError as exc:
+        return {
+            "addresses": [],
+            "error_class": "name_resolution_error",
+            "eai_code": getattr(exc, "errno", None),
+            "error": str(exc)[:200],
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+        }
+    addresses: set[str] = set()
     for info in infos:
         sockaddr = info[4]
         if sockaddr:
             addresses.add(str(sockaddr[0]))
-    return sorted(addresses)
+    return {
+        "addresses": sorted(addresses),
+        "error_class": None,
+        "eai_code": None,
+        "error": None,
+        "elapsed_seconds": round(time.monotonic() - started, 3),
+    }
+
+
+def lookup_host(name: str, port: int) -> list[str]:
+    return list(lookup_host_detailed(name, port)["addresses"] or [])
 
 
 def classify_connect_error(exc: OSError) -> tuple[str, str, int | None, str]:
     errno_value = getattr(exc, "errno", None)
     error_text = str(exc)
+    if isinstance(exc, socket.gaierror):
+        return "resolution_failed", "name_resolution_failed", errno_value, error_text
     if isinstance(exc, (socket.timeout, TimeoutError)):
         return "blocked", "timeout", errno_value, error_text
     if errno_value in (101, 113, 1, 13):  # ENETUNREACH, EHOSTUNREACH, EPERM, EACCES
@@ -96,23 +124,40 @@ def probe_https(spec: dict[str, object], ca_file: str, timeout: float) -> dict[s
     http_path = str(spec.get("http_path") or "/config")
     hostname = str(spec.get("hostname") or server_hostname)
     lookup_port = int(spec.get("lookup_port") or port)
-    resolved = lookup_host(hostname, lookup_port)
+    connect_by_name = bool(spec.get("connect_by_name"))
+    started = time.monotonic()
+    lookup = lookup_host_detailed(hostname, lookup_port)
+    resolved = list(lookup.get("addresses") or [])
     out: dict[str, object] = {
         "name": spec["name"],
         "actor": spec["actor"],
         "kind": "https",
         "hostname": hostname,
         "resolved_addresses": resolved,
+        "resolution_elapsed_seconds": lookup.get("elapsed_seconds"),
+        "connect_by_name": connect_by_name,
         "address": address,
         "port": port,
         "server_hostname": server_hostname,
         "expected": spec["expected"],
         "status": "error",
     }
+    if connect_by_name and not resolved:
+        out.update(
+            {
+                "status": "resolution_failed",
+                "result_class": "name_resolution_failed",
+                "eai_code": lookup.get("eai_code"),
+                "error": lookup.get("error"),
+                "elapsed_seconds": round(time.monotonic() - started, 3),
+            }
+        )
+        return out
     raw: socket.socket | None = None
     tls_sock: ssl.SSLSocket | None = None
     try:
-        raw = socket.create_connection((address, port), timeout=timeout)
+        connect_target = hostname if connect_by_name else address
+        raw = socket.create_connection((connect_target, port), timeout=timeout)
         ctx = ssl.create_default_context(cafile=ca_file)
         ctx.check_hostname = True
         ctx.verify_mode = ssl.CERT_REQUIRED
@@ -162,6 +207,7 @@ def probe_https(spec: dict[str, object], ca_file: str, timeout: float) -> dict[s
                 "http_status": http_status,
                 "response_json_currency": body_currency,
                 "status": "allowed" if http_status == 200 else "unexpected_http",
+                "elapsed_seconds": round(time.monotonic() - started, 3),
             }
         )
     except ssl.SSLCertVerificationError as exc:
@@ -171,6 +217,7 @@ def probe_https(spec: dict[str, object], ca_file: str, timeout: float) -> dict[s
                 "result_class": "certificate_verification_failed",
                 "verify_code": getattr(exc, "verify_code", None),
                 "error": str(exc)[:300],
+                "elapsed_seconds": round(time.monotonic() - started, 3),
             }
         )
     except (ssl.SSLError, OSError) as exc:
@@ -181,6 +228,7 @@ def probe_https(spec: dict[str, object], ca_file: str, timeout: float) -> dict[s
                 "result_class": result_class,
                 "errno": errno_value,
                 "error": error_text[:300],
+                "elapsed_seconds": round(time.monotonic() - started, 3),
             }
         )
     finally:
@@ -195,6 +243,31 @@ def probe_https(spec: dict[str, object], ca_file: str, timeout: float) -> dict[s
             except OSError:
                 pass
     return out
+
+
+def probe_resolve(spec: dict[str, object]) -> dict[str, object]:
+    hostname = str(spec["hostname"])
+    port = int(spec.get("port", 8443))
+    started = time.monotonic()
+    lookup = lookup_host_detailed(hostname, port)
+    elapsed = round(time.monotonic() - started, 3)
+    addresses = list(lookup.get("addresses") or [])
+    return {
+        "name": spec["name"],
+        "actor": spec["actor"],
+        "kind": "resolve",
+        "hostname": hostname,
+        "port": port,
+        "resolved_addresses": addresses,
+        "expected": spec["expected"],
+        "status": "resolved" if addresses else "resolution_failed",
+        "result_class": "resolved"
+        if addresses
+        else str(lookup.get("error_class") or "name_resolution_failed"),
+        "eai_code": lookup.get("eai_code"),
+        "error": lookup.get("error"),
+        "elapsed_seconds": elapsed,
+    }
 
 
 def probe_tcp(spec: dict[str, object], timeout: float) -> dict[str, object]:
@@ -391,6 +464,8 @@ def main() -> int:
         kind = str(spec.get("kind") or "https")
         if kind == "https":
             probes.append(probe_https(spec, ca_file, timeout))
+        elif kind == "resolve":
+            probes.append(probe_resolve(spec))
         elif kind == "tcp":
             probes.append(probe_tcp(spec, timeout))
         elif kind == "proxy":

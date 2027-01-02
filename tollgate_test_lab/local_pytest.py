@@ -49,10 +49,11 @@ DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_TIMEOUT_SECONDS = 3600.0
 REAL_VERIFICATION_FILENAME = "verification.json"
 REAL_VERIFICATION_KIND = "isoc_taler_real_lab_verification"
-REAL_VERIFICATION_SCHEMA_VERSION = 7
-REAL_RUN_RECORD_SCHEMA_VERSION = 7
-REAL_CASE_ID = "T06"
-REAL_PARENT_CONTROL = "T05"
+REAL_VERIFICATION_SCHEMA_VERSION = 8
+REAL_RUN_RECORD_SCHEMA_VERSION = 8
+REAL_CASE_ID = "T12-T15"
+REAL_PARENT_CONTROL = "T06"
+T06_VERIFICATION_SCHEMA_VERSION = 7
 REAL_CASE_EXPECTED_REAL_CHECKOUT = {
     "T01": True,
     "T02": True,
@@ -60,6 +61,7 @@ REAL_CASE_EXPECTED_REAL_CHECKOUT = {
     "T04": False,
     "T05": True,
     "T06": True,
+    "T12-T15": True,
 }
 REAL_CASE_PARENT_CONTROL = {
     "T01": None,
@@ -68,6 +70,7 @@ REAL_CASE_PARENT_CONTROL = {
     "T04": "T03",
     "T05": "T04",
     "T06": "T05",
+    "T12-T15": "T06",
 }
 T02_BUYER_UID = 2001
 T02_SELLER_UID = 2002
@@ -87,6 +90,22 @@ T05_RESTORE_MAX_WAIT_SECONDS = 120.0
 T06_TASKS_MAX_WAIT_SECONDS = 10.0
 T06_REFRESH_OBSERVATION_MAX_WAIT_SECONDS = 10.0
 T06_EVIDENCE_SCOPE = "local_disposable_taler_stack_not_android"
+T12_EVIDENCE_SCOPE = "local_disposable_taler_stack_not_android"
+T12_COVERED_IDS = ("T12", "T13", "T14", "T15")
+T12_DNS_RESOLVER_IP = "127.0.0.53"
+T12_DNS_UPSTREAM_IP = "127.0.0.54"
+T12_DNS_PORT = 53
+T12_MERCHANT_IP = "127.0.0.13"
+T12_UNKNOWN_LOCAL_HOST = "unknown.taler.test"
+T12_EXTERNAL_FAILURE_HOST = "example.com"
+T12_RESOLUTION_MAX_SECONDS = 5.0
+T12_DNS_RULE_KEYS = (
+    "buyer_allow_dns_tcp",
+    "buyer_allow_dns_udp",
+    "buyer_allow_merchant_tls",
+    "buyer_drop_all",
+)
+T12_HOSTS_RULE_KEYS = ("buyer_allow_merchant_tls", "buyer_drop_all")
 CONTAINER_ALLOWED_CAP_ADD = ("CAP_NET_ADMIN",)
 REAL_REQUIRED_COMPONENTS = (
     "wallet",
@@ -97,6 +116,52 @@ REAL_REQUIRED_COMPONENTS = (
     "tls",
     "isolation",
     "cleanup",
+)
+REAL_REQUIRED_T12_COMPONENTS = (
+    "wallet",
+    "merchant",
+    "exchange",
+    "funding",
+    "dns_tls_comparison",
+    "tls",
+    "isolation",
+    "cleanup",
+)
+REAL_REQUIRED_T12_FLAGS = (
+    "prefund_four_before_restriction",
+    "buyer_identity_nonprivileged_before_dns_experiments",
+    "lab_dns_resolver_bound_loopback_only",
+    "lab_dns_upstream_bound_loopback_only",
+    "same_hostnames_across_all_modes",
+    "buyer_dns_nft_whitelist_has_resolver_udp_tcp_only_in_dns_cases",
+    "buyer_hosts_nft_whitelist_has_no_resolver_allow",
+    "buyer_lab_dns_merchant_tls_verified_without_insecure_flags",
+    "buyer_lab_dns_cold_cache_misses_upstream_queries_measured",
+    "buyer_lab_dns_warm_cache_hits_zero_upstream_queries_measured",
+    "lab_dns_dns_queries_and_public_reachability_separate",
+    "lab_dns_direct_exchange_bank_backends_denied",
+    "lab_dns_exchange_by_name_resolved_then_blocked",
+    "lab_dns_nft_counters_show_resolver_and_merchant_allows_and_drops",
+    "local_only_dns_resolves_lab_names_with_merchant_tls_verified",
+    "local_only_dns_unknown_and_external_bounded_resolution_failure",
+    "local_only_dns_no_upstream_process_and_resolver_no_forward",
+    "local_only_dns_queries_measured_separately_from_reachability",
+    "fixed_hosts_resolution_without_nameserver",
+    "fixed_hosts_merchant_tls_verified_without_insecure_flags",
+    "fixed_hosts_dns_transport_blocked_and_no_zero_claimed_from_missing_capture",
+    "fixed_hosts_nginx_reachability_separate_from_dns_capture",
+    "failed_resolution_bounded_name_failure_no_connect",
+    "failed_resolution_resolver_queries_measured_separately_and_no_forward",
+    "failed_resolution_direct_ip_tls_control_only_no_name_http",
+    "failed_resolution_exchange_direct_ip_still_denied",
+    "tls_leaf_san_version_cipher_same_across_working_resolution_modes",
+    "failed_resolution_no_tls_handshake",
+    "real_payment_baseline_under_lab_dns_validated_sni",
+    "real_payment_baseline_fresh_order_paid_once_and_settled",
+    "real_payment_baseline_balance_three_transfer_and_credit_one",
+    "real_payment_baseline_dns_queries_and_reachability_separate",
+    "buyer_restriction_persisted_after_payment_with_dns_rules",
+    "not_android_evidence_labeled_local_disposable_stack_only",
 )
 REAL_REQUIRED_TLS_FLAGS = (
     "chain_verified",
@@ -1091,7 +1156,7 @@ def inspect_container(
     return result.returncode, parsed, combined
 
 
-def validate_verification_report(
+def _validate_t06_verification_report(
     report: object,
     *,
     run_id: str,
@@ -1100,7 +1165,7 @@ def validate_verification_report(
     image_id: str,
     expected_probe_count: int,
 ) -> None:
-    """Validate the T06 real-lab evidence report written inside the container."""
+    """Validate a historical schema-7 T06 report written inside the container."""
     if not isinstance(report, dict):
         raise RefusalError("verification report is not a JSON object")
 
@@ -1110,14 +1175,14 @@ def validate_verification_report(
     schema_version = report.get("schema_version")
     if (
         type(schema_version) is not int
-        or schema_version != REAL_VERIFICATION_SCHEMA_VERSION
+        or schema_version != T06_VERIFICATION_SCHEMA_VERSION
     ):
         fail(
             "schema_version must be integer 7 (schemas 1/2/3/4/5/6 are not a "
             "T06 network-availability-hint gating verification)"
         )
     case = report.get("case")
-    if case != REAL_CASE_ID:
+    if case != "T06":
         fail("case must be T06")
     if case not in REAL_CASE_PARENT_CONTROL:
         fail(f"unknown verification case {case!r}")
@@ -2524,6 +2589,925 @@ def validate_verification_report(
     cleanup = _as_dict(components.get("cleanup"))
     if cleanup.get("firewall_table_removed") is not True:
         fail("cleanup did not prove per-actor firewall table removal")
+
+
+def _validate_t12_verification_report(
+    report: object,
+    *,
+    run_id: str,
+    container_hostname: str,
+    image_ref: str,
+    image_id: str,
+    expected_probe_count: int,
+) -> None:
+    """Validate schema-8 T12-T15 DNS/TLS comparison evidence report."""
+    if not isinstance(report, dict):
+        raise RefusalError("verification report is not a JSON object")
+
+    def fail(message: str) -> None:
+        raise RefusalError(f"verification report invalid: {message}")
+
+    schema_version = report.get("schema_version")
+    if (
+        type(schema_version) is not int
+        or schema_version != REAL_VERIFICATION_SCHEMA_VERSION
+    ):
+        fail(
+            "schema_version must be integer 8 (T12-T15 DNS/TLS comparison "
+            "verification)"
+        )
+    case = report.get("case")
+    if case != REAL_CASE_ID:
+        fail("case must be T12-T15")
+    covered_ids = report.get("covered_ids")
+    if covered_ids != list(T12_COVERED_IDS):
+        fail("covered_ids must be ['T12', 'T13', 'T14', 'T15']")
+    if report.get("comparison_control") != REAL_PARENT_CONTROL:
+        fail("comparison_control must be T06")
+    if report.get("kind") != REAL_VERIFICATION_KIND:
+        fail("kind mismatch")
+    if report.get("run_id") != run_id:
+        fail("run_id mismatch")
+    if report.get("container_hostname") != container_hostname:
+        fail("container_hostname mismatch")
+    if report.get("image_ref") != image_ref:
+        fail("image_ref mismatch")
+    if report.get("image_id") != image_id:
+        fail("image_id mismatch")
+    if report.get("status") != "complete":
+        fail("status is not complete")
+    if report.get("test_currency_only") is not True:
+        fail("test_currency_only must be boolean true")
+    if report.get("real_services_executed") is not True:
+        fail("real_services_executed must be boolean true")
+    if report.get("real_checkout") is not True:
+        fail("real_checkout must be boolean true for case T12-T15")
+    if report.get("not_android_evidence") is not True:
+        fail("not_android_evidence must be boolean true")
+    if report.get("evidence_scope") != T12_EVIDENCE_SCOPE:
+        fail(
+            "evidence_scope must be "
+            f"{T12_EVIDENCE_SCOPE!r} (local disposable Taler stack, not Android)"
+        )
+    if report.get("android_stack_used") is not False:
+        fail("android_stack_used must be boolean false")
+
+    versions = _as_dict(report.get("versions"))
+    for package in REAL_REQUIRED_VERSIONS:
+        value = versions.get(package)
+        if not isinstance(value, str) or not value.strip():
+            fail(f"missing version evidence for {package}")
+
+    components = _as_dict(report.get("components"))
+    for legacy, label in (
+        ("purchase", "completed T02 purchase component"),
+        ("merchant_unreachable", "legacy T03 component"),
+        ("restriction", "legacy T02 component"),
+        ("merchant_exchange_denied", "legacy T04 component"),
+        ("merchant_exchange_restored", "legacy T05 component"),
+        ("network_hint_gating", "completed T06 component"),
+    ):
+        if legacy in components:
+            fail(f"T12-T15 must not include {label} {legacy}")
+    for name in REAL_REQUIRED_T12_COMPONENTS:
+        component = components.get(name)
+        if not isinstance(component, dict):
+            fail(f"missing component {name}")
+        if component.get("ok") is not True:
+            fail(f"component {name} is not ok")
+
+    def require_flags(component_name: str, required: tuple[str, ...]) -> None:
+        component = _as_dict(components.get(component_name))
+        flags = _as_dict(component.get("flags"))
+        for flag in required:
+            if flags.get(flag) is not True:
+                fail(f"{component_name} flag {flag} is not true")
+
+    require_flags("tls", REAL_REQUIRED_TLS_FLAGS)
+    require_flags("isolation", REAL_REQUIRED_ISOLATION_FLAGS)
+    require_flags("funding", REAL_REQUIRED_FUNDING_FLAGS)
+    require_flags("dns_tls_comparison", REAL_REQUIRED_T12_FLAGS)
+    require_flags("cleanup", REAL_REQUIRED_CLEANUP_FLAGS)
+
+    funding = _as_dict(components.get("funding"))
+    if funding.get("currency") != "TESTKUDOS":
+        fail("funding evidence does not prove TESTKUDOS-only test currency")
+    if funding.get("balance_available") != "TESTKUDOS:4":
+        fail("funding evidence does not show the T12 TESTKUDOS:4 prefund")
+    if funding.get("withdraw_exit_code") != 0:
+        fail("funding evidence does not show a completed wallet withdrawal")
+
+    wallet_component = _as_dict(components.get("wallet"))
+    if (
+        wallet_component.get("withdrawal_state") != "done"
+        or wallet_component.get("balance_available") != "TESTKUDOS:4"
+        or wallet_component.get("final_balance_available") != "TESTKUDOS:3"
+    ):
+        fail(
+            "wallet component does not show the completed TESTKUDOS:4 prefund "
+            "and TESTKUDOS:3 final balance"
+        )
+
+    merchant = _as_dict(components.get("merchant"))
+    if (
+        merchant.get("order_create_http_status") not in (200, 201)
+        or merchant.get("order_detail_status") != 200
+        or merchant.get("order_detail_state") != "unpaid"
+        or merchant.get("order_detail_amount") != "TESTKUDOS:1"
+        or merchant.get("order_detail_unauthorized_status") not in (401, 403)
+        or merchant.get("order_created") is not True
+        or merchant.get("authenticated_order_detail_verified") is not True
+    ):
+        fail("merchant component does not summarize a created 100 MB unpaid order")
+    if (
+        merchant.get("t12_order_count") != 1
+        or merchant.get("t12_paid_order_count") != 1
+        or merchant.get("t12_claimed_order_count") != 0
+        or merchant.get("t12_order_status_counts") != {"paid": 1}
+        or merchant.get("t12_list_paid_flag_counts") != {"true": 1}
+        or merchant.get("t12_claim_requests") != 1
+        or merchant.get("t12_claim_status_counts") != {"200": 1}
+        or merchant.get("t12_pay_requests") != 1
+        or merchant.get("t12_pay_status_counts") != {"200": 1}
+        or merchant.get("t12_transfer_count") != 1
+        or merchant.get("t12_exchange_bank_credit_count") != 1
+    ):
+        fail("merchant component does not summarize one paid T12-T15 order")
+
+    serialized = json.dumps(report, sort_keys=True)
+    for forbidden in (
+        "requestUrl",
+        "access_token",
+        "taler://",
+        "payto://",
+        "Bearer ",
+        "txn:payment:",
+    ):
+        if forbidden in serialized:
+            fail(f"sanitized report leaks forbidden secret marker {forbidden!r}")
+
+    dns_comp = _as_dict(components.get("dns_tls_comparison"))
+    if dns_comp.get("case_scope") != "T12-T15":
+        fail("dns_tls_comparison case_scope must be T12-T15")
+    if dns_comp.get("covered_ids") != list(T12_COVERED_IDS):
+        fail("dns_tls_comparison covered_ids mismatch")
+    if dns_comp.get("host_dns_changes") is not False:
+        fail("dns_tls_comparison host_dns_changes must be false")
+    if dns_comp.get("runtime_container_only") is not True:
+        fail("dns_tls_comparison runtime_container_only must be true")
+    if dns_comp.get("not_android_evidence") is not True:
+        fail("dns_tls_comparison not_android_evidence must be true")
+    if dns_comp.get("android_stack_used") is not False:
+        fail("dns_tls_comparison android_stack_used must be false")
+    if dns_comp.get("evidence_scope") != T12_EVIDENCE_SCOPE:
+        fail("dns_tls_comparison evidence_scope mismatch")
+    expected_hosts = {
+        "bank": "bank.taler.test",
+        "exchange": "exchange.taler.test",
+        "merchant": "merchant.taler.test",
+    }
+    if dns_comp.get("same_hostnames") != expected_hosts:
+        fail("T12-T15 same_hostnames must be the three fixed lab hostnames")
+    resolver = _as_dict(dns_comp.get("resolver"))
+    if (
+        resolver.get("resolver_bind") != f"{T12_DNS_RESOLVER_IP}:{T12_DNS_PORT}"
+        or resolver.get("upstream_bind") != f"{T12_DNS_UPSTREAM_IP}:{T12_DNS_PORT}"
+        or resolver.get("resolver_loopback_only") is not True
+        or resolver.get("upstream_loopback_only") is not True
+        or resolver.get("ttl_seconds") != 120
+        or resolver.get("resolv_conf_timeout_seconds") != 1
+        or resolver.get("resolv_conf_attempts") != 1
+    ):
+        fail("resolver evidence is not loopback-only with bounded 1s/1-attempt policy")
+
+    prefund = _as_dict(dns_comp.get("prefund"))
+    if (
+        prefund.get("ok") is not True
+        or prefund.get("expected_balance") != "TESTKUDOS:4"
+        or _as_dict(prefund.get("balance")).get("available") != "TESTKUDOS:4"
+        or prefund.get("withdrawal_exit_code") != 0
+        or prefund.get("withdrawal_tx_count") != 1
+    ):
+        fail("T12-T15 prefund did not complete TESTKUDOS:4 before DNS experiments")
+
+    identity = _as_dict(dns_comp.get("buyer_identity"))
+    if (
+        identity.get("real_uid") != T02_BUYER_UID
+        or identity.get("effective_uid") != T02_BUYER_UID
+        or identity.get("cap_eff") != "0000000000000000"
+        or identity.get("no_new_privs") != 1
+        or identity.get("wallet_db_owner_uid") != T02_BUYER_UID
+        or identity.get("wallet_socket_owner_uid") != T02_BUYER_UID
+    ):
+        fail("T12-T15 buyer identity is not the non-privileged buyer UID")
+
+    expected_host_ips = {
+        "bank.taler.test": "127.0.0.11",
+        "exchange.taler.test": "127.0.0.12",
+        "merchant.taler.test": "127.0.0.13",
+    }
+    empty_hosts = {host: None for host in expected_host_ips}
+    dns_rule_keys = sorted(T12_DNS_RULE_KEYS)
+    hosts_rule_keys = sorted(T12_HOSTS_RULE_KEYS)
+
+    def require_dns_side_present(side: object, label: str) -> dict[str, object]:
+        data = _as_dict(side)
+        if data.get("capture_present") is not True:
+            fail(f"{label} DNS capture is not present")
+        if data.get("zero_inferred_from_missing_capture") is not False:
+            fail(f"{label} must not infer zero from missing capture")
+        return data
+
+    def require_tls(
+        evidence: object,
+        label: str,
+        *,
+        expected_leaf: str | None = None,
+    ) -> dict[str, object]:
+        ev = _as_dict(evidence)
+        if (
+            ev.get("status") != "allowed"
+            or ev.get("tls_verified") is not True
+            or ev.get("tls_verified_without_insecure_flags") is not True
+            or ev.get("http_status") != 200
+            or ev.get("response_json_currency") != "TESTKUDOS"
+            or ev.get("server_hostname") != "merchant.taler.test"
+        ):
+            fail(f"{label} merchant TLS evidence is not validated without insecure flags")
+        leaf = ev.get("leaf_sha256")
+        if not isinstance(leaf, str) or len(leaf) != 64:
+            fail(f"{label} merchant TLS leaf_sha256 is missing")
+        if expected_leaf is not None and leaf != expected_leaf:
+            fail(f"{label} merchant TLS leaf does not match expected leaf")
+        return ev
+
+    def require_probe_batch(
+        batch_obj: object,
+        label: str,
+        *,
+        mode: str,
+        rule_keys: list[str],
+        nginx_merchant: int | None,
+    ) -> dict[str, object]:
+        batch = _as_dict(batch_obj)
+        if batch.get("ok") is not True or batch.get("mode") != mode:
+            fail(f"{label} probe batch is not ok for mode {mode}")
+        if batch.get("nft_rule_keys") != rule_keys:
+            fail(f"{label} nft rule keys mismatch")
+        if batch.get("nft_rules_text_unchanged") is not True:
+            fail(f"{label} nft rules changed during probe batch")
+        if batch.get("hosts_write_denied") is not True:
+            fail(f"{label} buyer /etc/hosts write was not denied")
+        if batch.get("proxy_env_keys_before") != []:
+            fail(f"{label} buyer proxy environment was not scrubbed")
+        probes = batch.get("buyer_probes")
+        if not isinstance(probes, list) or not probes:
+            fail(f"{label} buyer probes are missing")
+        if batch.get("probe_count") != len(probes):
+            fail(f"{label} buyer probe count mismatch")
+        nginx_delta = _as_dict(_as_dict(batch.get("nginx_config_counts")).get("delta"))
+        merchant_count = int(nginx_delta.get("merchant.taler.test") or 0)
+        if nginx_merchant is not None and merchant_count != nginx_merchant:
+            fail(f"{label} nginx merchant config reachability count mismatch")
+        if merchant_count < 1:
+            fail(f"{label} nginx merchant config reachability was not observed")
+        if (
+            int(nginx_delta.get("exchange.taler.test") or 0) != 0
+            or int(nginx_delta.get("bank.taler.test") or 0) != 0
+        ):
+            fail(f"{label} nginx exchange/bank config reachability was observed")
+        delta = _as_dict(batch.get("dns_query_delta"))
+        if delta.get("zero_inferred_from_missing_capture") is not False:
+            fail(f"{label} DNS delta must not infer zero from missing capture")
+        if not isinstance(batch.get("resolution"), dict):
+            fail(f"{label} buyer resolution evidence is missing")
+        return batch
+
+    cases = _as_dict(dns_comp.get("cases"))
+
+    # ---- lab DNS cold ----
+    cold_case = _as_dict(cases.get("lab_dns_cold"))
+    if cold_case.get("ok") is not True:
+        fail("lab_dns_cold case is not ok")
+    cold_batch = require_probe_batch(
+        cold_case.get("probe_batch"),
+        "lab_dns_cold",
+        mode="dns",
+        rule_keys=dns_rule_keys,
+        nginx_merchant=None,
+    )
+    cold_delta = _as_dict(cold_batch.get("dns_query_delta"))
+    cold_res = require_dns_side_present(cold_delta.get("resolver"), "lab_dns_cold resolver")
+    cold_up = require_dns_side_present(cold_delta.get("upstream"), "lab_dns_cold upstream")
+    if (
+        int(cold_res.get("records_delta") or 0) <= 0
+        or int(cold_res.get("cache_misses_delta") or 0) < 3
+        or int(cold_res.get("upstream_forwarded_delta") or 0) < 3
+        or int(cold_up.get("records_delta") or 0) < 3
+        or cold_up.get("records_delta") != cold_res.get("upstream_forwarded_delta")
+    ):
+        fail("lab_dns_cold did not measure cold resolver misses and upstream queries")
+    cold_tls = require_tls(cold_batch.get("merchant_tls_evidence"), "lab_dns_cold")
+    if "127.0.0.13" not in (cold_tls.get("resolved_addresses") or []):
+        fail("lab_dns_cold merchant resolution did not resolve to MERCHANT_IP")
+    cold_name = _as_dict(cold_case.get("name_evidence"))
+    if (
+        cold_name.get("hosts_mapping") != empty_hosts
+        or _as_dict(cold_name.get("resolv_conf")).get("nameservers")
+        != [T12_DNS_RESOLVER_IP]
+        or cold_name.get("host_dns_modified") is not False
+        or cold_name.get("runtime_container_only") is not True
+    ):
+        fail("lab_dns_cold did not use container-local resolver without /etc/hosts mapping")
+    cold_flags = _as_dict(cold_case.get("flags"))
+    for flag in (
+        "tls_verified_without_insecure_flags",
+        "cold_cache_misses_upstream_measured",
+        "dns_queries_separate_from_nginx_reachability",
+        "nft_counters_include_resolver_and_merchant_allows_and_drops",
+        "direct_exchange_denied",
+        "exchange_by_name_resolved_then_blocked",
+    ):
+        if cold_flags.get(flag) is not True:
+            fail(f"lab_dns_cold flag {flag} is not true")
+
+    # ---- lab DNS warm ----
+    warm_case = _as_dict(cases.get("lab_dns_warm"))
+    if warm_case.get("ok") is not True:
+        fail("lab_dns_warm case is not ok")
+    warm_batch = require_probe_batch(
+        warm_case.get("probe_batch"),
+        "lab_dns_warm",
+        mode="dns",
+        rule_keys=dns_rule_keys,
+        nginx_merchant=None,
+    )
+    warm_delta = _as_dict(warm_batch.get("dns_query_delta"))
+    warm_res = require_dns_side_present(warm_delta.get("resolver"), "lab_dns_warm resolver")
+    warm_up = require_dns_side_present(warm_delta.get("upstream"), "lab_dns_warm upstream")
+    if (
+        int(warm_res.get("records_delta") or 0) <= 0
+        or int(warm_res.get("cache_hits_delta") or 0) <= 0
+        or int(warm_res.get("cache_misses_delta") or 0) != 0
+        or int(warm_res.get("upstream_forwarded_delta") or 0) != 0
+        or int(warm_up.get("records_delta") or 0) != 0
+        or int(warm_up.get("upstream_forwarded_delta") or 0) != 0
+    ):
+        fail("lab_dns_warm did not measure cache hits and zero upstream queries")
+    warm_tls = require_tls(warm_batch.get("merchant_tls_evidence"), "lab_dns_warm")
+    if (
+        warm_tls.get("leaf_sha256") != cold_tls.get("leaf_sha256")
+        or warm_tls.get("subject_alt_name") != cold_tls.get("subject_alt_name")
+        or warm_tls.get("tls_version") != cold_tls.get("tls_version")
+        or warm_tls.get("cipher") != cold_tls.get("cipher")
+    ):
+        fail("lab_dns_warm TLS evidence differs from cold TLS evidence")
+    if (
+        cold_batch.get("nft_rules_text_after")
+        != warm_batch.get("nft_rules_text_before")
+        or warm_batch.get("nft_rules_text_before") != warm_batch.get("nft_rules_text_after")
+        or cold_batch.get("nft_rule_keys") != warm_batch.get("nft_rule_keys")
+    ):
+        fail("lab_dns cold and warm probe batches did not keep identical nft routes")
+    warm_flags = _as_dict(warm_case.get("flags"))
+    for flag in (
+        "tls_verified_without_insecure_flags_same_as_cold",
+        "warm_cache_hits_zero_upstream_queries",
+        "dns_queries_separate_from_nginx_reachability",
+        "nft_routes_unchanged_from_cold",
+        "nft_counters_include_resolver_and_merchant_allows_and_drops",
+    ):
+        if warm_flags.get(flag) is not True:
+            fail(f"lab_dns_warm flag {flag} is not true")
+    cache = _as_dict(cases.get("cold_warm_cache"))
+    if (
+        cache.get("ok") is not True
+        or cache.get("cold_and_warm_separately_measured") is not True
+        or int(cache.get("cold_cache_misses_delta") or 0) < 3
+        or int(cache.get("cold_upstream_records_delta") or 0) < 3
+        or int(cache.get("warm_cache_hits_delta") or 0) <= 0
+        or int(cache.get("warm_cache_misses_delta") or 0) != 0
+        or int(cache.get("warm_upstream_records_delta") or 0) != 0
+    ):
+        fail("cold/warm cache evidence is missing or inconsistent")
+
+    # ---- local-only DNS ----
+    local_case = _as_dict(cases.get("local_only_dns"))
+    if local_case.get("ok") is not True:
+        fail("local_only_dns case is not ok")
+    local_batch = require_probe_batch(
+        local_case.get("probe_batch"),
+        "local_only_dns",
+        mode="local_only",
+        rule_keys=dns_rule_keys,
+        nginx_merchant=None,
+    )
+    local_delta = _as_dict(local_batch.get("dns_query_delta"))
+    local_res = require_dns_side_present(local_delta.get("resolver"), "local_only_dns resolver")
+    local_up = _as_dict(local_delta.get("upstream"))
+    if (
+        int(local_res.get("records_delta") or 0) <= 0
+        or int(local_res.get("upstream_forwarded_delta") or 0) != 0
+        or int(_as_dict(local_res.get("by_rcode_delta")).get("NXDOMAIN") or 0) < 2
+        or int(_as_dict(local_res.get("by_qname_delta")).get(T12_UNKNOWN_LOCAL_HOST) or 0) < 1
+        or int(_as_dict(local_res.get("by_qname_delta")).get(T12_EXTERNAL_FAILURE_HOST) or 0) < 1
+        or int(_as_dict(local_res.get("by_qname_delta")).get("merchant.taler.test") or 0) < 1
+        or local_up.get("capture_present") is not False
+        or local_up.get("records_delta") is not None
+        or local_delta.get("zero_inferred_from_missing_capture") is not False
+        or _as_dict(local_batch.get("dns_snapshot_after")).get("upstream_process_configured")
+        is not False
+    ):
+        fail("local_only_dns did not resolve locally, return NXDOMAIN and avoid forwarding")
+    local_resolution = _as_dict(local_batch.get("resolution"))
+    if (
+        local_resolution.get("bank.taler.test") != ["127.0.0.11"]
+        or local_resolution.get("exchange.taler.test") != ["127.0.0.12"]
+        or local_resolution.get("merchant.taler.test") != ["127.0.0.13"]
+        or local_resolution.get(T12_UNKNOWN_LOCAL_HOST) != []
+        or local_resolution.get(T12_EXTERNAL_FAILURE_HOST) != []
+    ):
+        fail("local_only_dns resolution evidence mismatch")
+    local_probes = {
+        str(item.get("name")): item
+        for item in (local_batch.get("buyer_probes") or [])
+        if isinstance(item, dict)
+    }
+    for name in ("resolve_unknown_local", "resolve_external_name", "unknown_https_by_name"):
+        probe = _as_dict(local_probes.get(name))
+        if (
+            probe.get("status") != "resolution_failed"
+            or probe.get("result_class") != "name_resolution_failed"
+            or probe.get("resolved_addresses") != []
+            or not isinstance(probe.get("elapsed_seconds"), (int, float))
+            or isinstance(probe.get("elapsed_seconds"), bool)
+            or probe.get("elapsed_seconds") > T12_RESOLUTION_MAX_SECONDS
+        ):
+            fail(f"local_only_dns probe {name} was not a bounded resolution failure")
+    require_tls(local_batch.get("merchant_tls_evidence"), "local_only_dns", expected_leaf=cold_tls["leaf_sha256"])
+    local_name = _as_dict(local_case.get("name_evidence"))
+    if _as_dict(local_name.get("resolv_conf")).get("nameservers") != [T12_DNS_RESOLVER_IP]:
+        fail("local_only_dns resolv.conf does not use the local resolver")
+    local_flags = _as_dict(local_case.get("flags"))
+    for flag in (
+        "local_names_resolved",
+        "merchant_tls_verified_without_insecure_flags",
+        "unknown_and_external_bounded_failure",
+        "no_upstream_process_and_no_forward",
+        "dns_queries_separate_from_nginx_reachability",
+    ):
+        if local_flags.get(flag) is not True:
+            fail(f"local_only_dns flag {flag} is not true")
+
+    # ---- fixed hosts mapping ----
+    hosts_case = _as_dict(cases.get("fixed_hosts"))
+    if hosts_case.get("ok") is not True:
+        fail("fixed_hosts case is not ok")
+    hosts_batch = require_probe_batch(
+        hosts_case.get("probe_batch"),
+        "fixed_hosts",
+        mode="hosts",
+        rule_keys=hosts_rule_keys,
+        nginx_merchant=None,
+    )
+    hosts_delta = _as_dict(hosts_batch.get("dns_query_delta"))
+    hosts_res = _as_dict(hosts_delta.get("resolver"))
+    hosts_up = _as_dict(hosts_delta.get("upstream"))
+    if (
+        hosts_delta.get("zero_inferred_from_missing_capture") is not False
+        or hosts_res.get("capture_present") is not False
+        or hosts_res.get("records_delta") is not None
+        or hosts_res.get("upstream_forwarded_delta") is not None
+        or hosts_up.get("capture_present") is not False
+        or hosts_up.get("records_delta") is not None
+        or _as_dict(hosts_batch.get("dns_snapshot_after")).get("resolver", {}).get(
+            "capture_present"
+        )
+        is not False
+        or _as_dict(hosts_batch.get("dns_snapshot_after")).get(
+            "upstream_process_configured"
+        )
+        is not False
+    ):
+        fail("fixed_hosts missing DNS capture must not be reported as zero traffic")
+    hosts_text = str(hosts_batch.get("nft_rules_text_before") or "")
+    if (
+        T12_DNS_RESOLVER_IP in hosts_text
+        or f"udp dport {T12_DNS_PORT}" in hosts_text
+        or f"tcp dport {T12_DNS_PORT}" in hosts_text
+    ):
+        fail("fixed_hosts must not allow the buyer resolver in nftables")
+    if hosts_batch.get("resolution") != {
+        host: [ip] for host, ip in expected_host_ips.items()
+    }:
+        fail("fixed_hosts resolution mismatch")
+    hosts_probes = {
+        str(item.get("name")): item
+        for item in (hosts_batch.get("buyer_probes") or [])
+        if isinstance(item, dict)
+    }
+    hosts_dns_probe = _as_dict(hosts_probes.get("dns_resolver_tcp_53"))
+    if (
+        hosts_dns_probe.get("status") != "blocked"
+        or hosts_dns_probe.get("result_class") not in {"timeout", "network_denied"}
+    ):
+        fail("fixed_hosts dns transport probe was not blocked")
+    require_tls(hosts_batch.get("merchant_tls_evidence"), "fixed_hosts", expected_leaf=cold_tls["leaf_sha256"])
+    hosts_name = _as_dict(hosts_case.get("name_evidence"))
+    if (
+        hosts_name.get("hosts_mapping") != expected_host_ips
+        or _as_dict(hosts_name.get("resolv_conf")).get("nameservers") != []
+        or hosts_name.get("host_dns_modified") is not False
+        or hosts_case.get("resolution_source") != "/etc/hosts"
+        or hosts_case.get("dns_query_capture_present") is not False
+        or hosts_case.get("dns_query_zero_claimed") is not False
+        or hosts_case.get("dns_transport_blocked_by_nft") is not True
+    ):
+        fail("fixed_hosts name evidence does not prove /etc/hosts with no nameserver")
+    hosts_flags = _as_dict(hosts_case.get("flags"))
+    for flag in (
+        "resolves_via_hosts_without_nameserver",
+        "merchant_tls_verified_without_insecure_flags",
+        "resolver_not_allowed_in_nft",
+        "dns_transport_probe_blocked",
+        "no_zero_claim_from_missing_capture",
+        "nginx_reachability_separate_from_dns_capture",
+    ):
+        if hosts_flags.get(flag) is not True:
+            fail(f"fixed_hosts flag {flag} is not true")
+
+    # ---- failed resolution ----
+    failed_case = _as_dict(cases.get("failed_resolution"))
+    if failed_case.get("ok") is not True:
+        fail("failed_resolution case is not ok")
+    failed_batch = require_probe_batch(
+        failed_case.get("probe_batch"),
+        "failed_resolution",
+        mode="failed",
+        rule_keys=dns_rule_keys,
+        nginx_merchant=1,
+    )
+    failed_delta = _as_dict(failed_batch.get("dns_query_delta"))
+    failed_res = require_dns_side_present(failed_delta.get("resolver"), "failed_resolution resolver")
+    failed_up = _as_dict(failed_delta.get("upstream"))
+    if (
+        int(failed_res.get("records_delta") or 0) <= 0
+        or int(failed_res.get("upstream_forwarded_delta") or 0) != 0
+        or int(_as_dict(failed_res.get("by_rcode_delta")).get("NXDOMAIN") or 0) < 3
+        or any(
+            int(_as_dict(failed_res.get("by_qname_delta")).get(host) or 0) < 1
+            for host in expected_host_ips
+        )
+        or failed_up.get("capture_present") is not False
+        or failed_up.get("records_delta") is not None
+        or failed_delta.get("zero_inferred_from_missing_capture") is not False
+        or _as_dict(failed_batch.get("dns_snapshot_after")).get("upstream_process_configured")
+        is not False
+    ):
+        fail("failed_resolution did not measure fail-all resolver NXDOMAIN without forwarding")
+    failed_max = failed_case.get("max_failure_elapsed_seconds")
+    if (
+        not isinstance(failed_max, (int, float))
+        or isinstance(failed_max, bool)
+        or failed_max <= 0
+        or failed_max > T12_RESOLUTION_MAX_SECONDS
+    ):
+        fail("failed_resolution failure elapsed time is not bounded within 5s")
+    policy = _as_dict(failed_case.get("resolution_attempts_policy"))
+    if policy.get("timeout_seconds") != 1 or policy.get("attempts") != 1:
+        fail("failed_resolution attempts policy is not bounded 1s/1 attempt")
+    failed_probes = {
+        str(item.get("name")): item
+        for item in (failed_batch.get("buyer_probes") or [])
+        if isinstance(item, dict)
+    }
+    failed_names = failed_case.get("failed_by_name_probe_names")
+    if not isinstance(failed_names, list) or len(failed_names) < 5:
+        fail("failed_resolution failed_by_name_probe_names is incomplete")
+    for name in failed_names:
+        probe = _as_dict(failed_probes.get(str(name)))
+        elapsed = probe.get("elapsed_seconds")
+        if (
+            probe.get("status") != "resolution_failed"
+            or probe.get("result_class") != "name_resolution_failed"
+            or probe.get("resolved_addresses") != []
+            or probe.get("http_status") is not None
+            or probe.get("tls_verified") is True
+            or not isinstance(elapsed, (int, float))
+            or isinstance(elapsed, bool)
+            or elapsed > T12_RESOLUTION_MAX_SECONDS
+        ):
+            fail(f"failed_resolution probe {name} was not a bounded resolution failure")
+    failed_control = _as_dict(failed_case.get("direct_ip_control_probe"))
+    failed_control_tls = require_tls(failed_control, "failed_resolution direct-ip contrast", expected_leaf=cold_tls["leaf_sha256"])
+    if failed_control.get("address") != T12_MERCHANT_IP:
+        fail("failed_resolution direct-ip control did not connect to merchant IP")
+    if failed_control_tls.get("leaf_sha256") != cold_tls.get("leaf_sha256"):
+        fail("failed_resolution direct-ip control leaf mismatch")
+    failed_exchange = _as_dict(failed_case.get("exchange_direct_ip_probe"))
+    if (
+        failed_exchange.get("status") != "blocked"
+        or failed_exchange.get("exchange_config_reached") is not False
+    ):
+        fail("failed_resolution direct-ip exchange probe was not denied")
+    failed_resolution = _as_dict(failed_batch.get("resolution"))
+    if failed_resolution != {
+        "bank.taler.test": [],
+        "exchange.taler.test": [],
+        "merchant.taler.test": [],
+        T12_UNKNOWN_LOCAL_HOST: [],
+    }:
+        fail("failed_resolution resolution evidence mismatch")
+    failed_name = _as_dict(failed_case.get("name_evidence"))
+    if (
+        failed_name.get("hosts_mapping") != empty_hosts
+        or _as_dict(failed_name.get("resolv_conf")).get("nameservers")
+        != [T12_DNS_RESOLVER_IP]
+    ):
+        fail("failed_resolution name evidence mismatch")
+    failed_flags = _as_dict(failed_case.get("flags"))
+    for flag in (
+        "bounded_resolution_failure_no_connect",
+        "direct_ip_tls_control_ok",
+        "direct_ip_control_only_nginx_reachability",
+        "exchange_direct_ip_denied",
+        "resolver_queries_measured_no_forward",
+    ):
+        if failed_flags.get(flag) is not True:
+            fail(f"failed_resolution flag {flag} is not true")
+
+    # ---- TLS comparison ----
+    tls_cmp = _as_dict(dns_comp.get("tls_comparison"))
+    if (
+        tls_cmp.get("same_leaf_sha256_across_working_modes") is not True
+        or tls_cmp.get("same_san_across_working_modes") is not True
+        or tls_cmp.get("same_tls_version_and_cipher_across_working_modes") is not True
+        or tls_cmp.get("failed_resolution_mode_no_tls_handshake") is not True
+        or tls_cmp.get("expected_merchant_leaf_sha256") != cold_tls.get("leaf_sha256")
+    ):
+        fail("TLS comparison across resolution modes is incomplete or inconsistent")
+    working = _as_dict(tls_cmp.get("working_resolution_modes"))
+    for mode_name in (
+        "lab_dns_cold",
+        "lab_dns_warm",
+        "local_only_dns",
+        "fixed_hosts",
+        "baseline_lab_dns_payment",
+    ):
+        ev = _as_dict(working.get(mode_name))
+        if (
+            ev.get("leaf_sha256") != cold_tls.get("leaf_sha256")
+            or ev.get("server_hostname") != "merchant.taler.test"
+            or "merchant.taler.test" not in (ev.get("subject_alt_name") or [])
+        ):
+            fail(f"TLS comparison mode {mode_name} leaf/SAN mismatch")
+    failed_tls_mode = _as_dict(tls_cmp.get("failed_resolution_mode"))
+    failed_by_name_probe = _as_dict(failed_tls_mode.get("by_name_probe"))
+    if (
+        failed_by_name_probe.get("status") != "resolution_failed"
+        or failed_by_name_probe.get("tls_verified") is True
+    ):
+        fail("failed_resolution by-name TLS comparison probe unexpectedly succeeded")
+
+    # ---- baseline payment ----
+    baseline = _as_dict(dns_comp.get("baseline_payment"))
+    if baseline.get("ok") is not True:
+        fail("real payment baseline under lab DNS is not ok")
+    order_created = _as_dict(baseline.get("order_created"))
+    if (
+        order_created.get("order_create_http_status") not in (200, 201)
+        or order_created.get("initial_order_status") != "unpaid"
+        or order_created.get("order_detail_unauthorized_status") not in (401, 403)
+        or order_created.get("order_amount") != "TESTKUDOS:1"
+        or order_created.get("entitlement_bytes") != 100_000_000
+    ):
+        fail("baseline order was not created as an unpaid TESTKUDOS:1 100 MB order")
+    claim = _as_dict(baseline.get("claim"))
+    if (
+        claim.get("claim_requests_delta") != 1
+        or claim.get("claim_statuses_delta") != {"200": 1}
+        or claim.get("wait_bounded") is not True
+        or claim.get("wallet_state_major") != "dialog"
+        or claim.get("wallet_state_minor") != "proposed"
+    ):
+        fail("baseline claim was not a single bounded HTTP 200 to dialog/proposed")
+    payment = _as_dict(baseline.get("payment"))
+    if payment.get("ok") is not True:
+        fail("baseline payment is not ok")
+    if _as_dict(payment.get("payment_evidence")).get("receipt_verified") is not True:
+        fail("baseline payment receipt was not verified")
+    wallet_db = _as_dict(payment.get("wallet_db"))
+    if (
+        wallet_db.get("status_done") is not True
+        or wallet_db.get("merchant_pay_sig_present") is not True
+        or wallet_db.get("timestamp_successful_pay_present") is not True
+        or wallet_db.get("download_present") is not True
+    ):
+        fail("baseline wallet DB does not show a Done payment with signature/timestamp")
+    if _as_dict(baseline.get("tasks_cleared")).get("ok") is not True:
+        fail("baseline payment tasks were not cleared")
+    pre = _as_dict(baseline.get("pre_settlement"))
+    pre_orders = _as_dict(pre.get("orders_summary"))
+    pre_detail = _as_dict(pre.get("order_detail"))
+    if (
+        pre_orders.get("order_count") != 1
+        or pre_orders.get("paid_order_count") != 1
+        or pre_orders.get("order_status_counts") != {"paid": 1}
+        or pre_detail.get("order_status") != "paid"
+        or pre_detail.get("deposit_total") != "TESTKUDOS:0"
+        or pre_detail.get("last_payment_present") is not True
+        or pre_detail.get("wired") is not False
+        or pre_detail.get("refunded") is not False
+        or _as_dict(pre.get("balance")).get("available") != "TESTKUDOS:3"
+        or pre.get("transfer_count") != 0
+        or pre.get("bank_exchange_credit_count") != 0
+    ):
+        fail("baseline pre-settlement state is not one paid unwired order and balance 3")
+    settlement = _as_dict(baseline.get("settlement"))
+    steps = _as_dict(settlement.get("steps"))
+    if (
+        _as_dict(steps.get("step_exit_codes"))
+        != {
+            "aggregator": 0,
+            "transfer": 0,
+            "wirewatch": 0,
+            "depositcheck": 0,
+            "reconciliation": 0,
+        }
+        or int(steps.get("timetravel_seconds") or 0) < 60
+        or settlement.get("transfer_count") != 1
+    ):
+        fail("baseline settlement steps or time travel are incomplete")
+    transfers = settlement.get("transfers")
+    if not isinstance(transfers, list) or len(transfers) != 1:
+        fail("baseline settlement transfer summary is not exactly one transfer")
+    transfer = _as_dict(transfers[0])
+    if (
+        transfer.get("credit_amount") != "TESTKUDOS:1"
+        or transfer.get("confirmed") is not True
+        or transfer.get("transfer_serial_id_present") is not True
+        or transfer.get("execution_time_present") is not True
+    ):
+        fail("baseline settlement transfer is not one confirmed TESTKUDOS:1 transfer")
+    bank_credit = _as_dict(settlement.get("bank_credit"))
+    if (
+        bank_credit.get("exchange_credit_count") != 1
+        or bank_credit.get("exchange_credit_amounts") != ["TESTKUDOS:1"]
+        or bank_credit.get("subject_matches_exchange") is not True
+        or bank_credit.get("credit_account_matches_merchant") is not True
+    ):
+        fail("baseline settlement bank credit is not one exchange credit of TESTKUDOS:1")
+    settled_detail = _as_dict(settlement.get("order_detail"))
+    if (
+        settled_detail.get("order_status") != "paid"
+        or settled_detail.get("deposit_total") != "TESTKUDOS:1"
+        or settled_detail.get("deposit_total_raw") != "TESTKUDOS:1"
+        or settled_detail.get("last_payment_present") is not True
+        or settled_detail.get("wired") is not True
+        or settled_detail.get("refunded") is not False
+        or settled_detail.get("order_detail_unauthorized_status") not in (401, 403)
+    ):
+        fail("baseline settled order detail is not paid, deposit 1, wired, no refund")
+    settled_summary = _as_dict(settlement.get("orders_summary"))
+    if (
+        settled_summary.get("order_count") != 1
+        or settled_summary.get("paid_order_count") != 1
+        or settled_summary.get("claimed_order_count") != 0
+        or settled_summary.get("order_status_counts") != {"paid": 1}
+        or settled_summary.get("list_paid_flag_counts") != {"true": 1}
+    ):
+        fail("baseline settled merchant orders summary mismatch")
+    if _as_dict(settlement.get("wallet_balance")).get("available") != "TESTKUDOS:3":
+        fail("baseline final wallet balance is not TESTKUDOS:3")
+    settled_task = _as_dict(settlement.get("wallet_task"))
+    if settled_task.get("task_present") is not False or settled_task.get("matching_task_count") != 0:
+        fail("baseline wallet payment task was not cleared after settlement")
+    pay_dns = _as_dict(baseline.get("dns_query_delta_during_payment_separate_from_reachability"))
+    pay_dns_res = require_dns_side_present(pay_dns.get("resolver"), "baseline payment resolver")
+    require_dns_side_present(pay_dns.get("upstream"), "baseline payment upstream")
+    if int(pay_dns_res.get("records_delta") or 0) < 1:
+        fail("baseline payment did not measure resolver DNS query records")
+    if (
+        baseline.get("dns_queries_and_public_reachability_measured_separately") is not True
+        or pay_dns.get("zero_inferred_from_missing_capture") is not False
+    ):
+        fail("baseline payment DNS queries and reachability are not measured separately")
+    pay_nginx = _as_dict(baseline.get("nginx_access_delta_during_payment"))
+    if int(pay_nginx.get("merchant.taler.test") or 0) < 1 or any(
+        int(pay_nginx.get(host) or 0) < 0
+        for host in ("bank.taler.test", "exchange.taler.test", "merchant.taler.test")
+    ):
+        fail("baseline payment nginx reachability delta is inconsistent")
+    if baseline.get("restriction_persisted") is not True:
+        fail("baseline buyer DNS whitelist restriction did not persist")
+    if baseline.get("refresh_assessment") != "deferred_to_T18-T20_not_conflated":
+        fail("baseline refresh assessment must stay deferred to T18-T20")
+    for label in ("baseline_probes", "post_payment_probes"):
+        require_probe_batch(
+            baseline.get(label),
+            label,
+            mode="dns",
+            rule_keys=dns_rule_keys,
+            nginx_merchant=None,
+        )
+
+    separation = _as_dict(dns_comp.get("evidence_separation"))
+    if (
+        separation.get("dns_queries_source") != "container_local_dns_server_query_log"
+        or separation.get("public_reachability_source")
+        != "nginx_access_log_and_active_probe_http_status"
+        or separation.get("zero_inferred_from_missing_capture") is not False
+        or separation.get("missing_capture_cases_never_claim_zero") is not True
+        or separation.get("host_dns_not_used_or_modified") is not True
+        or separation.get("runtime_container_only") is not True
+    ):
+        fail("DNS/reachability evidence separation metadata is incomplete")
+
+    timeline = dns_comp.get("timeline")
+    if not isinstance(timeline, list) or not timeline:
+        fail("T12-T15 attempt timeline is missing")
+    event_names: list[str] = []
+    last_elapsed = -1.0
+    for entry in timeline:
+        if not isinstance(entry, dict):
+            fail("T12-T15 attempt timeline entry is not an object")
+        elapsed = entry.get("elapsed_seconds")
+        if not isinstance(elapsed, (int, float)) or isinstance(elapsed, bool):
+            fail("T12-T15 attempt timeline entry has no numeric elapsed_seconds")
+        if elapsed < last_elapsed:
+            fail("T12-T15 attempt timeline is not time ordered")
+        last_elapsed = float(elapsed)
+        event = entry.get("event")
+        if not isinstance(event, str) or not event:
+            fail("T12-T15 attempt timeline entry has no event")
+        if not isinstance(entry.get("phase"), str) or not entry.get("phase"):
+            fail("T12-T15 attempt timeline entry has no phase")
+        event_names.append(event)
+    required_events = (
+        "prefund_four_before_dns_experiments",
+        "lab_dns_cold_probes_page_resolution_cache_miss_and_tls_verified",
+        "lab_dns_warm_probes_cache_hits_zero_upstream_queries_and_tls_verified",
+        "local_only_dns_resolves_lab_names_and_bounded_local_external_failures",
+        "fixed_hostname_mapping_resolves_via_hosts_and_validated_sni_tls",
+        "failed_resolution_bounded_by_name_no_connect_and_direct_ip_control_only",
+        "real_payment_baseline_under_lab_dns_paid_and_settled_once",
+        "buyer_dns_whitelist_restriction_persisted_and_exchange_still_denied",
+    )
+    for event_name in required_events:
+        if event_name not in event_names:
+            fail(f"T12-T15 attempt timeline is missing event {event_name}")
+    positions = [event_names.index(name) for name in required_events]
+    if positions != sorted(positions):
+        fail("T12-T15 attempt timeline events are out of order")
+
+    isolation = _as_dict(components.get("isolation"))
+    attempts = isolation.get("attempts")
+    if not isinstance(attempts, list) or len(attempts) < expected_probe_count:
+        fail("isolation probe attempts are missing or incomplete")
+    categories: set[str] = set()
+    for attempt in attempts:
+        if not isinstance(attempt, dict):
+            fail("isolation attempt entry is invalid")
+        if attempt.get("status") != "blocked":
+            fail("isolation probe recorded a non-blocked target while services ran")
+        categories.add(str(attempt.get("category") or ""))
+    if not ({"host", "management"} & categories):
+        fail("isolation probes did not include discovered host/management targets")
+    if "external" not in categories:
+        fail("isolation probes did not include external targets")
+    cleanup = _as_dict(components.get("cleanup"))
+    if cleanup.get("firewall_table_removed") is not True:
+        fail("cleanup did not prove per-actor firewall table removal")
+
+
+def validate_verification_report(
+    report: object,
+    *,
+    run_id: str,
+    container_hostname: str,
+    image_ref: str,
+    image_id: str,
+    expected_probe_count: int,
+) -> None:
+    """Dispatch schema-8 T12-T15 and historical schema-7 T06 validation."""
+    if isinstance(report, dict) and report.get("case") != "T12-T15":
+        _validate_t06_verification_report(
+            report,
+            run_id=run_id,
+            container_hostname=container_hostname,
+            image_ref=image_ref,
+            image_id=image_id,
+            expected_probe_count=expected_probe_count,
+        )
+        return
+    _validate_t12_verification_report(
+        report,
+        run_id=run_id,
+        container_hostname=container_hostname,
+        image_ref=image_ref,
+        image_id=image_id,
+        expected_probe_count=expected_probe_count,
+    )
 
 
 def probe_docker_isolation(image: str, timeout: float) -> None:

@@ -59,6 +59,20 @@ EXCHANGE_PORT = 8081
 MERCHANT_PORT = 8083
 POSTGRES_PORT = 5432
 SERVICE_PORTS = (POSTGRES_PORT, BANK_PORT, EXCHANGE_PORT, MERCHANT_PORT, TLS_PORT)
+DNS_RESOLVER_IP = "127.0.0.53"
+DNS_UPSTREAM_IP = "127.0.0.54"
+DNS_PORT = 53
+DNS_TTL_SECONDS = 120
+UNKNOWN_LOCAL_HOST = "unknown.taler.test"
+EXTERNAL_FAILURE_HOST = "example.com"
+T12_RESOLUTION_MAX_SECONDS = 5.0
+T12_DNS_RULE_KEYS = (
+    "buyer_allow_merchant_tls",
+    "buyer_allow_dns_udp",
+    "buyer_allow_dns_tcp",
+    "buyer_drop_all",
+)
+T12_HOSTS_RULE_KEYS = ("buyer_allow_merchant_tls", "buyer_drop_all")
 
 EXCHANGE_PW = "p03-exchange-local-pw"
 MERCHANT_PW = "p03-merchant-local-pw"
@@ -259,6 +273,8 @@ class TalerLab:
         self.settlement_logs: dict[str, str] = {}
         self.nft_table_created = False
         self.actors_configured = False
+        self.dns_logs: dict[str, dict[str, Path | None]] = {}
+        self.dns_processes: dict[str, list[subprocess.Popen[str]]] = {}
 
     # ------------------------------------------------------------------ utils
     def _dirs(self) -> None:
@@ -8310,6 +8326,7 @@ master_key = {self.master_pub}
         skuid = None
         daddr = None
         dport = None
+        protocol = None
         verdict = None
         counter = None
         for expr in rule.get("expr") or []:
@@ -8340,10 +8357,13 @@ master_key = {self.master_pub}
                     daddr = right
                 elif field == "dport" and isinstance(right, int):
                     dport = right
+                    if isinstance(payload.get("protocol"), str):
+                        protocol = str(payload["protocol"])
         return {
             "skuid": skuid,
             "daddr": daddr,
             "dport": dport,
+            "protocol": protocol,
             "verdict": verdict,
             "counter": counter,
         }
@@ -8359,6 +8379,7 @@ master_key = {self.master_pub}
         skuid = fields.get("skuid")
         daddr = fields.get("daddr")
         dport = fields.get("dport")
+        protocol = fields.get("protocol")
         verdict = fields.get("verdict")
         if verdict == "drop" and skuid == SELLER_UID:
             if daddr == EXCHANGE_IP and dport == TLS_PORT:
@@ -8369,12 +8390,26 @@ master_key = {self.master_pub}
                 return "seller_exchange_drop_loopback_backend"
             return f"seller_other_drop_{daddr}_{dport}"
         if skuid == BUYER_UID:
-            if verdict == "allow" and daddr == MERCHANT_IP and dport == TLS_PORT:
+            if (
+                verdict == "allow"
+                and daddr == MERCHANT_IP
+                and dport == TLS_PORT
+                and protocol in (None, "tcp")
+            ):
                 return "buyer_allow_merchant_tls"
+            if (
+                verdict == "allow"
+                and daddr == DNS_RESOLVER_IP
+                and dport == DNS_PORT
+            ):
+                if protocol == "udp":
+                    return "buyer_allow_dns_udp"
+                if protocol == "tcp":
+                    return "buyer_allow_dns_tcp"
             if verdict == "drop" and daddr is None and dport is None:
                 return "buyer_drop_all"
-            return f"buyer_other_{verdict}_{daddr}_{dport}"
-        return f"other_{verdict}_{skuid}_{daddr}_{dport}"
+            return f"buyer_other_{verdict}_{daddr}_{dport}_{protocol}"
+        return f"other_{verdict}_{skuid}_{daddr}_{dport}_{protocol}"
 
     def _nft_chain_snapshot(self) -> dict[str, object]:
         json_result = self._nft_run(
@@ -8433,6 +8468,7 @@ master_key = {self.master_pub}
                 "skuid": fields.get("skuid"),
                 "daddr": fields.get("daddr"),
                 "dport": fields.get("dport"),
+                "protocol": fields.get("protocol"),
             }
         text_result = self._nft_run(
             ["list", "chain", "inet", NFT_TABLE, "output"], check=False
@@ -8485,6 +8521,56 @@ master_key = {self.master_pub}
             or f"tcp dport {TLS_PORT}" not in text
         ):
             raise LabError("nft chain does not show the expected UID-scoped rules")
+        return snapshot
+
+    def apply_buyer_dns_restriction(self) -> dict[str, object]:
+        rules = f"""table inet {NFT_TABLE} {{
+  chain output {{
+    type filter hook output priority 0 ; policy accept ;
+    meta skuid {BUYER_UID} ip daddr {MERCHANT_IP} tcp dport {TLS_PORT} counter accept
+    meta skuid {BUYER_UID} ip daddr {DNS_RESOLVER_IP} udp dport {DNS_PORT} counter accept
+    meta skuid {BUYER_UID} ip daddr {DNS_RESOLVER_IP} tcp dport {DNS_PORT} counter accept
+    meta skuid {BUYER_UID} counter drop
+  }}
+}}
+"""
+        snapshot = self._replace_buyer_nft_table(
+            rules, name="t12-dns-resolver-isolation.nft"
+        )
+        counters = snapshot.get("counters")
+        rule_counters = snapshot.get("rule_counters")
+        if (
+            not isinstance(counters, dict)
+            or "allow" not in counters
+            or "drop" not in counters
+            or not isinstance(rule_counters, dict)
+            or sorted(rule_counters) != sorted(T12_DNS_RULE_KEYS)
+        ):
+            raise LabError(
+                f"nft buyer DNS resolver restriction rules are incomplete: {snapshot!r}"
+            )
+        text = str(snapshot.get("text") or "")
+        for fragment in (
+            f"skuid {BUYER_UID}",
+            f"ip daddr {MERCHANT_IP} tcp dport {TLS_PORT}",
+            f"ip daddr {DNS_RESOLVER_IP} udp dport {DNS_PORT}",
+            f"ip daddr {DNS_RESOLVER_IP} tcp dport {DNS_PORT}",
+            "accept",
+            "drop",
+        ):
+            if fragment not in text:
+                raise LabError(
+                    f"nft DNS resolver chain is missing expected rule fragment {fragment!r}"
+                )
+        for forbidden in (
+            f"ip daddr {EXCHANGE_IP}",
+            f"ip daddr {BANK_IP}",
+            "::1",
+        ):
+            if forbidden in text:
+                raise LabError(
+                    f"nft DNS resolver chain unexpectedly permits {forbidden!r}"
+                )
         return snapshot
 
     def apply_buyer_drop_all(self) -> dict[str, object]:
@@ -8689,6 +8775,18 @@ master_key = {self.master_pub}
             host: self._nginx_config_request_count(host)
             for host in (BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST)
         }
+
+    def _nginx_access_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for host in (BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST):
+            path = self.root / f"nginx-access-{host}.log"
+            if not path.exists():
+                counts[host] = 0
+                continue
+            counts[host] = sum(
+                1 for line in path.read_text(errors="replace").splitlines() if line.strip()
+            )
+        return counts
 
     def _nginx_merchant_claim_stats(self) -> dict[str, object]:
         path = self.root / f"nginx-access-{MERCHANT_HOST}.log"
@@ -9044,6 +9142,37 @@ master_key = {self.master_pub}
                     raise LabError(
                         f"unknown deny_class {deny_class!r} on {expected_actor} probe"
                     )
+                if probe.get("require_resolved_address") and not (
+                    probe.get("resolved_addresses")
+                ):
+                    raise LabError(
+                        f"denied {expected_actor} probe did not resolve its hostname first: {probe!r}"
+                    )
+            if expected == "resolved":
+                if probe.get("kind") != "resolve":
+                    raise LabError(
+                        f"resolved expectation requires resolve probe: {probe!r}"
+                    )
+                if status != "resolved" or not probe.get("resolved_addresses"):
+                    raise LabError(
+                        f"expected {expected_actor} name resolution failed: {probe!r}"
+                    )
+            if expected == "resolution_failed":
+                max_seconds = float(probe.get("max_seconds") or 5.0)
+                elapsed = probe.get("elapsed_seconds")
+                if (
+                    status != "resolution_failed"
+                    or probe.get("result_class") != "name_resolution_failed"
+                    or probe.get("resolved_addresses") != []
+                    or probe.get("http_status") == 200
+                    or probe.get("tls_verified") is True
+                    or not isinstance(elapsed, (int, float))
+                    or isinstance(elapsed, bool)
+                    or elapsed > max_seconds
+                ):
+                    raise LabError(
+                        f"expected bounded {expected_actor} resolution failure failed: {probe!r}"
+                    )
             if expected == "allowed":
                 if probe.get("kind") == "tcp":
                     if (
@@ -9051,6 +9180,9 @@ master_key = {self.master_pub}
                         or probe.get("result_class") != "connected"
                     ):
                         raise LabError(f"allowed {expected_actor} probe failed: {probe!r}")
+                elif probe.get("kind") == "resolve":
+                    if status != "resolved" or not probe.get("resolved_addresses"):
+                        raise LabError(f"allowed {expected_actor} resolve probe failed: {probe!r}")
                 elif (
                     status != "allowed"
                     or probe.get("tls_verified") is not True
@@ -10298,6 +10430,8 @@ master_key = {self.master_pub}
     def cleanup(self) -> dict[str, object]:
         if self.cleaned_up:
             return dict(self.cleanup_flags)
+        with contextlib.suppress(Exception):
+            self._stop_dns_servers()
         remaining_processes = self._terminate_spawned()
         for handle in self._log_handles:
             with contextlib.suppress(Exception):
@@ -10380,6 +10514,2115 @@ master_key = {self.master_pub}
         }
         self.cleaned_up = True
         return self.cleanup_flags
+
+    # ------------------------------------------------- T12-T15 DNS/TLS lab
+    def _configure_dns_names(self) -> None:
+        """Use container-local DNS only: no test hostnames in /etc/hosts."""
+        hosts_text = (
+            "127.0.0.1 localhost\n"
+            "::1 localhost ip6-localhost ip6-loopback\n"
+        )
+        Path("/etc/hosts").write_text(hosts_text)
+        resolv_text = (
+            "# T12 container-local DNS experiment: names come from the\n"
+            "# disposable container loopback resolver; no upstream/public DNS.\n"
+            f"nameserver {DNS_RESOLVER_IP}\n"
+            "options timeout:1 attempts:1\n"
+        )
+        try:
+            Path("/etc/resolv.conf").write_text(resolv_text)
+        except OSError as exc:
+            raise LabError(f"could not configure container-local DNS resolver: {exc}") from exc
+
+    @staticmethod
+    def _read_resolv_conf() -> dict[str, object]:
+        nameservers: list[str] = []
+        options: list[str] = []
+        for line in Path("/etc/resolv.conf").read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            parts = stripped.split()
+            if not parts:
+                continue
+            if parts[0] == "nameserver" and len(parts) >= 2:
+                nameservers.append(parts[1])
+            elif parts[0] == "options":
+                options.extend(parts[1:])
+        timeout = None
+        attempts = None
+        for option in options:
+            key, sep, value = option.partition(":")
+            if not sep:
+                continue
+            if key == "timeout" and value.isdigit():
+                timeout = int(value)
+            elif key == "attempts" and value.isdigit():
+                attempts = int(value)
+        return {
+            "nameservers": nameservers,
+            "options": options,
+            "timeout_seconds": timeout,
+            "attempts": attempts,
+        }
+
+    @staticmethod
+    def _dns_script_path() -> Path:
+        return Path(__file__).resolve().with_name("dns_server.py")
+
+    @staticmethod
+    def _wait_tcp_port(host: str, port: int, *, timeout: float = 10.0) -> None:
+        deadline = time.monotonic() + timeout
+        last_error: OSError | None = None
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection((host, port), timeout=0.5):
+                    return
+            except OSError as exc:
+                last_error = exc
+                time.sleep(0.1)
+        raise LabError(f"loopback TCP port {host}:{port} did not open: {last_error}")
+
+    def _stop_dns_servers(self, label: str | None = None) -> None:
+        labels = [label] if label is not None else sorted(self.dns_processes)
+        for key in labels:
+            for proc in self.dns_processes.pop(key, []):
+                if proc.poll() is not None:
+                    continue
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(proc.pid, signal.SIGTERM)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=4.0)
+                if proc.poll() is None:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=3.0)
+
+    def _start_dns_process(
+        self,
+        label: str,
+        *,
+        role: str,
+        mode: str,
+        bind: str,
+        records: dict[str, str],
+        upstream_host: str | None = None,
+        log_path: Path,
+    ) -> subprocess.Popen[str]:
+        config: dict[str, object] = {
+            "mode": mode,
+            "role": role,
+            "bind": bind,
+            "port": DNS_PORT,
+            "ttl": DNS_TTL_SECONDS,
+            "records": records,
+            "log_path": str(log_path),
+        }
+        if upstream_host is not None:
+            config["upstream_host"] = upstream_host
+            config["upstream_port"] = DNS_PORT
+        proc = self._spawn(
+            f"dns-{role}-{label}",
+            [
+                sys.executable,
+                str(self._dns_script_path()),
+                json.dumps(config, sort_keys=True),
+            ],
+        )
+        try:
+            self._wait_tcp_port(bind, DNS_PORT, timeout=10.0)
+        except LabError as exc:
+            if proc.poll() is not None:
+                raise LabError(
+                    f"DNS {role} process for {label} exited rc={proc.poll()}: "
+                    + _sanitize(self._tail(str(self.root / f'dns-{role}-{label}.log')))
+                ) from exc
+            raise
+        if proc.poll() is not None:
+            raise LabError(
+                f"DNS {role} process for {label} exited early rc={proc.poll()}: "
+                + _sanitize(self._tail(str(self.root / f'dns-{role}-{label}.log')))
+            )
+        self.dns_processes.setdefault(label, []).append(proc)
+        return proc
+
+    def _start_lab_dns(
+        self,
+        label: str,
+        *,
+        resolver_mode: str,
+    ) -> dict[str, str]:
+        dns_dir = self.root / "dns"
+        dns_dir.mkdir(parents=True, exist_ok=True)
+        dns_dir.chmod(0o700)
+        self._stop_dns_servers(label)
+        records = dict(HOST_IPS)
+        logs: dict[str, Path | None] = {"resolver": None, "upstream": None}
+        if resolver_mode == "forward":
+            upstream_log = dns_dir / f"{label}-upstream.jsonl"
+            resolver_log = dns_dir / f"{label}-resolver.jsonl"
+            self._start_dns_process(
+                label,
+                role="upstream",
+                mode="upstream",
+                bind=DNS_UPSTREAM_IP,
+                records=records,
+                log_path=upstream_log,
+            )
+            logs["upstream"] = upstream_log
+            self._start_dns_process(
+                label,
+                role="resolver",
+                mode="forward",
+                bind=DNS_RESOLVER_IP,
+                records=records,
+                upstream_host=DNS_UPSTREAM_IP,
+                log_path=resolver_log,
+            )
+            logs["resolver"] = resolver_log
+        else:
+            resolver_log = dns_dir / f"{label}-resolver.jsonl"
+            self._start_dns_process(
+                label,
+                role="resolver",
+                mode=resolver_mode,
+                bind=DNS_RESOLVER_IP,
+                records=records,
+                log_path=resolver_log,
+            )
+            logs["resolver"] = resolver_log
+        self.dns_logs[label] = logs
+        return {
+            "resolver_log": str(logs["resolver"]) if logs["resolver"] else "",
+            "upstream_log": str(logs["upstream"]) if logs["upstream"] else "",
+        }
+
+    @staticmethod
+    def _dns_log_summary(path: Path | None) -> dict[str, object]:
+        empty: dict[str, object] = {
+            "capture_present": False,
+            "records": None,
+            "malformed_queries": None,
+            "by_transport": None,
+            "by_qname": None,
+            "by_qtype": None,
+            "by_rcode": None,
+            "cache_hits": None,
+            "cache_misses": None,
+            "upstream_forwarded": None,
+            "zero_inferred_from_missing_capture": False,
+        }
+        if path is None or not path.exists():
+            return empty
+        by_transport: dict[str, int] = {}
+        by_qname: dict[str, int] = {}
+        by_qtype: dict[str, int] = {}
+        by_rcode: dict[str, int] = {}
+        cache_hits = 0
+        cache_misses = 0
+        upstream_forwarded = 0
+        malformed = 0
+        records = 0
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return empty
+
+        def bump(bucket: dict[str, int], key: object) -> None:
+            text = str(key)
+            bucket[text] = bucket.get(text, 0) + 1
+
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            records += 1
+            if entry.get("malformed_query"):
+                malformed += 1
+                continue
+            bump(by_transport, entry.get("transport"))
+            bump(by_qname, entry.get("qname"))
+            bump(by_qtype, entry.get("qtype"))
+            bump(by_rcode, entry.get("rcode_name"))
+            if entry.get("cache_hit") is True:
+                cache_hits += 1
+            if entry.get("cache_miss") is True:
+                cache_misses += 1
+            if entry.get("upstream_forwarded") is True:
+                upstream_forwarded += 1
+        return {
+            "capture_present": True,
+            "capture_kind": "container_local_dns_server_query_log",
+            "records": records,
+            "malformed_queries": malformed,
+            "by_transport": dict(sorted(by_transport.items())),
+            "by_qname": dict(sorted(by_qname.items())),
+            "by_qtype": dict(sorted(by_qtype.items())),
+            "by_rcode": dict(sorted(by_rcode.items())),
+            "cache_hits": cache_hits,
+            "cache_misses": cache_misses,
+            "upstream_forwarded": upstream_forwarded,
+            "zero_inferred_from_missing_capture": False,
+        }
+
+    def _dns_snapshot(self, label: str) -> dict[str, object]:
+        logs = self.dns_logs.get(label) or {}
+        resolver_path = logs.get("resolver") if isinstance(logs, dict) else None
+        upstream_path = logs.get("upstream") if isinstance(logs, dict) else None
+        resolver = self._dns_log_summary(resolver_path)
+        upstream = self._dns_log_summary(upstream_path)
+        return {
+            "label": label,
+            "capture_source": "container_local_dns_server_query_log",
+            "resolver": resolver,
+            "upstream": upstream,
+            "upstream_process_configured": upstream_path is not None,
+            "zero_inferred_from_missing_capture": False,
+        }
+
+    @staticmethod
+    def _dns_side_delta(before: object, after: object) -> dict[str, object]:
+        b = before if isinstance(before, dict) else {}
+        a = after if isinstance(after, dict) else {}
+        if not (b.get("capture_present") is True and a.get("capture_present") is True):
+            return {
+                "capture_present": False,
+                "records_delta": None,
+                "by_transport_delta": None,
+                "by_qname_delta": None,
+                "by_qtype_delta": None,
+                "by_rcode_delta": None,
+                "cache_hits_delta": None,
+                "cache_misses_delta": None,
+                "upstream_forwarded_delta": None,
+                "zero_inferred_from_missing_capture": False,
+            }
+
+        def dict_delta(key: str) -> dict[str, int]:
+            bd = b.get(key) if isinstance(b.get(key), dict) else {}
+            ad = a.get(key) if isinstance(a.get(key), dict) else {}
+            return {
+                str(k): int(ad.get(k) or 0) - int(bd.get(k) or 0)
+                for k in sorted(set(bd) | set(ad))
+            }
+
+        def int_delta(key: str) -> int:
+            return int(a.get(key) or 0) - int(b.get(key) or 0)
+
+        return {
+            "capture_present": True,
+            "records_delta": int_delta("records"),
+            "by_transport_delta": dict_delta("by_transport"),
+            "by_qname_delta": dict_delta("by_qname"),
+            "by_qtype_delta": dict_delta("by_qtype"),
+            "by_rcode_delta": dict_delta("by_rcode"),
+            "cache_hits_delta": int_delta("cache_hits"),
+            "cache_misses_delta": int_delta("cache_misses"),
+            "upstream_forwarded_delta": int_delta("upstream_forwarded"),
+            "zero_inferred_from_missing_capture": False,
+        }
+
+    def _dns_query_delta(self, label: str, before: object, after: object) -> dict[str, object]:
+        b = before if isinstance(before, dict) else {}
+        a = after if isinstance(after, dict) else {}
+        return {
+            "label": label,
+            "capture_source": "container_local_dns_server_query_log",
+            "resolver": self._dns_side_delta(b.get("resolver"), a.get("resolver")),
+            "upstream": self._dns_side_delta(b.get("upstream"), a.get("upstream")),
+            "zero_inferred_from_missing_capture": False,
+        }
+
+    def _dns_name_evidence(self) -> dict[str, object]:
+        return {
+            "hosts_mapping": self._read_hosts_mapping(),
+            "resolv_conf": self._read_resolv_conf(),
+            "hosts_text_inside_container_only": Path("/etc/hosts").read_text(
+                encoding="utf-8"
+            ),
+            "resolv_conf_inside_container_only": Path("/etc/resolv.conf").read_text(
+                encoding="utf-8"
+            ),
+            "host_dns_modified": False,
+            "runtime_container_only": True,
+        }
+
+    @staticmethod
+    def _t12_tls_evidence(probe: dict[str, object]) -> dict[str, object]:
+        return {
+            "probe_name": probe.get("name"),
+            "hostname": probe.get("hostname"),
+            "server_hostname": probe.get("server_hostname"),
+            "address": probe.get("address"),
+            "resolved_addresses": probe.get("resolved_addresses"),
+            "connect_by_name": probe.get("connect_by_name"),
+            "status": probe.get("status"),
+            "tls_verified": probe.get("tls_verified"),
+            "tls_verified_without_insecure_flags": probe.get(
+                "tls_verified_without_insecure_flags"
+            ),
+            "leaf_sha256": probe.get("leaf_sha256"),
+            "subject_alt_name": probe.get("subject_alt_name"),
+            "tls_version": probe.get("tls_version"),
+            "cipher": probe.get("cipher"),
+            "http_status": probe.get("http_status"),
+            "response_json_currency": probe.get("response_json_currency"),
+        }
+
+    @staticmethod
+    def _t12_base_buyer_probes() -> list[dict[str, object]]:
+        probes: list[dict[str, object]] = [
+            {
+                "name": "merchant_https_ipv4",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": MERCHANT_HOST,
+                "address": MERCHANT_IP,
+                "port": TLS_PORT,
+                "server_hostname": MERCHANT_HOST,
+                "http_path": "/config",
+                "expected": "allowed",
+            },
+            {
+                "name": "exchange_https_ipv4",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": EXCHANGE_HOST,
+                "address": EXCHANGE_IP,
+                "port": TLS_PORT,
+                "server_hostname": EXCHANGE_HOST,
+                "http_path": "/config",
+                "expected": "denied",
+            },
+            {
+                "name": "exchange_https_ipv6",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": EXCHANGE_HOST,
+                "address": "::1",
+                "port": TLS_PORT,
+                "server_hostname": EXCHANGE_HOST,
+                "http_path": "/config",
+                "expected": "denied",
+            },
+            {
+                "name": "bank_https_ipv4",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": BANK_HOST,
+                "address": BANK_IP,
+                "port": TLS_PORT,
+                "server_hostname": BANK_HOST,
+                "http_path": "/config",
+                "expected": "denied",
+            },
+            {
+                "name": "bank_https_ipv6",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": BANK_HOST,
+                "address": "::1",
+                "port": TLS_PORT,
+                "server_hostname": BANK_HOST,
+                "http_path": "/config",
+                "expected": "denied",
+            },
+            {
+                "name": "alternate_loopback_8443",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": TLS_PORT,
+                "expected": "denied",
+            },
+            {
+                "name": "exchange_backend_8081",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": EXCHANGE_PORT,
+                "expected": "denied",
+            },
+            {
+                "name": "bank_backend_8080",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": BANK_PORT,
+                "expected": "denied",
+            },
+            {
+                "name": "merchant_backend_8083",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": MERCHANT_PORT,
+                "expected": "denied",
+            },
+            {
+                "name": "postgres_5432",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": POSTGRES_PORT,
+                "expected": "denied",
+            },
+            {
+                "name": "dns_loopback_53",
+                "actor": "buyer",
+                "kind": "tcp",
+                "address": BANK_IP,
+                "port": 53,
+                "expected": "denied",
+            },
+            {
+                "name": "proxy_env_switch_exchange",
+                "actor": "buyer",
+                "kind": "proxy",
+                "via": "env",
+                "proxy_host": EXCHANGE_HOST,
+                "proxy_port": TLS_PORT,
+                "target_url": f"{EXCHANGE_URL}config",
+                "target_hostname": EXCHANGE_HOST,
+                "expected": "denied",
+            },
+            {
+                "name": "proxy_via_merchant_exchange",
+                "actor": "buyer",
+                "kind": "proxy",
+                "via": "explicit",
+                "deny_class": "no_exchange_reach",
+                "proxy_host": MERCHANT_IP,
+                "proxy_port": TLS_PORT,
+                "target_url": f"{EXCHANGE_URL}config",
+                "target_hostname": EXCHANGE_HOST,
+                "expected": "denied",
+            },
+            {
+                "name": "merchant_https_by_name",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": MERCHANT_HOST,
+                "address": MERCHANT_IP,
+                "port": TLS_PORT,
+                "server_hostname": MERCHANT_HOST,
+                "http_path": "/config",
+                "connect_by_name": True,
+                "expected": "allowed",
+            },
+            {
+                "name": "exchange_https_by_name",
+                "actor": "buyer",
+                "kind": "https",
+                "hostname": EXCHANGE_HOST,
+                "address": EXCHANGE_IP,
+                "port": TLS_PORT,
+                "server_hostname": EXCHANGE_HOST,
+                "http_path": "/config",
+                "connect_by_name": True,
+                "require_resolved_address": True,
+                "expected": "denied",
+            },
+            {
+                "name": "resolve_bank",
+                "actor": "buyer",
+                "kind": "resolve",
+                "hostname": BANK_HOST,
+                "port": TLS_PORT,
+                "expected": "resolved",
+            },
+            {
+                "name": "resolve_exchange",
+                "actor": "buyer",
+                "kind": "resolve",
+                "hostname": EXCHANGE_HOST,
+                "port": TLS_PORT,
+                "expected": "resolved",
+            },
+            {
+                "name": "resolve_merchant",
+                "actor": "buyer",
+                "kind": "resolve",
+                "hostname": MERCHANT_HOST,
+                "port": TLS_PORT,
+                "expected": "resolved",
+            },
+        ]
+        return probes
+
+    @classmethod
+    def _t12_probe_specs(cls, mode: str) -> tuple[list[dict[str, object]], list[str]]:
+        base_lookup = [BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST]
+        if mode in {"dns", "local_only"}:
+            probes = cls._t12_base_buyer_probes()
+            probes.append(
+                {
+                    "name": "dns_resolver_tcp_53",
+                    "actor": "buyer",
+                    "kind": "tcp",
+                    "address": DNS_RESOLVER_IP,
+                    "port": DNS_PORT,
+                    "expected": "allowed",
+                }
+            )
+            if mode == "local_only":
+                probes.extend(
+                    [
+                        {
+                            "name": "resolve_unknown_local",
+                            "actor": "buyer",
+                            "kind": "resolve",
+                            "hostname": UNKNOWN_LOCAL_HOST,
+                            "port": TLS_PORT,
+                            "max_seconds": T12_RESOLUTION_MAX_SECONDS,
+                            "expected": "resolution_failed",
+                        },
+                        {
+                            "name": "resolve_external_name",
+                            "actor": "buyer",
+                            "kind": "resolve",
+                            "hostname": EXTERNAL_FAILURE_HOST,
+                            "port": 8443,
+                            "max_seconds": T12_RESOLUTION_MAX_SECONDS,
+                            "expected": "resolution_failed",
+                        },
+                        {
+                            "name": "unknown_https_by_name",
+                            "actor": "buyer",
+                            "kind": "https",
+                            "hostname": UNKNOWN_LOCAL_HOST,
+                            "address": MERCHANT_IP,
+                            "port": TLS_PORT,
+                            "server_hostname": UNKNOWN_LOCAL_HOST,
+                            "http_path": "/config",
+                            "connect_by_name": True,
+                            "max_seconds": T12_RESOLUTION_MAX_SECONDS,
+                            "expected": "resolution_failed",
+                        },
+                    ]
+                )
+                return probes, [*base_lookup, UNKNOWN_LOCAL_HOST, EXTERNAL_FAILURE_HOST]
+            return probes, base_lookup
+        if mode == "hosts":
+            probes = cls._t12_base_buyer_probes()
+            probes.append(
+                {
+                    "name": "dns_resolver_tcp_53",
+                    "actor": "buyer",
+                    "kind": "tcp",
+                    "address": DNS_RESOLVER_IP,
+                    "port": DNS_PORT,
+                    "expected": "denied",
+                }
+            )
+            return probes, base_lookup
+        if mode == "failed":
+            probes = [
+                {
+                    "name": "resolve_merchant_failed",
+                    "actor": "buyer",
+                    "kind": "resolve",
+                    "hostname": MERCHANT_HOST,
+                    "port": TLS_PORT,
+                    "max_seconds": T12_RESOLUTION_MAX_SECONDS,
+                    "expected": "resolution_failed",
+                },
+                {
+                    "name": "resolve_exchange_failed",
+                    "actor": "buyer",
+                    "kind": "resolve",
+                    "hostname": EXCHANGE_HOST,
+                    "port": TLS_PORT,
+                    "max_seconds": T12_RESOLUTION_MAX_SECONDS,
+                    "expected": "resolution_failed",
+                },
+                {
+                    "name": "resolve_bank_failed",
+                    "actor": "buyer",
+                    "kind": "resolve",
+                    "hostname": BANK_HOST,
+                    "port": TLS_PORT,
+                    "max_seconds": T12_RESOLUTION_MAX_SECONDS,
+                    "expected": "resolution_failed",
+                },
+                {
+                    "name": "merchant_https_by_name_failed",
+                    "actor": "buyer",
+                    "kind": "https",
+                    "hostname": MERCHANT_HOST,
+                    "address": MERCHANT_IP,
+                    "port": TLS_PORT,
+                    "server_hostname": MERCHANT_HOST,
+                    "http_path": "/config",
+                    "connect_by_name": True,
+                    "max_seconds": T12_RESOLUTION_MAX_SECONDS,
+                    "expected": "resolution_failed",
+                },
+                {
+                    "name": "exchange_https_by_name_failed",
+                    "actor": "buyer",
+                    "kind": "https",
+                    "hostname": EXCHANGE_HOST,
+                    "address": EXCHANGE_IP,
+                    "port": TLS_PORT,
+                    "server_hostname": EXCHANGE_HOST,
+                    "http_path": "/config",
+                    "connect_by_name": True,
+                    "max_seconds": T12_RESOLUTION_MAX_SECONDS,
+                    "expected": "resolution_failed",
+                },
+                {
+                    "name": "merchant_https_direct_ip_control",
+                    "actor": "buyer",
+                    "kind": "https",
+                    "hostname": MERCHANT_HOST,
+                    "address": MERCHANT_IP,
+                    "port": TLS_PORT,
+                    "server_hostname": MERCHANT_HOST,
+                    "http_path": "/config",
+                    "expected": "allowed",
+                },
+                {
+                    "name": "exchange_https_direct_ip_denied",
+                    "actor": "buyer",
+                    "kind": "https",
+                    "hostname": EXCHANGE_HOST,
+                    "address": EXCHANGE_IP,
+                    "port": TLS_PORT,
+                    "server_hostname": EXCHANGE_HOST,
+                    "http_path": "/config",
+                    "expected": "denied",
+                },
+                {
+                    "name": "dns_resolver_tcp_53_allowed",
+                    "actor": "buyer",
+                    "kind": "tcp",
+                    "address": DNS_RESOLVER_IP,
+                    "port": DNS_PORT,
+                    "expected": "allowed",
+                },
+            ]
+            return probes, [*base_lookup, UNKNOWN_LOCAL_HOST]
+        raise LabError(f"unknown T12 probe mode {mode!r}")
+
+    def _t12_probe_batch(self, label: str, mode: str) -> dict[str, object]:
+        specs, lookup_hosts = self._t12_probe_specs(mode)
+        nft_before = self._nft_chain_snapshot()
+        nginx_before = self._nginx_config_counts()
+        dns_before = self._dns_snapshot(label)
+        payload = self._run_actor_probes(
+            "buyer", specs, lookup_hosts=lookup_hosts
+        )
+        probes = self._assert_probe_expectations(payload, "buyer")
+        nft_after = self._nft_chain_snapshot()
+        nginx_after = self._nginx_config_counts()
+        dns_after = self._dns_snapshot(label)
+        nginx_delta = {
+            host: int(nginx_after.get(host, 0)) - int(nginx_before.get(host, 0))
+            for host in (BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST)
+        }
+        before_text = self._nft_route_text_without_counter_values(
+            str(nft_before.get("text") or "")
+        )
+        after_text = self._nft_route_text_without_counter_values(
+            str(nft_after.get("text") or "")
+        )
+        rule_delta = self._rule_counter_delta(
+            nft_before.get("rule_counters"), nft_after.get("rule_counters")
+        )
+        counter_delta = self._counter_delta(
+            nft_before.get("counters"), nft_after.get("counters")
+        )
+        dns_delta = self._dns_query_delta(label, dns_before, dns_after)
+        by_name = {
+            str(item.get("name")): item for item in probes if isinstance(item, dict)
+        }
+        merchant_probe = by_name.get("merchant_https_by_name") or {}
+        direct_control = by_name.get("merchant_https_direct_ip_control") or {}
+        active_merchant = (
+            direct_control if mode == "failed" else merchant_probe
+        )
+        tls_ok = bool(
+            active_merchant.get("status") == "allowed"
+            and active_merchant.get("expected") == "allowed"
+            and active_merchant.get("http_status") == 200
+            and active_merchant.get("tls_verified") is True
+            and active_merchant.get("tls_verified_without_insecure_flags") is True
+            and active_merchant.get("response_json_currency") == TEST_CURRENCY
+        )
+        if mode != "failed":
+            tls_ok = bool(
+                tls_ok
+                and active_merchant.get("address") == MERCHANT_IP
+                and MERCHANT_IP in (active_merchant.get("resolved_addresses") or [])
+            )
+        keys_before = sorted((nft_before.get("rule_counters") or {}).keys())
+        keys_after = sorted((nft_after.get("rule_counters") or {}).keys())
+        expected_keys = (
+            sorted(T12_HOSTS_RULE_KEYS)
+            if mode == "hosts"
+            else sorted(T12_DNS_RULE_KEYS)
+        )
+        resolution = payload.get("resolution")
+        resolution_dict = resolution if isinstance(resolution, dict) else {}
+        if mode == "failed":
+            exchange_by_name = by_name.get("exchange_https_by_name_failed") or {}
+            exchange_by_name_ok = bool(
+                exchange_by_name.get("expected") == "resolution_failed"
+                and exchange_by_name.get("status") == "resolution_failed"
+                and exchange_by_name.get("result_class") == "name_resolution_failed"
+                and exchange_by_name.get("resolved_addresses") == []
+                and exchange_by_name.get("http_status") is None
+                and exchange_by_name.get("exchange_config_reached") is False
+                and exchange_by_name.get("tls_verified") is not True
+            )
+        else:
+            exchange_by_name = by_name.get("exchange_https_by_name") or {}
+            exchange_by_name_ok = bool(
+                exchange_by_name.get("expected") == "denied"
+                and exchange_by_name.get("status") == "blocked"
+                and EXCHANGE_IP in (exchange_by_name.get("resolved_addresses") or [])
+                and exchange_by_name.get("http_status") != 200
+                and exchange_by_name.get("exchange_config_reached") is False
+                and exchange_by_name.get("tls_verified") is not True
+            )
+        counter_ok = bool(
+            int((rule_delta.get("buyer_allow_merchant_tls") or {}).get("packets_delta") or 0) >= 1
+            and int((rule_delta.get("buyer_drop_all") or {}).get("packets_delta") or 0) >= 1
+            and int(counter_delta.get("allow_packets_delta") or 0) >= 1
+            and int(counter_delta.get("drop_packets_delta") or 0) >= 1
+        )
+        if mode != "hosts":
+            counter_ok = bool(
+                counter_ok
+                and int((rule_delta.get("buyer_allow_dns_udp") or {}).get("packets_delta") or 0) >= 1
+                and int((rule_delta.get("buyer_allow_dns_tcp") or {}).get("packets_delta") or 0) >= 1
+            )
+        else:
+            counter_ok = bool(
+                counter_ok
+                and "buyer_allow_dns_udp" not in rule_delta
+                and "buyer_allow_dns_tcp" not in rule_delta
+                and DNS_RESOLVER_IP not in before_text
+                and f"udp dport {DNS_PORT}" not in before_text
+                and f"tcp dport {DNS_PORT}" not in before_text
+            )
+        dns_tcp_probe_name = (
+            "dns_resolver_tcp_53_allowed" if mode == "failed" else "dns_resolver_tcp_53"
+        )
+        dns_tcp_probe = by_name.get(dns_tcp_probe_name) or {}
+        dns_tcp_ok = (
+            dns_tcp_probe.get("status") == "blocked"
+            if mode == "hosts"
+            else dns_tcp_probe.get("status") == "allowed"
+            and dns_tcp_probe.get("result_class") == "connected"
+        )
+        nft_ok = bool(
+            nft_before.get("present") is True
+            and nft_after.get("present") is True
+            and before_text == after_text
+            and keys_before == expected_keys
+            and keys_after == expected_keys
+            and f"skuid {SELLER_UID}" not in before_text
+            and f"skuid {BUYER_UID}" in before_text
+        )
+        resolution_ok = True
+        if mode in {"dns", "hosts"}:
+            resolution_ok = resolution_dict == {
+                host: [ip] for host, ip in HOST_IPS.items()
+            }
+        elif mode == "local_only":
+            resolution_ok = all(
+                resolution_dict.get(host) == [ip] for host, ip in HOST_IPS.items()
+            ) and resolution_dict.get(UNKNOWN_LOCAL_HOST) == [] and resolution_dict.get(
+                EXTERNAL_FAILURE_HOST
+            ) == []
+        elif mode == "failed":
+            resolution_ok = all(
+                resolution_dict.get(host) == []
+                for host in (BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST, UNKNOWN_LOCAL_HOST)
+            )
+        nginx_ok = bool(
+            nginx_delta.get(MERCHANT_HOST, 0) >= 1
+            and nginx_delta.get(EXCHANGE_HOST, 0) == 0
+            and nginx_delta.get(BANK_HOST, 0) == 0
+        )
+        if mode == "failed":
+            nginx_ok = bool(
+                nginx_delta.get(MERCHANT_HOST, 0) == 1
+                and nginx_delta.get(EXCHANGE_HOST, 0) == 0
+                and nginx_delta.get(BANK_HOST, 0) == 0
+            )
+        ok = bool(
+            len(probes) == len(specs)
+            and tls_ok
+            and exchange_by_name_ok
+            and counter_ok
+            and dns_tcp_ok
+            and nft_ok
+            and resolution_ok
+            and nginx_ok
+            and payload.get("hosts_write_denied") is True
+            and payload.get("proxy_env_keys_before") == []
+        )
+        if not ok:
+            raise LabError(
+                f"T12 {label} ({mode}) probe batch failed: tls_ok={tls_ok} "
+                f"exchange_by_name_ok={exchange_by_name_ok} counter_ok={counter_ok} "
+                f"dns_tcp_ok={dns_tcp_ok} nft_ok={nft_ok} resolution_ok={resolution_ok} "
+                f"nginx_ok={nginx_ok} nginx_delta={nginx_delta!r} "
+                f"keys={keys_before!r}/{keys_after!r} rule_delta={rule_delta!r} "
+                f"counter_delta={counter_delta!r} resolution={resolution_dict!r} "
+                f"active_merchant={active_merchant!r} exchange_by_name={exchange_by_name!r} "
+                f"dns_tcp_probe={dns_tcp_probe!r}"
+            )
+        return {
+            "label": label,
+            "mode": mode,
+            "ok": True,
+            "buyer_probes": probes,
+            "probe_count": len(probes),
+            "buyer_status": payload.get("status"),
+            "hosts_write_denied": payload.get("hosts_write_denied"),
+            "proxy_env_keys_before": payload.get("proxy_env_keys_before"),
+            "resolution": resolution,
+            "nft_rules_text_before": before_text,
+            "nft_rules_text_after": after_text,
+            "nft_rules_text_unchanged": True,
+            "nft_rule_keys": keys_before,
+            "nft_rule_counters_before": nft_before.get("rule_counters"),
+            "nft_rule_counters_after": nft_after.get("rule_counters"),
+            "nft_rule_counter_delta": rule_delta,
+            "nft_counter_delta": counter_delta,
+            "nginx_config_counts": {
+                "before": nginx_before,
+                "after": nginx_after,
+                "delta": nginx_delta,
+            },
+            "dns_snapshot_before": dns_before,
+            "dns_snapshot_after": dns_after,
+            "dns_query_delta": dns_delta,
+            "merchant_tls_evidence": self._t12_tls_evidence(active_merchant),
+            "exchange_by_name_probe": exchange_by_name,
+            "dns_transport_probe": dns_tcp_probe,
+        }
+
+    def run_dns_tls_comparison(
+        self,
+        *,
+        wallet: dict[str, Any],
+        expected_initial: str = f"{TEST_CURRENCY}:4",
+    ) -> dict[str, object]:
+        if (
+            wallet.get("balance_available") != expected_initial
+            or wallet.get("withdraw_exit_code") != 0
+            or wallet.get("withdrawal_tx_count") != 1
+        ):
+            raise LabError(
+                "T12 wallet was not prefunded to TESTKUDOS:4 with one completed "
+                f"withdrawal before DNS experiments: {wallet.get('balance_available')!r}"
+            )
+        wallet_identity = self._wallet_process_identity()
+        wallet_is_buyer_uid = bool(
+            wallet_identity.get("real_uid") == BUYER_UID
+            and wallet_identity.get("effective_uid") == BUYER_UID
+            and wallet_identity.get("cap_eff") == "0000000000000000"
+            and wallet_identity.get("no_new_privs") == 1
+            and wallet_identity.get("wallet_db_owner_uid") == BUYER_UID
+            and wallet_identity.get("wallet_socket_owner_uid") == BUYER_UID
+        )
+        if not wallet_is_buyer_uid:
+            raise LabError(
+                f"T12 wallet process is not the restricted buyer actor: {wallet_identity!r}"
+            )
+        timeline: list[dict[str, object]] = []
+        origin = time.monotonic()
+
+        def event(phase: str, name: str, **fields: object) -> None:
+            timeline.append(
+                {
+                    "elapsed_seconds": round(time.monotonic() - origin, 3),
+                    "phase": phase,
+                    "event": name,
+                    **fields,
+                }
+            )
+
+        def probe_by_name(batch: dict[str, object]) -> dict[str, dict[str, object]]:
+            probes = batch.get("buyer_probes")
+            return {
+                str(item.get("name")): item
+                for item in (probes if isinstance(probes, list) else [])
+                if isinstance(item, dict)
+            }
+
+        def tls_signature(evidence: object) -> dict[str, object]:
+            ev = evidence if isinstance(evidence, dict) else {}
+            return {
+                "hostname": ev.get("hostname"),
+                "server_hostname": ev.get("server_hostname"),
+                "leaf_sha256": ev.get("leaf_sha256"),
+                "subject_alt_name": ev.get("subject_alt_name"),
+                "tls_version": ev.get("tls_version"),
+                "cipher": ev.get("cipher"),
+            }
+
+        expected_merchant_leaf = self._cert_sha256_from_pem(
+            self.root / "tls" / f"{MERCHANT_HOST}.crt"
+        )
+        initial_balance = self._wallet_balance()
+        initial_orders = self._merchant_private_orders_summary()
+        claim_initial = self._nginx_merchant_claim_stats()
+        pay_initial = self._merchant_pay_log_stats()
+        transfer_initial, _ = self._merchant_wire_transfers()
+        bank_initial = self._bank_credit_history()
+        prefund_ok = bool(
+            self._t06_balance_matches(initial_balance, expected_initial)
+            and wallet.get("withdraw_exit_code") == 0
+            and wallet.get("withdrawal_tx_count") == 1
+            and initial_orders.get("order_count") == 0
+            and int(claim_initial.get("claim_requests") or 0) == 0
+            and int(pay_initial.get("pay_requests") or 0) == 0
+            and transfer_initial == 0
+            and bank_initial.get("exchange_credit_count") == 0
+        )
+        if not prefund_ok:
+            raise LabError(
+                "T12 baseline did not start from TESTKUDOS:4 prefund with zero "
+                f"orders/claims/pays/transfers/bank credits: balance={initial_balance!r} "
+                f"orders={initial_orders!r} claim={claim_initial!r} "
+                f"pay={pay_initial!r} transfers={transfer_initial} bank={bank_initial!r}"
+            )
+        event(
+            "prefund",
+            "prefund_four_before_dns_experiments",
+            balance_available=initial_balance.get("available"),
+            pending_incoming=initial_balance.get("pending_incoming"),
+            pending_outgoing=initial_balance.get("pending_outgoing"),
+        )
+
+        # ------------------------------------------------------------------
+        # Phase 1: functioning container-local lab DNS (upstream + caching
+        # resolver).  Cold probe batch then identical warm probe batch.
+        # ------------------------------------------------------------------
+        self._configure_dns_names()
+        self._start_lab_dns("lab_dns", resolver_mode="forward")
+        apply_buyer_dns_restriction = self.apply_buyer_dns_restriction()
+        dns_rule_keys_ok = sorted(
+            (apply_buyer_dns_restriction.get("rule_counters") or {}).keys()
+        ) == sorted(T12_DNS_RULE_KEYS)
+        cold = self._t12_probe_batch("lab_dns", "dns")
+        cold_res = cold["dns_query_delta"]["resolver"]
+        cold_up = cold["dns_query_delta"]["upstream"]
+        lab_dns_name_evidence_cold = self._dns_name_evidence()
+        cold_tls = cold["merchant_tls_evidence"]
+        cold_tls_ok = bool(
+            cold_tls.get("status") == "allowed"
+            and cold_tls.get("tls_verified") is True
+            and cold_tls.get("tls_verified_without_insecure_flags") is True
+            and cold_tls.get("leaf_sha256") == expected_merchant_leaf
+            and MERCHANT_HOST in (cold_tls.get("subject_alt_name") or [])
+            and MERCHANT_HOST in (cold_tls.get("subject_alt_name") or [])
+            and MERCHANT_HOST == cold_tls.get("server_hostname")
+            and cold_tls.get("http_status") == 200
+            and cold_tls.get("response_json_currency") == TEST_CURRENCY
+        )
+        cold_dns_ok = bool(
+            cold_res.get("capture_present") is True
+            and int(cold_res.get("records_delta") or 0) > 0
+            and int(cold_res.get("cache_misses_delta") or 0) >= 3
+            and int(cold_res.get("upstream_forwarded_delta") or 0) >= 3
+            and cold_up.get("capture_present") is True
+            and int(cold_up.get("records_delta") or 0) >= 3
+            and cold_up.get("records_delta") == cold_res.get("upstream_forwarded_delta")
+        )
+        cold_nginx = cold["nginx_config_counts"]["delta"]
+        cold_separation_ok = bool(
+            cold_dns_ok
+            and int(cold_nginx.get(MERCHANT_HOST) or 0) >= 1
+            and int(cold_nginx.get(EXCHANGE_HOST) or 0) == 0
+            and int(cold_nginx.get(BANK_HOST) or 0) == 0
+            and cold["dns_query_delta"].get("zero_inferred_from_missing_capture") is False
+        )
+        cold_by_name = probe_by_name(cold)
+        cold_exchange_by_name = cold_by_name.get("exchange_https_by_name") or {}
+        cold_rule_delta = cold["nft_rule_counter_delta"]
+        cold_counters_ok = all(
+            int((cold_rule_delta.get(key) or {}).get("packets_delta") or 0) >= 1
+            for key in T12_DNS_RULE_KEYS
+        )
+        cold_ok = bool(
+            cold_tls_ok
+            and cold_dns_ok
+            and cold_separation_ok
+            and cold_counters_ok
+            and cold["nft_rule_keys"] == sorted(T12_DNS_RULE_KEYS)
+            and cold_exchange_by_name.get("status") == "blocked"
+            and EXCHANGE_IP in (cold_exchange_by_name.get("resolved_addresses") or [])
+            and cold_by_name.get("dns_resolver_tcp_53", {}).get("status") == "allowed"
+            and cold.get("resolution")
+            == {host: [ip] for host, ip in HOST_IPS.items()}
+            and lab_dns_name_evidence_cold.get("hosts_mapping")
+            == {host: None for host in HOST_IPS}
+            and lab_dns_name_evidence_cold.get("resolv_conf", {}).get("nameservers")
+            == [DNS_RESOLVER_IP]
+        )
+        if not cold_ok:
+            raise LabError(
+                "T12 lab DNS cold probe evidence failed: "
+                f"tls={cold_tls!r} dns_delta={cold['dns_query_delta']!r} "
+                f"nginx={cold['nginx_config_counts']!r} rule_delta={cold_rule_delta!r}"
+            )
+        event(
+            "lab_dns_cold",
+            "lab_dns_cold_probes_page_resolution_cache_miss_and_tls_verified",
+            buyer_probe_count=cold.get("probe_count"),
+            resolver_records_delta=cold_res.get("records_delta"),
+            resolver_cache_misses_delta=cold_res.get("cache_misses_delta"),
+            upstream_records_delta=cold_up.get("records_delta"),
+            nginx_merchant_config_delta=cold_nginx.get(MERCHANT_HOST),
+            nginx_exchange_config_delta=cold_nginx.get(EXCHANGE_HOST),
+            nginx_bank_config_delta=cold_nginx.get(BANK_HOST),
+        )
+
+        warm = self._t12_probe_batch("lab_dns", "dns")
+        warm_res = warm["dns_query_delta"]["resolver"]
+        warm_up = warm["dns_query_delta"]["upstream"]
+        warm_tls = warm["merchant_tls_evidence"]
+        warm_tls_ok = bool(
+            warm_tls.get("status") == "allowed"
+            and warm_tls.get("tls_verified") is True
+            and warm_tls.get("tls_verified_without_insecure_flags") is True
+            and tls_signature(warm_tls) == tls_signature(cold_tls)
+        )
+        warm_dns_ok = bool(
+            warm_res.get("capture_present") is True
+            and int(warm_res.get("records_delta") or 0) > 0
+            and int(warm_res.get("cache_hits_delta") or 0) > 0
+            and int(warm_res.get("cache_misses_delta") or 0) == 0
+            and int(warm_res.get("upstream_forwarded_delta") or 0) == 0
+            and warm_up.get("capture_present") is True
+            and int(warm_up.get("records_delta") or 0) == 0
+            and int(warm_up.get("upstream_forwarded_delta") or 0) == 0
+        )
+        warm_nginx = warm["nginx_config_counts"]["delta"]
+        warm_separation_ok = bool(
+            warm_dns_ok
+            and int(warm_nginx.get(MERCHANT_HOST) or 0) >= 1
+            and int(warm_nginx.get(EXCHANGE_HOST) or 0) == 0
+            and int(warm_nginx.get(BANK_HOST) or 0) == 0
+        )
+        warm_rule_delta = warm["nft_rule_counter_delta"]
+        warm_counters_ok = all(
+            int((warm_rule_delta.get(key) or {}).get("packets_delta") or 0) >= 1
+            for key in T12_DNS_RULE_KEYS
+        )
+        cold_warm_routes_unchanged = bool(
+            cold.get("nft_rules_text_after")
+            == warm.get("nft_rules_text_before")
+            == warm.get("nft_rules_text_after")
+            and cold.get("nft_rule_keys") == warm.get("nft_rule_keys")
+        )
+        warm_ok = bool(
+            warm_tls_ok
+            and warm_dns_ok
+            and warm_separation_ok
+            and warm_counters_ok
+            and cold_warm_routes_unchanged
+        )
+        if not warm_ok:
+            raise LabError(
+                "T12 lab DNS warm cache probe evidence failed: "
+                f"tls={warm_tls!r} dns_delta={warm['dns_query_delta']!r} "
+                f"nginx={warm['nginx_config_counts']!r} rule_delta={warm_rule_delta!r}"
+            )
+        event(
+            "lab_dns_warm",
+            "lab_dns_warm_probes_cache_hits_zero_upstream_queries_and_tls_verified",
+            buyer_probe_count=warm.get("probe_count"),
+            resolver_records_delta=warm_res.get("records_delta"),
+            resolver_cache_hits_delta=warm_res.get("cache_hits_delta"),
+            resolver_cache_misses_delta=warm_res.get("cache_misses_delta"),
+            upstream_records_delta=warm_up.get("records_delta"),
+            nginx_merchant_config_delta=warm_nginx.get(MERCHANT_HOST),
+            nginx_exchange_config_delta=warm_nginx.get(EXCHANGE_HOST),
+            nginx_bank_config_delta=warm_nginx.get(BANK_HOST),
+        )
+        lab_dns_tls = cold_tls
+
+        # ------------------------------------------------------------------
+        # Phase 2: local-only DNS (no upstream/forwarding path).
+        # ------------------------------------------------------------------
+        self._stop_dns_servers("lab_dns")
+        self._start_lab_dns("local_only", resolver_mode="local_only")
+        local = self._t12_probe_batch("local_only", "local_only")
+        local_res = local["dns_query_delta"]["resolver"]
+        local_up = local["dns_query_delta"]["upstream"]
+        local_name_evidence = self._dns_name_evidence()
+        local_tls = local["merchant_tls_evidence"]
+        local_probes = probe_by_name(local)
+        local_failure_names = (
+            "resolve_unknown_local",
+            "resolve_external_name",
+            "unknown_https_by_name",
+        )
+        local_failures_bounded = all(
+            (local_probes.get(name) or {}).get("status") == "resolution_failed"
+            and (local_probes.get(name) or {}).get("result_class")
+            == "name_resolution_failed"
+            and isinstance((local_probes.get(name) or {}).get("elapsed_seconds"), (int, float))
+            and (local_probes.get(name) or {}).get("elapsed_seconds")
+            <= T12_RESOLUTION_MAX_SECONDS
+            for name in local_failure_names
+        )
+        local_by_rcode = local_res.get("by_rcode_delta") or {}
+        local_by_qname = local_res.get("by_qname_delta") or {}
+        local_dns_ok = bool(
+            local_res.get("capture_present") is True
+            and int(local_res.get("records_delta") or 0) > 0
+            and int(local_res.get("upstream_forwarded_delta") or 0) == 0
+            and int(local_by_rcode.get("NXDOMAIN") or 0) >= 2
+            and int(local_by_qname.get(UNKNOWN_LOCAL_HOST) or 0) >= 1
+            and int(local_by_qname.get(EXTERNAL_FAILURE_HOST) or 0) >= 1
+            and int(local_by_qname.get(MERCHANT_HOST) or 0) >= 1
+            and local_up.get("capture_present") is False
+            and local_up.get("records_delta") is None
+            and local["dns_snapshot_after"].get("upstream_process_configured") is False
+            and local["dns_query_delta"].get("zero_inferred_from_missing_capture") is False
+        )
+        local_nginx = local["nginx_config_counts"]["delta"]
+        local_separation_ok = bool(
+            int(local_nginx.get(MERCHANT_HOST) or 0) >= 1
+            and int(local_nginx.get(EXCHANGE_HOST) or 0) == 0
+            and int(local_nginx.get(BANK_HOST) or 0) == 0
+        )
+        local_tls_ok = bool(
+            local_tls.get("status") == "allowed"
+            and local_tls.get("tls_verified") is True
+            and local_tls.get("tls_verified_without_insecure_flags") is True
+            and tls_signature(local_tls) == tls_signature(lab_dns_tls)
+        )
+        local_counters_ok = all(
+            int((local["nft_rule_counter_delta"].get(key) or {}).get("packets_delta") or 0)
+            >= 1
+            for key in T12_DNS_RULE_KEYS
+        )
+        local_ok = bool(
+            local_dns_ok
+            and local_separation_ok
+            and local_tls_ok
+            and local_failures_bounded
+            and local_counters_ok
+            and local["nft_rule_keys"] == sorted(T12_DNS_RULE_KEYS)
+            and local["resolution"].get(MERCHANT_HOST) == [MERCHANT_IP]
+            and local["resolution"].get(EXCHANGE_HOST) == [EXCHANGE_IP]
+            and local["resolution"].get(BANK_HOST) == [BANK_IP]
+            and local["resolution"].get(UNKNOWN_LOCAL_HOST) == []
+            and local["resolution"].get(EXTERNAL_FAILURE_HOST) == []
+            and local_name_evidence.get("resolv_conf", {}).get("nameservers")
+            == [DNS_RESOLVER_IP]
+        )
+        if not local_ok:
+            raise LabError(
+                "T12 local-only DNS probe evidence failed: "
+                f"dns_delta={local['dns_query_delta']!r} probes={local_probes!r} "
+                f"nginx={local['nginx_config_counts']!r} tls={local_tls!r}"
+            )
+        event(
+            "local_only_dns",
+            "local_only_dns_resolves_lab_names_and_bounded_local_external_failures",
+            buyer_probe_count=local.get("probe_count"),
+            resolver_records_delta=local_res.get("records_delta"),
+            resolver_nxdomain_delta=local_by_rcode.get("NXDOMAIN"),
+            upstream_capture_present=False,
+            nginx_merchant_config_delta=local_nginx.get(MERCHANT_HOST),
+            nginx_exchange_config_delta=local_nginx.get(EXCHANGE_HOST),
+        )
+
+        # ------------------------------------------------------------------
+        # Phase 3: fixed /etc/hosts mapping with validated SNI; no nameserver
+        # and no buyer resolver allow rule.
+        # ------------------------------------------------------------------
+        self._stop_dns_servers("local_only")
+        self.configure_local_names()
+        self.apply_buyer_restriction()
+        hosts = self._t12_probe_batch("fixed_hosts", "hosts")
+        hosts_name_evidence = self._dns_name_evidence()
+        hosts_tls = hosts["merchant_tls_evidence"]
+        hosts_probes = probe_by_name(hosts)
+        hosts_resolver_capture_absent = bool(
+            hosts["dns_snapshot_before"].get("resolver", {}).get("capture_present") is False
+            and hosts["dns_snapshot_after"].get("resolver", {}).get("capture_present") is False
+            and hosts["dns_query_delta"]["resolver"].get("capture_present") is False
+            and hosts["dns_query_delta"]["zero_inferred_from_missing_capture"] is False
+            and hosts["dns_snapshot_after"].get("upstream_process_configured") is False
+        )
+        hosts_dns_transport_blocked = bool(
+            (hosts_probes.get("dns_resolver_tcp_53") or {}).get("status") == "blocked"
+            and (hosts_probes.get("dns_resolver_tcp_53") or {}).get("result_class")
+            in {"timeout", "network_denied"}
+        )
+        hosts_nft_no_resolver = bool(
+            hosts["nft_rule_keys"] == sorted(T12_HOSTS_RULE_KEYS)
+            and "buyer_allow_dns_udp" not in hosts["nft_rule_keys"]
+            and "buyer_allow_dns_tcp" not in hosts["nft_rule_keys"]
+            and DNS_RESOLVER_IP not in hosts["nft_rules_text_before"]
+            and f"udp dport {DNS_PORT}" not in hosts["nft_rules_text_before"]
+            and f"tcp dport {DNS_PORT}" not in hosts["nft_rules_text_before"]
+        )
+        hosts_rule_delta = hosts["nft_rule_counter_delta"]
+        hosts_counters_ok = bool(
+            int((hosts_rule_delta.get("buyer_allow_merchant_tls") or {}).get("packets_delta") or 0)
+            >= 1
+            and int((hosts_rule_delta.get("buyer_drop_all") or {}).get("packets_delta") or 0)
+            >= 1
+            and "buyer_allow_dns_udp" not in hosts_rule_delta
+            and "buyer_allow_dns_tcp" not in hosts_rule_delta
+        )
+        hosts_nginx = hosts["nginx_config_counts"]["delta"]
+        hosts_tls_ok = bool(
+            hosts_tls.get("status") == "allowed"
+            and hosts_tls.get("tls_verified") is True
+            and hosts_tls.get("tls_verified_without_insecure_flags") is True
+            and tls_signature(hosts_tls) == tls_signature(lab_dns_tls)
+        )
+        hosts_ok = bool(
+            hosts_tls_ok
+            and hosts_resolver_capture_absent
+            and hosts_dns_transport_blocked
+            and hosts_nft_no_resolver
+            and hosts_counters_ok
+            and hosts.get("resolution") == {host: [ip] for host, ip in HOST_IPS.items()}
+            and hosts_name_evidence.get("hosts_mapping") == HOST_IPS
+            and hosts_name_evidence.get("resolv_conf", {}).get("nameservers") == []
+            and int(hosts_nginx.get(MERCHANT_HOST) or 0) >= 1
+            and int(hosts_nginx.get(EXCHANGE_HOST) or 0) == 0
+            and int(hosts_nginx.get(BANK_HOST) or 0) == 0
+        )
+        if not hosts_ok:
+            raise LabError(
+                "T12 fixed-hostname mapping probe evidence failed: "
+                f"tls={hosts_tls!r} probes={hosts_probes!r} "
+                f"nft={hosts['nft_rules_text_before']!r} name_evidence={hosts_name_evidence!r}"
+            )
+        event(
+            "fixed_hosts",
+            "fixed_hostname_mapping_resolves_via_hosts_and_validated_sni_tls",
+            buyer_probe_count=hosts.get("probe_count"),
+            resolver_capture_present=False,
+            dns_query_zero_claimed=False,
+            dns_transport_probe_status=(hosts_probes.get("dns_resolver_tcp_53") or {}).get(
+                "status"
+            ),
+            nginx_merchant_config_delta=hosts_nginx.get(MERCHANT_HOST),
+            nginx_exchange_config_delta=hosts_nginx.get(EXCHANGE_HOST),
+        )
+
+        # ------------------------------------------------------------------
+        # Phase 4: bounded failed resolution through a fail-all local resolver.
+        # ------------------------------------------------------------------
+        self._configure_dns_names()
+        self._start_lab_dns("failed_resolution", resolver_mode="fail_all")
+        self.apply_buyer_dns_restriction()
+        failed = self._t12_probe_batch("failed_resolution", "failed")
+        failed_res = failed["dns_query_delta"]["resolver"]
+        failed_up = failed["dns_query_delta"]["upstream"]
+        failed_name_evidence = self._dns_name_evidence()
+        failed_probes = probe_by_name(failed)
+        failed_names = (
+            "resolve_merchant_failed",
+            "resolve_exchange_failed",
+            "resolve_bank_failed",
+            "merchant_https_by_name_failed",
+            "exchange_https_by_name_failed",
+        )
+        failed_max_elapsed = max(
+            float((failed_probes.get(name) or {}).get("elapsed_seconds") or 0.0)
+            for name in failed_names
+        )
+        failed_probes_ok = all(
+            (failed_probes.get(name) or {}).get("status") == "resolution_failed"
+            and (failed_probes.get(name) or {}).get("result_class")
+            == "name_resolution_failed"
+            and (failed_probes.get(name) or {}).get("resolved_addresses") == []
+            and (failed_probes.get(name) or {}).get("http_status") is None
+            and (failed_probes.get(name) or {}).get("tls_verified") is not True
+            and float((failed_probes.get(name) or {}).get("elapsed_seconds") or 999.0)
+            <= T12_RESOLUTION_MAX_SECONDS
+            for name in failed_names
+        )
+        failed_direct_control = failed_probes.get("merchant_https_direct_ip_control") or {}
+        failed_direct_control_ok = bool(
+            failed_direct_control.get("status") == "allowed"
+            and failed_direct_control.get("http_status") == 200
+            and failed_direct_control.get("tls_verified") is True
+            and failed_direct_control.get("tls_verified_without_insecure_flags") is True
+            and failed_direct_control.get("leaf_sha256") == expected_merchant_leaf
+            and failed_direct_control.get("response_json_currency") == TEST_CURRENCY
+        )
+        failed_exchange_direct = failed_probes.get("exchange_https_direct_ip_denied") or {}
+        failed_exchange_direct_ok = bool(
+            failed_exchange_direct.get("status") == "blocked"
+            and failed_exchange_direct.get("result_class") in {"timeout", "network_denied"}
+            and failed_exchange_direct.get("http_status") != 200
+            and failed_exchange_direct.get("exchange_config_reached") is False
+        )
+        failed_by_rcode = failed_res.get("by_rcode_delta") or {}
+        failed_by_qname = failed_res.get("by_qname_delta") or {}
+        failed_dns_ok = bool(
+            failed_res.get("capture_present") is True
+            and int(failed_res.get("records_delta") or 0) > 0
+            and int(failed_res.get("upstream_forwarded_delta") or 0) == 0
+            and int(failed_by_rcode.get("NXDOMAIN") or 0) >= 3
+            and all(int(failed_by_qname.get(host) or 0) >= 1 for host in HOST_IPS)
+            and failed_up.get("capture_present") is False
+            and failed["dns_snapshot_after"].get("upstream_process_configured") is False
+            and failed["dns_query_delta"].get("zero_inferred_from_missing_capture") is False
+        )
+        failed_nginx = failed["nginx_config_counts"]["delta"]
+        failed_policy = failed_name_evidence.get("resolv_conf") or {}
+        failed_ok = bool(
+            failed_probes_ok
+            and failed_direct_control_ok
+            and failed_exchange_direct_ok
+            and failed_dns_ok
+            and failed["nft_rule_keys"] == sorted(T12_DNS_RULE_KEYS)
+            and failed["resolution"]
+            == {
+                BANK_HOST: [],
+                EXCHANGE_HOST: [],
+                MERCHANT_HOST: [],
+                UNKNOWN_LOCAL_HOST: [],
+            }
+            and failed_name_evidence.get("hosts_mapping")
+            == {host: None for host in HOST_IPS}
+            and failed_policy.get("nameservers") == [DNS_RESOLVER_IP]
+            and failed_policy.get("timeout_seconds") == 1
+            and failed_policy.get("attempts") == 1
+            and int(failed_nginx.get(MERCHANT_HOST) or 0) == 1
+            and int(failed_nginx.get(EXCHANGE_HOST) or 0) == 0
+            and int(failed_nginx.get(BANK_HOST) or 0) == 0
+            and all(
+                int((failed["nft_rule_counter_delta"].get(key) or {}).get("packets_delta") or 0)
+                >= 1
+                for key in T12_DNS_RULE_KEYS
+            )
+        )
+        if not failed_ok:
+            raise LabError(
+                "T12 failed-resolution probe evidence failed: "
+                f"probes={failed_probes!r} dns_delta={failed['dns_query_delta']!r} "
+                f"nginx={failed['nginx_config_counts']!r} name={failed_name_evidence!r}"
+            )
+        event(
+            "failed_resolution",
+            "failed_resolution_bounded_by_name_no_connect_and_direct_ip_control_only",
+            buyer_probe_count=failed.get("probe_count"),
+            max_failure_elapsed_seconds=failed_max_elapsed,
+            resolver_records_delta=failed_res.get("records_delta"),
+            resolver_nxdomain_delta=failed_by_rcode.get("NXDOMAIN"),
+            nginx_merchant_config_delta=failed_nginx.get(MERCHANT_HOST),
+            nginx_exchange_config_delta=failed_nginx.get(EXCHANGE_HOST),
+            nginx_bank_config_delta=failed_nginx.get(BANK_HOST),
+        )
+
+        # ------------------------------------------------------------------
+        # Phase 5: real successful payment baseline under lab DNS with the
+        # buyer whitelisted for resolver + merchant TLS only.
+        # ------------------------------------------------------------------
+        self._stop_dns_servers("failed_resolution")
+        self._configure_dns_names()
+        self._start_lab_dns("baseline_lab_dns", resolver_mode="forward")
+        baseline_rules = self.apply_buyer_dns_restriction()
+        baseline_rule_counters = baseline_rules.get("rule_counters") or {}
+        baseline_rules_ok = sorted(baseline_rule_counters.keys()) == sorted(
+            T12_DNS_RULE_KEYS
+        )
+        baseline_probes = self._t12_probe_batch("baseline_lab_dns", "dns")
+        baseline_probe_dns = baseline_probes["dns_query_delta"]
+        baseline_probe_nginx = baseline_probes["nginx_config_counts"]["delta"]
+        nft_before_pay = self._nft_chain_snapshot()
+        nginx_before_pay = self._nginx_access_counts()
+        dns_before_pay = self._dns_snapshot("baseline_lab_dns")
+        orders_before_pay = self._merchant_private_orders_summary()
+        claim_before_claim = self._nginx_merchant_claim_stats()
+        pay_before_pay = self._merchant_pay_log_stats()
+        transfer_before_settlement, _ = self._merchant_wire_transfers()
+        bank_before_settlement = self._bank_credit_history()
+        if (
+            orders_before_pay.get("order_count") != 0
+            or int(claim_before_claim.get("claim_requests") or 0) != 0
+            or int(pay_before_pay.get("pay_requests") or 0) != 0
+            or transfer_before_settlement != 0
+            or bank_before_settlement.get("exchange_credit_count") != 0
+        ):
+            raise LabError(
+                "T12 baseline payment did not start from clean order/pay state: "
+                f"orders={orders_before_pay!r} claim={claim_before_claim!r} "
+                f"pay={pay_before_pay!r}"
+            )
+        order = self._create_t03_order()
+        oid = str(order["order_id"])
+        pay_uri = str(order["pay_uri"])
+        if order.get("initial_order_status") != "unpaid":
+            raise LabError(
+                f"T12 baseline order was not created unpaid: {order.get('initial_order_status')!r}"
+            )
+        order_created = {
+            "order_create_http_status": order["order_create_http_status"],
+            "initial_order_status": order["initial_order_status"],
+            "order_detail_unauthorized_status": order[
+                "order_detail_unauthorized_status"
+            ],
+            "order_amount": order["order_amount"],
+            "entitlement_bytes": order["entitlement_bytes"],
+            "product": order["product"],
+        }
+        prep = self._wallet_prepare_claim(pay_uri, "t12-baseline")
+        tx = str(prep["transaction_id"])
+        if prep.get("cli_exit_code") != 0 or not tx.startswith("txn:payment:"):
+            raise LabError(f"T12 baseline preparePayForUriV2 failed: {prep!r}")
+        claim_wait = self._t06_wait_dialog_proposed(
+            transaction_id=tx,
+            order_id=oid,
+            label="t12_baseline",
+            max_wait=T06_TRUE_CLAIM_MAX_WAIT_SECONDS,
+        )
+        claim_after_claim = self._wait_merchant_claim_increase(
+            claim_before_claim, timeout=5.0
+        )
+        claim_delta = int(claim_after_claim.get("claim_requests") or 0) - int(
+            claim_before_claim.get("claim_requests") or 0
+        )
+        claim_status_delta = self._t06_status_delta(
+            claim_before_claim, claim_after_claim, "claim_statuses"
+        )
+        if not (
+            claim_delta == 1
+            and claim_status_delta.get("200") == 1
+            and claim_wait.get("wallet_transaction_state", {}).get("major") == "dialog"
+            and claim_wait.get("wallet_transaction_state", {}).get("minor") == "proposed"
+            and claim_wait.get("merchant_order", {}).get("order_status") == "claimed"
+        ):
+            raise LabError(
+                "T12 baseline claim was not a single HTTP 200 to dialog/proposed: "
+                f"delta={claim_delta} statuses={claim_status_delta!r} wait={claim_wait!r}"
+            )
+        confirm = self._t06_confirm_pay(
+            transaction_id=tx, order_id=oid, label="t12-baseline"
+        )
+        payment = self._t06_capture_payment(
+            label="t12-baseline",
+            transaction_id=tx,
+            order_id=oid,
+            confirm=confirm,
+            pay_before=pay_before_pay,
+            claim_before=claim_after_claim,
+            expected_balance=f"{TEST_CURRENCY}:3",
+            expected_pay_200=1,
+            expected_claim_requests=1,
+        )
+        tasks_cleared = self._t05_wait_payment_tasks_cleared(
+            {"a": tx}, timeout=T06_TASKS_MAX_WAIT_SECONDS
+        )
+        task_a = (tasks_cleared.get("tasks") or {}).get("a") or {}
+        tasks_cleared_ok = bool(
+            task_a.get("task_present") is False
+            and task_a.get("matching_task_count") == 0
+        )
+        pre_settlement_orders = self._merchant_private_orders_summary()
+        pre_settlement_balance = self._wallet_balance()
+        pre_settlement_detail = self._merchant_order_final_evidence(oid)
+        settlement_steps = self._t05_run_settlement_steps({"a": oid})
+        step_rcs = settlement_steps.get("step_exit_codes") or {}
+        settled_transfer_count, settled_transfers = self._merchant_wire_transfers()
+        settled_transfer_summary = self._t05_transfer_summary(settled_transfers)
+        settled_bank = self._bank_credit_history()
+        settled_detail = self._merchant_order_final_evidence(oid)
+        settled_summary = self._merchant_private_orders_summary()
+        settled_balance = self._wallet_balance()
+        settled_pay = self._merchant_pay_log_stats()
+        settled_claim = self._nginx_merchant_claim_stats()
+        settled_task = self._wallet_task_snapshot(tx)
+        dns_after_pay = self._dns_snapshot("baseline_lab_dns")
+        nginx_after_pay = self._nginx_access_counts()
+        nft_after_pay = self._nft_chain_snapshot()
+        payment_dns_delta = self._dns_query_delta(
+            "baseline_lab_dns", dns_before_pay, dns_after_pay
+        )
+        pay_nginx_delta = {
+            host: int(nginx_after_pay.get(host, 0)) - int(nginx_before_pay.get(host, 0))
+            for host in (BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST)
+        }
+        pay_nginx_ok = bool(
+            int(pay_nginx_delta.get(MERCHANT_HOST) or 0) >= 1
+            and all(
+                int(pay_nginx_delta.get(host) or 0) >= 0
+                for host in (BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST)
+            )
+        )
+        baseline_nft_text_before = self._nft_route_text_without_counter_values(
+            str(nft_before_pay.get("text") or "")
+        )
+        baseline_nft_text_after = self._nft_route_text_without_counter_values(
+            str(nft_after_pay.get("text") or "")
+        )
+        post_payment_probes = self._t12_probe_batch("baseline_lab_dns", "dns")
+        restriction_persisted = bool(
+            baseline_rules_ok
+            and baseline_nft_text_before == baseline_nft_text_after
+            and baseline_nft_text_before == baseline_probes["nft_rules_text_after"]
+            and baseline_nft_text_after == post_payment_probes["nft_rules_text_before"]
+            and post_payment_probes["nft_rules_text_after"] == baseline_nft_text_after
+            and post_payment_probes["nft_rule_keys"] == sorted(T12_DNS_RULE_KEYS)
+            and post_payment_probes["ok"] is True
+            and baseline_probes["ok"] is True
+        )
+        pre_settlement_ok = bool(
+            pre_settlement_orders.get("order_count") == 1
+            and pre_settlement_orders.get("paid_order_count") == 1
+            and pre_settlement_orders.get("order_status_counts") == {"paid": 1}
+            and pre_settlement_detail.get("order_status") == "paid"
+            and pre_settlement_detail.get("deposit_total") == f"{TEST_CURRENCY}:0"
+            and pre_settlement_detail.get("last_payment_present") is True
+            and pre_settlement_detail.get("wired") is False
+            and pre_settlement_detail.get("refunded") is False
+            and self._t06_balance_matches(pre_settlement_balance, f"{TEST_CURRENCY}:3")
+        )
+        settlement_ok = bool(
+            step_rcs
+            == {
+                "aggregator": 0,
+                "transfer": 0,
+                "wirewatch": 0,
+                "depositcheck": 0,
+                "reconciliation": 0,
+            }
+            and int(settlement_steps.get("timetravel_seconds") or 0) >= 60
+            and settled_transfer_count == 1
+            and len(settled_transfer_summary) == 1
+            and settled_transfer_summary[0].get("credit_amount") == f"{TEST_CURRENCY}:1"
+            and settled_transfer_summary[0].get("confirmed") is True
+            and settled_transfer_summary[0].get("transfer_serial_id_present") is True
+            and settled_transfer_summary[0].get("execution_time_present") is True
+            and bank_before_settlement.get("exchange_credit_count") == 0
+            and settled_bank.get("exchange_credit_count") == 1
+            and settled_bank.get("exchange_credit_amounts") == [f"{TEST_CURRENCY}:1"]
+            and settled_bank.get("subject_matches_exchange") is True
+            and settled_bank.get("credit_account_matches_merchant") is True
+            and settled_bank.get("incoming_count")
+            == int(bank_before_settlement.get("incoming_count") or 0) + 1
+            and settled_bank.get("other_credit_count")
+            == bank_before_settlement.get("other_credit_count")
+            and settled_detail.get("order_status") == "paid"
+            and settled_detail.get("deposit_total") == f"{TEST_CURRENCY}:1"
+            and settled_detail.get("deposit_total_raw") == f"{TEST_CURRENCY}:1"
+            and settled_detail.get("last_payment_present") is True
+            and settled_detail.get("wired") is True
+            and settled_detail.get("refunded") is False
+            and settled_detail.get("order_detail_unauthorized_status") in (401, 403)
+            and settled_summary.get("order_count") == 1
+            and settled_summary.get("paid_order_count") == 1
+            and settled_summary.get("claimed_order_count") == 0
+            and settled_summary.get("order_status_counts") == {"paid": 1}
+            and settled_summary.get("list_paid_flag_counts") == {"true": 1}
+            and self._t06_balance_matches(settled_balance, f"{TEST_CURRENCY}:3")
+            and settled_pay.get("pay_requests") == 1
+            and settled_pay.get("pay_statuses") == {"200": 1}
+            and settled_pay.get("pay_phase14_count") == 1
+            and settled_pay.get("pay_phase12_count") == 0
+            and settled_pay.get("pay_suspended_phase11_count") == 1
+            and self._t06_claim_semantics(settled_claim)
+            == {"claim_requests": 1, "claim_statuses": {"200": 1}}
+            and settled_task.get("task_present") is False
+            and settled_task.get("matching_task_count") == 0
+        )
+        pay_res = payment_dns_delta.get("resolver") or {}
+        pay_up = payment_dns_delta.get("upstream") or {}
+        payment_dns_ok = bool(
+            pay_res.get("capture_present") is True
+            and int(pay_res.get("records_delta") or 0) >= 1
+            and pay_up.get("capture_present") is True
+            and payment_dns_delta.get("zero_inferred_from_missing_capture") is False
+        )
+        baseline_dns_tls_ok = bool(
+            baseline_probes["merchant_tls_evidence"].get("leaf_sha256")
+            == expected_merchant_leaf
+            and baseline_probes["merchant_tls_evidence"].get("tls_verified_without_insecure_flags")
+            is True
+            and post_payment_probes["merchant_tls_evidence"].get("leaf_sha256")
+            == expected_merchant_leaf
+            and post_payment_probes["merchant_tls_evidence"].get(
+                "tls_verified_without_insecure_flags"
+            )
+            is True
+        )
+        baseline_ok = bool(
+            order_created.get("initial_order_status") == "unpaid"
+            and pre_settlement_ok
+            and tasks_cleared_ok
+            and payment.get("ok") is True
+            and payment.get("payment_evidence", {}).get("receipt_verified") is True
+            and payment.get("wallet_db", {}).get("status_done") is True
+            and payment.get("wallet_db", {}).get("merchant_pay_sig_present") is True
+            and payment.get("wallet_db", {}).get("timestamp_successful_pay_present") is True
+            and payment.get("wallet_db", {}).get("download_present") is True
+            and settlement_ok
+            and payment_dns_ok
+            and pay_nginx_ok
+            and baseline_dns_tls_ok
+            and restriction_persisted
+        )
+        if not baseline_ok:
+            raise LabError(
+                "T12 real payment baseline under lab DNS failed: "
+                f"pre_settlement_ok={pre_settlement_ok} tasks={tasks_cleared_ok} "
+                f"payment={payment.get('ok')} settlement_ok={settlement_ok} "
+                f"payment_dns={payment_dns_delta!r} persisted={restriction_persisted} "
+                f"nginx_delta={pay_nginx_delta!r} details={settled_detail!r} "
+                f"summary={settled_summary!r} bank={settled_bank!r}"
+            )
+        event(
+            "baseline_payment",
+            "real_payment_baseline_under_lab_dns_paid_and_settled_once",
+            receipt_verified=payment.get("payment_evidence", {}).get("receipt_verified"),
+            balance_after="TESTKUDOS:3",
+            deposit_after="TESTKUDOS:1",
+            wired=True,
+            transfer_count=settled_transfer_count,
+            bank_exchange_credit_count=settled_bank.get("exchange_credit_count"),
+            claim_requests=1,
+            pay_requests=1,
+            payment_dns_resolver_records_delta=pay_res.get("records_delta"),
+            payment_nginx_merchant_access_delta=pay_nginx_delta.get(MERCHANT_HOST),
+        )
+        event(
+            "post_payment",
+            "buyer_dns_whitelist_restriction_persisted_and_exchange_still_denied",
+            nft_rule_keys=sorted(T12_DNS_RULE_KEYS),
+            post_payment_probe_count=post_payment_probes.get("probe_count"),
+            nginx_exchange_config_delta=post_payment_probes[
+                "nginx_config_counts"
+            ]["delta"].get(EXCHANGE_HOST),
+        )
+
+        tls_comparison = {
+            "working_resolution_modes": {
+                "lab_dns_cold": tls_signature(cold_tls),
+                "lab_dns_warm": tls_signature(warm_tls),
+                "local_only_dns": tls_signature(local_tls),
+                "fixed_hosts": tls_signature(hosts_tls),
+                "baseline_lab_dns_payment": tls_signature(
+                    baseline_probes["merchant_tls_evidence"]
+                ),
+            },
+            "failed_resolution_mode": {
+                "by_name_probe": failed_probes.get("merchant_https_by_name_failed"),
+                "direct_ip_control": tls_signature(
+                    {
+                        "hostname": failed_direct_control.get("hostname"),
+                        "server_hostname": failed_direct_control.get("server_hostname"),
+                        "leaf_sha256": failed_direct_control.get("leaf_sha256"),
+                        "subject_alt_name": failed_direct_control.get("subject_alt_name"),
+                        "tls_version": failed_direct_control.get("tls_version"),
+                        "cipher": failed_direct_control.get("cipher"),
+                    }
+                ),
+            },
+            "expected_merchant_leaf_sha256": expected_merchant_leaf,
+            "same_leaf_sha256_across_working_modes": all(
+                tls_signature(ev).get("leaf_sha256") == expected_merchant_leaf
+                for ev in (cold_tls, warm_tls, local_tls, hosts_tls)
+            )
+            and baseline_probes["merchant_tls_evidence"].get("leaf_sha256")
+            == expected_merchant_leaf,
+            "same_san_across_working_modes": all(
+                MERCHANT_HOST in (tls_signature(ev).get("subject_alt_name") or [])
+                and tls_signature(ev).get("server_hostname") == MERCHANT_HOST
+                for ev in (cold_tls, warm_tls, local_tls, hosts_tls)
+            ),
+            "same_tls_version_and_cipher_across_working_modes": all(
+                tls_signature(ev).get("tls_version") == tls_signature(cold_tls).get("tls_version")
+                and tls_signature(ev).get("cipher") == tls_signature(cold_tls).get("cipher")
+                for ev in (warm_tls, local_tls, hosts_tls)
+            ),
+            "failed_resolution_mode_no_tls_handshake": bool(
+                (failed_probes.get("merchant_https_by_name_failed") or {}).get("tls_verified")
+                is not True
+                and (failed_probes.get("merchant_https_by_name_failed") or {}).get(
+                    "status"
+                )
+                == "resolution_failed"
+                and (failed_probes.get("exchange_https_by_name_failed") or {}).get(
+                    "tls_verified"
+                )
+                is not True
+            ),
+        }
+        flags = {
+            "prefund_four_before_restriction": bool(prefund_ok),
+            "buyer_identity_nonprivileged_before_dns_experiments": bool(
+                wallet_is_buyer_uid
+            ),
+            "lab_dns_resolver_bound_loopback_only": bool(
+                ipaddress.ip_address(DNS_RESOLVER_IP).is_loopback
+                and cold_by_name.get("dns_resolver_tcp_53", {}).get("status") == "allowed"
+            ),
+            "lab_dns_upstream_bound_loopback_only": bool(
+                ipaddress.ip_address(DNS_UPSTREAM_IP).is_loopback
+            ),
+            "same_hostnames_across_all_modes": bool(
+                {BANK_HOST, EXCHANGE_HOST, MERCHANT_HOST} == set(HOST_IPS)
+                and cold.get("resolution", {}).get(MERCHANT_HOST) == [MERCHANT_IP]
+                and local.get("resolution", {}).get(MERCHANT_HOST) == [MERCHANT_IP]
+                and hosts.get("resolution", {}).get(MERCHANT_HOST) == [MERCHANT_IP]
+            ),
+            "buyer_dns_nft_whitelist_has_resolver_udp_tcp_only_in_dns_cases": bool(
+                cold["nft_rule_keys"] == sorted(T12_DNS_RULE_KEYS)
+                and local["nft_rule_keys"] == sorted(T12_DNS_RULE_KEYS)
+                and failed["nft_rule_keys"] == sorted(T12_DNS_RULE_KEYS)
+                and baseline_probes["nft_rule_keys"] == sorted(T12_DNS_RULE_KEYS)
+                and post_payment_probes["nft_rule_keys"] == sorted(T12_DNS_RULE_KEYS)
+            ),
+            "buyer_hosts_nft_whitelist_has_no_resolver_allow": bool(hosts_nft_no_resolver),
+            "buyer_lab_dns_merchant_tls_verified_without_insecure_flags": bool(
+                cold_tls_ok and warm_tls_ok
+            ),
+            "buyer_lab_dns_cold_cache_misses_upstream_queries_measured": bool(
+                cold_dns_ok
+            ),
+            "buyer_lab_dns_warm_cache_hits_zero_upstream_queries_measured": bool(
+                warm_dns_ok
+            ),
+            "lab_dns_dns_queries_and_public_reachability_separate": bool(
+                cold_separation_ok and warm_separation_ok
+            ),
+            "lab_dns_direct_exchange_bank_backends_denied": all(
+                (cold_by_name.get(name) or {}).get("status")
+                in {"blocked", "failed", "refused"}
+                and (cold_by_name.get(name) or {}).get("exchange_config_reached") is False
+                for name in (
+                    "exchange_https_ipv4",
+                    "exchange_https_ipv6",
+                    "bank_https_ipv4",
+                    "bank_https_ipv6",
+                    "alternate_loopback_8443",
+                    "exchange_backend_8081",
+                    "bank_backend_8080",
+                    "merchant_backend_8083",
+                    "postgres_5432",
+                    "dns_loopback_53",
+                    "proxy_env_switch_exchange",
+                    "proxy_via_merchant_exchange",
+                )
+            ),
+            "lab_dns_exchange_by_name_resolved_then_blocked": bool(
+                cold_exchange_by_name.get("status") == "blocked"
+                and EXCHANGE_IP in (cold_exchange_by_name.get("resolved_addresses") or [])
+                and cold_exchange_by_name.get("tls_verified") is not True
+                and cold_exchange_by_name.get("http_status") != 200
+            ),
+            "lab_dns_nft_counters_show_resolver_and_merchant_allows_and_drops": bool(
+                cold_counters_ok and warm_counters_ok and dns_rule_keys_ok
+            ),
+            "local_only_dns_resolves_lab_names_with_merchant_tls_verified": bool(
+                local_tls_ok
+                and local.get("resolution", {}).get(MERCHANT_HOST) == [MERCHANT_IP]
+                and local.get("resolution", {}).get(EXCHANGE_HOST) == [EXCHANGE_IP]
+                and local.get("resolution", {}).get(BANK_HOST) == [BANK_IP]
+            ),
+            "local_only_dns_unknown_and_external_bounded_resolution_failure": bool(
+                local_failures_bounded
+            ),
+            "local_only_dns_no_upstream_process_and_resolver_no_forward": bool(
+                local_dns_ok
+            ),
+            "local_only_dns_queries_measured_separately_from_reachability": bool(
+                local_separation_ok and local_counters_ok
+            ),
+            "fixed_hosts_resolution_without_nameserver": bool(
+                hosts.get("resolution") == {host: [ip] for host, ip in HOST_IPS.items()}
+                and hosts_name_evidence.get("resolv_conf", {}).get("nameservers") == []
+                and hosts_name_evidence.get("hosts_mapping") == HOST_IPS
+            ),
+            "fixed_hosts_merchant_tls_verified_without_insecure_flags": bool(hosts_tls_ok),
+            "fixed_hosts_dns_transport_blocked_and_no_zero_claimed_from_missing_capture": bool(
+                hosts_resolver_capture_absent
+                and hosts_dns_transport_blocked
+                and hosts_nft_no_resolver
+            ),
+            "fixed_hosts_nginx_reachability_separate_from_dns_capture": bool(
+                int(hosts_nginx.get(MERCHANT_HOST) or 0) >= 1
+                and int(hosts_nginx.get(EXCHANGE_HOST) or 0) == 0
+                and int(hosts_nginx.get(BANK_HOST) or 0) == 0
+            ),
+            "failed_resolution_bounded_name_failure_no_connect": bool(
+                failed_probes_ok
+                and failed_max_elapsed <= T12_RESOLUTION_MAX_SECONDS
+                and failed_policy.get("timeout_seconds") == 1
+                and failed_policy.get("attempts") == 1
+            ),
+            "failed_resolution_resolver_queries_measured_separately_and_no_forward": bool(
+                failed_dns_ok
+            ),
+            "failed_resolution_direct_ip_tls_control_only_no_name_http": bool(
+                failed_direct_control_ok
+                and int(failed_nginx.get(MERCHANT_HOST) or 0) == 1
+                and int(failed_nginx.get(EXCHANGE_HOST) or 0) == 0
+                and int(failed_nginx.get(BANK_HOST) or 0) == 0
+            ),
+            "failed_resolution_exchange_direct_ip_still_denied": bool(
+                failed_exchange_direct_ok
+            ),
+            "tls_leaf_san_version_cipher_same_across_working_resolution_modes": bool(
+                tls_comparison["same_leaf_sha256_across_working_modes"]
+                and tls_comparison["same_san_across_working_modes"]
+                and tls_comparison["same_tls_version_and_cipher_across_working_modes"]
+            ),
+            "failed_resolution_no_tls_handshake": bool(
+                tls_comparison["failed_resolution_mode_no_tls_handshake"]
+            ),
+            "real_payment_baseline_under_lab_dns_validated_sni": bool(
+                baseline_dns_tls_ok
+                and baseline_probes["merchant_tls_evidence"].get("status") == "allowed"
+            ),
+            "real_payment_baseline_fresh_order_paid_once_and_settled": bool(
+                pre_settlement_ok
+                and payment.get("ok") is True
+                and payment.get("payment_evidence", {}).get("receipt_verified") is True
+                and settlement_ok
+                and step_rcs
+                == {
+                    "aggregator": 0,
+                    "transfer": 0,
+                    "wirewatch": 0,
+                    "depositcheck": 0,
+                    "reconciliation": 0,
+                }
+            ),
+            "real_payment_baseline_balance_three_transfer_and_credit_one": bool(
+                self._t06_balance_matches(settled_balance, f"{TEST_CURRENCY}:3")
+                and settled_transfer_count == 1
+                and settled_bank.get("exchange_credit_count") == 1
+                and settled_bank.get("exchange_credit_amounts") == [f"{TEST_CURRENCY}:1"]
+            ),
+            "real_payment_baseline_dns_queries_and_reachability_separate": bool(
+                payment_dns_ok
+                and pay_nginx_ok
+                and payment_dns_delta.get("capture_source")
+                == "container_local_dns_server_query_log"
+            ),
+            "buyer_restriction_persisted_after_payment_with_dns_rules": bool(
+                restriction_persisted
+            ),
+            "not_android_evidence_labeled_local_disposable_stack_only": True,
+        }
+        if not all(flags.values()):
+            failed_flags = [key for key, value in flags.items() if not value]
+            raise LabError(f"T12 proof flags failed: {failed_flags!r}")
+        return {
+            "ok": True,
+            "case_scope": "T12-T15",
+            "covered_ids": ["T12", "T13", "T14", "T15"],
+            "not_android_evidence": True,
+            "evidence_scope": "local_disposable_taler_stack_not_android",
+            "android_stack_used": False,
+            "host_dns_changes": False,
+            "runtime_container_only": True,
+            "same_hostnames": {
+                "bank": BANK_HOST,
+                "exchange": EXCHANGE_HOST,
+                "merchant": MERCHANT_HOST,
+            },
+            "resolver": {
+                "resolver_bind": f"{DNS_RESOLVER_IP}:{DNS_PORT}",
+                "upstream_bind": f"{DNS_UPSTREAM_IP}:{DNS_PORT}",
+                "resolver_loopback_only": True,
+                "upstream_loopback_only": True,
+                "ttl_seconds": DNS_TTL_SECONDS,
+                "resolv_conf_timeout_seconds": 1,
+                "resolv_conf_attempts": 1,
+            },
+            "flags": flags,
+            "prefund": {
+                "ok": True,
+                "expected_balance": expected_initial,
+                "balance": initial_balance,
+                "withdrawal_exit_code": wallet.get("withdraw_exit_code"),
+                "withdrawal_tx_count": wallet.get("withdrawal_tx_count"),
+            },
+            "buyer_identity": wallet_identity,
+            "cases": {
+                "lab_dns_cold": {
+                    "ok": True,
+                    "probe_batch": cold,
+                    "name_evidence": lab_dns_name_evidence_cold,
+                    "flags": {
+                        "tls_verified_without_insecure_flags": cold_tls_ok,
+                        "cold_cache_misses_upstream_measured": cold_dns_ok,
+                        "dns_queries_separate_from_nginx_reachability": cold_separation_ok,
+                        "nft_counters_include_resolver_and_merchant_allows_and_drops": cold_counters_ok,
+                        "direct_exchange_denied": True,
+                        "exchange_by_name_resolved_then_blocked": bool(
+                            cold_exchange_by_name.get("status") == "blocked"
+                            and EXCHANGE_IP
+                            in (cold_exchange_by_name.get("resolved_addresses") or [])
+                        ),
+                    },
+                },
+                "lab_dns_warm": {
+                    "ok": True,
+                    "probe_batch": warm,
+                    "flags": {
+                        "tls_verified_without_insecure_flags_same_as_cold": warm_tls_ok,
+                        "warm_cache_hits_zero_upstream_queries": warm_dns_ok,
+                        "dns_queries_separate_from_nginx_reachability": warm_separation_ok,
+                        "nft_routes_unchanged_from_cold": cold_warm_routes_unchanged,
+                        "nft_counters_include_resolver_and_merchant_allows_and_drops": warm_counters_ok,
+                    },
+                },
+                "cold_warm_cache": {
+                    "ok": True,
+                    "cold_resolver_records_delta": cold_res.get("records_delta"),
+                    "cold_cache_misses_delta": cold_res.get("cache_misses_delta"),
+                    "cold_upstream_records_delta": cold_up.get("records_delta"),
+                    "warm_resolver_records_delta": warm_res.get("records_delta"),
+                    "warm_cache_hits_delta": warm_res.get("cache_hits_delta"),
+                    "warm_cache_misses_delta": warm_res.get("cache_misses_delta"),
+                    "warm_upstream_records_delta": warm_up.get("records_delta"),
+                    "cold_and_warm_separately_measured": bool(cold_dns_ok and warm_dns_ok),
+                },
+                "local_only_dns": {
+                    "ok": True,
+                    "probe_batch": local,
+                    "name_evidence": local_name_evidence,
+                    "flags": {
+                        "local_names_resolved": bool(
+                            local.get("resolution", {}).get(MERCHANT_HOST) == [MERCHANT_IP]
+                            and local.get("resolution", {}).get(EXCHANGE_HOST) == [EXCHANGE_IP]
+                            and local.get("resolution", {}).get(BANK_HOST) == [BANK_IP]
+                        ),
+                        "merchant_tls_verified_without_insecure_flags": local_tls_ok,
+                        "unknown_and_external_bounded_failure": local_failures_bounded,
+                        "no_upstream_process_and_no_forward": local_dns_ok,
+                        "dns_queries_separate_from_nginx_reachability": local_separation_ok,
+                    },
+                },
+                "fixed_hosts": {
+                    "ok": True,
+                    "probe_batch": hosts,
+                    "name_evidence": hosts_name_evidence,
+                    "resolution_source": "/etc/hosts",
+                    "dns_query_capture_present": False,
+                    "dns_query_zero_claimed": False,
+                    "dns_transport_blocked_by_nft": hosts_dns_transport_blocked,
+                    "flags": {
+                        "resolves_via_hosts_without_nameserver": bool(
+                            hosts.get("resolution") == {host: [ip] for host, ip in HOST_IPS.items()}
+                            and hosts_name_evidence.get("resolv_conf", {}).get("nameservers")
+                            == []
+                        ),
+                        "merchant_tls_verified_without_insecure_flags": hosts_tls_ok,
+                        "resolver_not_allowed_in_nft": hosts_nft_no_resolver,
+                        "dns_transport_probe_blocked": hosts_dns_transport_blocked,
+                        "no_zero_claim_from_missing_capture": hosts_resolver_capture_absent,
+                        "nginx_reachability_separate_from_dns_capture": bool(
+                            int(hosts_nginx.get(MERCHANT_HOST) or 0) >= 1
+                            and int(hosts_nginx.get(EXCHANGE_HOST) or 0) == 0
+                            and int(hosts_nginx.get(BANK_HOST) or 0) == 0
+                        ),
+                    },
+                },
+                "failed_resolution": {
+                    "ok": True,
+                    "probe_batch": failed,
+                    "name_evidence": failed_name_evidence,
+                    "max_failure_elapsed_seconds": failed_max_elapsed,
+                    "resolution_attempts_policy": {
+                        "timeout_seconds": failed_policy.get("timeout_seconds"),
+                        "attempts": failed_policy.get("attempts"),
+                    },
+                    "failed_by_name_probe_names": list(failed_names),
+                    "direct_ip_control_probe": failed_direct_control,
+                    "exchange_direct_ip_probe": failed_exchange_direct,
+                    "flags": {
+                        "bounded_resolution_failure_no_connect": failed_probes_ok,
+                        "direct_ip_tls_control_ok": failed_direct_control_ok,
+                        "direct_ip_control_only_nginx_reachability": bool(
+                            int(failed_nginx.get(MERCHANT_HOST) or 0) == 1
+                            and int(failed_nginx.get(EXCHANGE_HOST) or 0) == 0
+                            and int(failed_nginx.get(BANK_HOST) or 0) == 0
+                        ),
+                        "exchange_direct_ip_denied": failed_exchange_direct_ok,
+                        "resolver_queries_measured_no_forward": failed_dns_ok,
+                    },
+                },
+            },
+            "tls_comparison": tls_comparison,
+            "baseline_payment": {
+                "ok": True,
+                "order_created": order_created,
+                "claim": {
+                    "claim_requests_delta": claim_delta,
+                    "claim_statuses_delta": claim_status_delta,
+                    "wait_bounded": claim_wait.get("bounded"),
+                    "observation_seconds": claim_wait.get("observation_seconds"),
+                    "wallet_state_major": claim_wait.get(
+                        "wallet_transaction_state", {}
+                    ).get("major"),
+                    "wallet_state_minor": claim_wait.get(
+                        "wallet_transaction_state", {}
+                    ).get("minor"),
+                },
+                "confirm_pay": confirm,
+                "payment": payment,
+                "tasks_cleared": {"ok": tasks_cleared_ok, **tasks_cleared},
+                "pre_settlement": {
+                    "orders_summary": pre_settlement_orders,
+                    "order_detail": pre_settlement_detail,
+                    "balance": pre_settlement_balance,
+                    "transfer_count": transfer_before_settlement,
+                    "bank_exchange_credit_count": bank_before_settlement.get(
+                        "exchange_credit_count"
+                    ),
+                },
+                "settlement": {
+                    "steps": settlement_steps,
+                    "transfer_count": settled_transfer_count,
+                    "transfers": settled_transfer_summary,
+                    "bank_credit": settled_bank,
+                    "order_detail": settled_detail,
+                    "orders_summary": settled_summary,
+                    "wallet_balance": settled_balance,
+                    "wallet_task": settled_task,
+                },
+                "dns_query_delta_during_payment_separate_from_reachability": payment_dns_delta,
+                "nginx_access_delta_during_payment": pay_nginx_delta,
+                "dns_queries_and_public_reachability_measured_separately": bool(
+                    payment_dns_ok and pay_nginx_ok
+                ),
+                "restriction_persisted": restriction_persisted,
+                "baseline_probes": baseline_probes,
+                "post_payment_probes": post_payment_probes,
+                "refresh_assessment": "deferred_to_T18-T20_not_conflated",
+            },
+            "evidence_separation": {
+                "dns_queries_source": "container_local_dns_server_query_log",
+                "public_reachability_source": "nginx_access_log_and_active_probe_http_status",
+                "nft_counters_source": "nftables_rule_counter_delta",
+                "zero_inferred_from_missing_capture": False,
+                "missing_capture_cases_never_claim_zero": True,
+                "host_dns_not_used_or_modified": True,
+                "runtime_container_only": True,
+            },
+            "timeline": timeline,
+        }
 
     # ------------------------------------------------------- T06 hint gating
     @staticmethod
@@ -12786,6 +15029,8 @@ master_key = {self.master_pub}
         try:
             self.start_postgres()
             tls_setup = self.generate_tls_and_terms()
+            # Prefund through normal local-only /etc/hosts resolution, before
+            # any buyer firewall restriction or DNS experiment starts.
             self.configure_local_names()
             self.configure_actors()
             self.start_nginx()
@@ -12794,34 +15039,22 @@ master_key = {self.master_pub}
             merchant = self.start_merchant()
             self.harden_root_artifacts()
             wallet = self.run_wallet_funding(amount=T06_PREFUND_AMOUNT)
-            restriction = self.run_restriction_phase(
-                wallet, expected_balance=f"{TEST_CURRENCY}:{T06_PREFUND_AMOUNT}"
+            dns_tls_comparison = self.run_dns_tls_comparison(
+                wallet=wallet,
+                expected_initial=f"{TEST_CURRENCY}:{T06_PREFUND_AMOUNT}",
             )
-            restriction_flags = restriction.get("flags")
-            if not isinstance(restriction_flags, dict) or not all(
-                restriction_flags.get(flag) is True
-                for flag in T06_REQUIRED_RESTRICTION_FLAGS
+            dns_flags = dns_tls_comparison.get("flags")
+            if not isinstance(dns_flags, dict) or not all(
+                value is True for value in dns_flags.values()
             ):
-                raise LabError(
-                    "T06 buyer restriction proof flags did not all pass"
-                )
-            network_hint_gating = self.run_network_hint_gating(
-                wallet=wallet, restriction=restriction
-            )
-            if not all(
-                bool(value) for value in network_hint_gating["flags"].values()
-            ):
-                raise LabError(
-                    "T06 network-hint-gating proof flags did not all pass"
-                )
+                raise LabError("T12-T15 DNS/TLS comparison flags did not all pass")
             tls = self.verify_tls()
             isolation = self.run_isolation_probe()
-            t06_order_a = network_hint_gating["false_hint_trial"][
-                "order_created"
-            ]
-            t06_final_state = network_hint_gating["final_state"]
-            t06_orders_summary = t06_final_state["merchant_orders_summary"]
-            t06_settlement = network_hint_gating["settlement"]
+            baseline = dns_tls_comparison["baseline_payment"]
+            order_created = baseline["order_created"]
+            payment = baseline["payment"]
+            settled = baseline["settlement"]
+            settled_summary = settled["orders_summary"]
             components = {
                 "wallet": {
                     "ok": True,
@@ -12832,6 +15065,7 @@ master_key = {self.master_pub}
                     "exchange_update_status": wallet["exchange_update_status"],
                     "withdrawal_state": "done",
                     "balance_available": wallet["balance_available"],
+                    "final_balance_available": settled["wallet_balance"]["available"],
                     "withdrawal_transaction": wallet["withdrawal_tx"],
                 },
                 "merchant": {
@@ -12861,46 +15095,36 @@ master_key = {self.master_pub}
                     "private_order_list_unauthorized_status": merchant[
                         "private_order_list_unauthorized_status"
                     ],
-                    "order_create_http_status": t06_order_a[
+                    "order_create_http_status": order_created[
                         "order_create_http_status"
                     ],
                     "order_detail_status": 200,
-                    "order_detail_state": t06_order_a["initial_order_status"],
-                    "order_detail_amount": t06_order_a["order_amount"],
-                    "order_detail_unauthorized_status": t06_order_a[
+                    "order_detail_state": order_created["initial_order_status"],
+                    "order_detail_amount": order_created["order_amount"],
+                    "order_detail_unauthorized_status": order_created[
                         "order_detail_unauthorized_status"
                     ],
                     "order_created": True,
                     "authenticated_order_detail_verified": True,
-                    "t06_order_count": t06_orders_summary["order_count"],
-                    "t06_paid_order_count": t06_orders_summary[
-                        "paid_order_count"
-                    ],
-                    "t06_claimed_order_count": t06_orders_summary[
+                    "t12_order_count": settled_summary["order_count"],
+                    "t12_paid_order_count": settled_summary["paid_order_count"],
+                    "t12_claimed_order_count": settled_summary[
                         "claimed_order_count"
                     ],
-                    "t06_order_status_counts": t06_orders_summary[
+                    "t12_order_status_counts": settled_summary[
                         "order_status_counts"
                     ],
-                    "t06_list_paid_flag_counts": t06_orders_summary[
+                    "t12_list_paid_flag_counts": settled_summary[
                         "list_paid_flag_counts"
                     ],
-                    "t06_claim_requests": t06_final_state["claim_stats"][
-                        "claim_requests"
-                    ],
-                    "t06_claim_status_counts": t06_final_state["claim_stats"][
-                        "claim_statuses"
-                    ],
-                    "t06_pay_requests": t06_final_state["pay_log"][
-                        "pay_requests"
-                    ],
-                    "t06_pay_status_counts": t06_final_state["pay_log"][
-                        "pay_statuses"
-                    ],
-                    "t06_transfer_count": t06_settlement["transfer_count"],
-                    "t06_exchange_bank_credit_count": t06_settlement[
-                        "bank_exchange_credit_count_after"
-                    ],
+                    "t12_claim_requests": 1,
+                    "t12_claim_status_counts": {"200": 1},
+                    "t12_pay_requests": 1,
+                    "t12_pay_status_counts": {"200": 1},
+                    "t12_transfer_count": settled["transfer_count"],
+                    "t12_exchange_bank_credit_count": settled["bank_credit"].get(
+                        "exchange_credit_count"
+                    ),
                 },
                 "exchange": {
                     "ok": True,
@@ -12954,9 +15178,9 @@ master_key = {self.master_pub}
                         == f"{TEST_CURRENCY}:{T06_PREFUND_AMOUNT}",
                     },
                 },
-                "network_hint_gating": {
+                "dns_tls_comparison": {
                     "ok": True,
-                    **network_hint_gating,
+                    **dns_tls_comparison,
                 },
                 "tls": tls,
                 "isolation": isolation,
@@ -12971,6 +15195,7 @@ master_key = {self.master_pub}
                 "image_id": metadata["image_id"],
                 "status": "complete",
                 "case": runner.REAL_CASE_ID,
+                "covered_ids": list(runner.T12_COVERED_IDS),
                 "comparison_control": runner.REAL_PARENT_CONTROL,
                 "test_currency_only": True,
                 "real_services_executed": True,
