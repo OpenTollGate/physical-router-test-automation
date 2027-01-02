@@ -9,8 +9,243 @@ from tollgate_test_lab.p03 import lab
 
 pytestmark = pytest.mark.isoc_real
 
+T06_TIMELINE_EVENTS = (
+    "prefund_four_before_buyer_restriction",
+    "hint_set_false_confirmed_by_wallet_api",
+    "false_hint_restricted_routes_active_probes_passed",
+    "false_hint_order_created",
+    "false_hint_prepare_pay_created_pending_transaction",
+    "false_hint_bounded_observation_no_claim_or_pay",
+    "hint_restored_true_same_pending_transaction_claimed",
+    "restored_true_proposal_no_auto_pay_observed",
+    "true_hint_restricted_routes_active_probes_passed",
+    "order_a_explicit_confirm_pay_paid_once_without_settlement",
+    "true_hint_fresh_control_order_auto_claimed",
+    "true_hint_control_no_auto_pay_before_explicit_confirm",
+    "true_hint_control_explicit_confirm_pay_paid_once_without_settlement",
+    "both_payment_tasks_cleared_and_balances_two",
+    "both_paid_orders_settled_once_single_transfer_and_bank_credit",
+    "refresh_observed_separately_from_payment",
+    "causal_gating_false_hint_blocks_true_hint_allows_not_android_evidence",
+)
 
-def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
+
+def _assert_probe_batch(batch: dict[str, object], baseline_text: str) -> None:
+    assert batch["ok"] is True
+    assert batch["buyer_probe_count"] == 13
+    assert len(batch["buyer_probes"]) == 13
+    assert batch["buyer_probes_all_expectations_met"] is True
+    assert batch["nft_rules_text_before"] == baseline_text
+    assert batch["nft_rules_text_after"] == baseline_text
+    assert batch["nft_rules_text_unchanged"] is True
+    assert batch["nft_rule_keys"] == ["buyer_allow_merchant_tls", "buyer_drop_all"]
+    by_name = {probe["name"]: probe for probe in batch["buyer_probes"]}
+    assert set(by_name) == set(runner.REAL_REQUIRED_BUYER_DENIED_PROBES) | {
+        "merchant_https_ipv4"
+    }
+    merchant = by_name["merchant_https_ipv4"]
+    assert merchant["status"] == "allowed"
+    assert merchant["expected"] == "allowed"
+    assert merchant["address"] == "127.0.0.13"
+    assert "127.0.0.13" in merchant["resolved_addresses"]
+    assert merchant["tls_verified"] is True
+    assert merchant["tls_verified_without_insecure_flags"] is True
+    assert merchant["http_status"] == 200
+    assert merchant["response_json_currency"] == "TESTKUDOS"
+    assert merchant["exchange_config_reached"] is False
+    assert batch["merchant_https_probe"] == merchant
+    for name in runner.REAL_REQUIRED_BUYER_DENIED_PROBES:
+        probe = by_name[name]
+        assert probe["expected"] == "denied"
+        assert probe["status"] in {"blocked", "failed", "refused"}
+        assert probe["http_status"] != 200
+        assert probe["exchange_config_reached"] is False
+        assert probe.get("tls_verified") is not True
+        assert isinstance(probe["result_class"], str) and probe["result_class"]
+        if probe["status"] == "blocked":
+            assert probe["result_class"] in {"timeout", "network_denied"}
+    assert batch["merchant_tls_verified_without_insecure_flags"] is True
+    assert batch["merchant_nginx_config_increased"] is True
+    assert batch["exchange_nginx_config_unchanged"] is True
+    assert batch["bank_nginx_config_unchanged"] is True
+    nginx = batch["nginx_config_counts"]
+    assert (
+        nginx["after"]["merchant.taler.test"] > nginx["before"]["merchant.taler.test"]
+    )
+    assert (
+        nginx["after"]["exchange.taler.test"]
+        == nginx["before"]["exchange.taler.test"]
+    )
+    assert (
+        nginx["after"]["bank.taler.test"] == nginx["before"]["bank.taler.test"]
+    )
+    deltas = batch["nft_rule_counter_delta"]
+    assert deltas["buyer_allow_merchant_tls"]["packets_delta"] >= 1
+    assert deltas["buyer_drop_all"]["packets_delta"] >= 1
+    assert batch["counter_delta"]["allow_packets_delta"] >= 1
+    assert batch["counter_delta"]["drop_packets_delta"] >= 1
+
+
+def _assert_no_autopay(
+    entry: dict[str, object],
+    *,
+    expected_balance: str,
+    expected_orders_summary: dict[str, object],
+    expected_claim_requests: int,
+) -> None:
+    assert entry["bounded"] is True
+    assert entry["wait_seconds"] == runner.T06_NO_AUTOPAY_OBSERVATION_SECONDS
+    assert entry["deadline_hit"] is False
+    assert entry["payment_initiated"] is False
+    assert entry["claim_requests_delta"] == 0
+    assert all(delta == 0 for delta in entry["claim_statuses_delta"].values())
+    assert entry["pay_log_delta"]["pay_requests_delta"] == 0
+    assert entry["pay_log_delta"]["status_200_delta"] == 0
+    assert entry["pay_log_delta"]["status_504_delta"] == 0
+    assert entry["wallet_balance"]["available"] == expected_balance
+    assert entry["wallet_balance"]["pending_outgoing"] == "TESTKUDOS:0"
+    assert entry["wallet_transaction_state"]["major"] == "dialog"
+    assert entry["wallet_transaction_state"]["minor"] == "proposed"
+    assert entry["wallet_transaction_state"]["has_order_info"] is True
+    assert entry["wallet_transaction_state"]["has_contract_terms"] is False
+    assert entry["wallet_task"]["last_error"]["present"] is False
+    assert entry["merchant_order"]["order_status"] == "claimed"
+    assert entry["merchant_order"]["deposit_total"] == "TESTKUDOS:0"
+    assert entry["merchant_order"]["last_payment_present"] is False
+    assert entry["merchant_order"]["wired"] is False
+    assert entry["merchant_orders_summary"] == expected_orders_summary
+    db = entry["wallet_db"]
+    assert db["status_name"] == "DialogProposed"
+    assert db["purchase_status"] == 0x01010000
+    assert db["download_present"] is True
+    assert db["merchant_pay_sig_present"] is False
+    assert db["timestamp_successful_pay_present"] is False
+    assert db["retry_last_error"]["present"] is False
+    assert db["abort_reason_present"] is False
+    assert db["fail_reason_present"] is False
+    assert entry["claim_stats_after"]["claim_requests"] == expected_claim_requests
+
+
+def _assert_capture_payment(
+    payment: dict[str, object],
+    *,
+    expected_balance: str,
+    expected_pay_200: int,
+    expected_claim_requests: int,
+) -> None:
+    assert payment["ok"] is True
+    assert payment["claim_initiated"] is False
+    assert payment["payment_initiated"] is True
+    confirm = payment["confirm_pay"]
+    assert confirm["bounded"] is True
+    assert confirm["deadline_hit"] is False
+    assert confirm["termination"] == {}
+    assert confirm["cli_exit_code"] == 0
+    assert confirm["cli_exit_observed"] is True
+    assert confirm["response_present"] is True
+    assert confirm["response_type"] == "response"
+    assert confirm["result_type"] == "done"
+    assert confirm["last_error_code"] is None
+    assert confirm["last_error_http"] is None
+    assert confirm["merchant_error_code"] is None
+    assert confirm["has_request_url"] is False
+    assert confirm["max_wait_seconds"] == runner.T06_CONFIRM_PAY_MAX_WAIT_SECONDS
+    completion = payment["completion"]
+    assert completion["bounded"] is True
+    assert completion["deadline_hit"] is False
+    assert completion["completed_within_bound"] is True
+    assert completion["wallet_transaction_final"]["type"] == "payment"
+    assert completion["wallet_transaction_final"]["major"] == "done"
+    assert completion["wallet_transaction_final"]["minor"] is None
+    assert completion["wallet_transaction_final"]["has_order_info"] is True
+    final_detail = completion["merchant_private_final"]
+    assert final_detail["order_status"] == "paid"
+    assert final_detail["deposit_total"] == "TESTKUDOS:0"
+    assert final_detail["last_payment_present"] is True
+    assert final_detail["wired"] is False
+    assert final_detail["refunded"] is False
+    assert final_detail["order_detail_unauthorized_status"] in (401, 403)
+    receipt = payment["payment_evidence"]
+    assert receipt["receipt_verified"] is True
+    paid = receipt["merchant_private_paid"]
+    assert paid["order_status"] == "paid"
+    assert paid["deposit_total"] == "TESTKUDOS:0"
+    assert paid["last_payment_present"] is True
+    assert paid["wired"] is False
+    assert paid["refunded"] is False
+    assert paid["contract_terms_amount"] == "TESTKUDOS:1"
+    assert paid["contract_terms_product_count"] == 1
+    assert paid["contract_terms_products_match"] is True
+    assert paid["order_id_matches"] is True
+    product = paid["product_evidence"]
+    assert product["product_id"] == "isoc-100mb"
+    assert product["quantity"] == 100
+    assert product["unit"] == "MB"
+    assert product["price"] == "TESTKUDOS:1"
+    assert product["entitlement_bytes"] == 100_000_000
+    assert "100000000" in product["description"]
+    assert "100 MB" in product["description"]
+    wallet_payment = receipt["wallet_payment"]
+    assert wallet_payment["tx_type"] == "payment"
+    assert wallet_payment["tx_state_major"] == "done"
+    assert wallet_payment["tx_state_minor"] is None
+    assert wallet_payment["amount_raw"] == "TESTKUDOS:1"
+    for key in (
+        "merchant_base_url_matches",
+        "order_id_match",
+        "summary_match",
+        "contract_terms_match",
+        "contract_hash_present",
+        "merchant_pay_attestation_stored",
+        "purchase_status_done",
+        "timestamp_successful_pay_present",
+        "download_hash_matches_transaction",
+        "contract_terms_row_matches_merchant",
+        "stored_merchant_base_url_matches",
+    ):
+        assert wallet_payment[key] is True, key
+    assert wallet_payment["completed_payment_tx_count"] == 1
+    state = payment["wallet_transaction_state"]
+    assert state["type"] == "payment"
+    assert state["major"] == "done"
+    assert state["minor"] is None
+    assert state["has_order_info"] is True
+    db = payment["wallet_db"]
+    assert db["purchase_status"] == 0x05000000
+    assert db["status_name"] == "Done"
+    assert db["status_done"] is True
+    assert db["merchant_pay_sig_present"] is True
+    assert db["timestamp_successful_pay_present"] is True
+    assert db["download_present"] is True
+    assert db["retry_row_present"] is False
+    assert payment["merchant_order"]["order_status"] == "paid"
+    assert payment["merchant_order"]["deposit_total"] == "TESTKUDOS:0"
+    assert payment["merchant_order"]["wired"] is False
+    assert payment["wallet_balance"]["available"] == expected_balance
+    assert payment["wallet_balance"]["pending_outgoing"] == "TESTKUDOS:0"
+    assert payment["claim_requests_delta"] == 0
+    assert all(delta == 0 for delta in payment["claim_statuses_delta"].values())
+    assert payment["claim_stats_after"]["claim_requests"] == expected_claim_requests
+    delta = payment["pay_log_delta"]
+    assert delta["pay_requests_delta"] == 1
+    assert delta["status_200_delta"] == 1
+    assert delta["status_504_delta"] == 0
+    assert delta["phase14_delta"] == 1
+    assert payment["pay_log_after"]["pay_requests"] == expected_pay_200
+    assert payment["pay_log_after"]["pay_statuses"] == {"200": expected_pay_200}
+
+
+def _assert_settled_detail(detail: dict[str, object]) -> None:
+    assert detail["order_status"] == "paid"
+    assert detail["deposit_total"] == "TESTKUDOS:1"
+    assert detail["deposit_total_raw"] == "TESTKUDOS:1"
+    assert detail["last_payment_present"] is True
+    assert detail["wired"] is True
+    assert detail["refunded"] is False
+    assert detail["order_detail_unauthorized_status"] in (401, 403)
+
+
+def test_real_pinned_taler_lab_stack_network_hint_gating_and_cleanup():
     stack = lab.TalerLab(probe_targets=[])
     try:
         report = stack.run_acceptance()
@@ -18,494 +253,319 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
         if stack.failure_text:
             print(stack.failure_text)
         raise
-    assert report["schema_version"] == runner.REAL_VERIFICATION_SCHEMA_VERSION
+    assert report["schema_version"] == runner.REAL_VERIFICATION_SCHEMA_VERSION == 7
     assert report["kind"] == runner.REAL_VERIFICATION_KIND
     assert report["status"] == "complete"
     assert report["test_currency_only"] is True
     assert report["real_services_executed"] is True
     assert report["real_checkout"] is True
-    assert report["case"] == "T05"
-    assert report["comparison_control"] == "T04"
+    assert report["case"] == runner.REAL_CASE_ID == "T06"
+    assert report["comparison_control"] == runner.REAL_PARENT_CONTROL == "T05"
+    assert report["not_android_evidence"] is True
+    assert report["evidence_scope"] == runner.T06_EVIDENCE_SCOPE
+    assert report["evidence_scope"] == "local_disposable_taler_stack_not_android"
+    assert report["android_stack_used"] is False
     components = report["components"]
     for name in runner.REAL_REQUIRED_COMPONENTS:
         assert components[name]["ok"] is True, name
-    assert components["funding"]["currency"] == "TESTKUDOS"
-    assert components["wallet"]["balance_available"] == "TESTKUDOS:3"
-    assert "purchase" not in components
-    assert "restriction" not in components
-    assert "merchant_unreachable" not in components
-    denied = components["merchant_exchange_denied"]
-    for flag in runner.REAL_REQUIRED_T04_FLAGS:
-        assert denied["flags"][flag] is True, flag
-    assert denied["comparison_to_t03"]["control_case"] == "T03"
-    assert denied["flags_by_section"]["scenario_1"]
-    assert denied["flags_by_section"]["scenario_2"]
-    assert denied["flags_by_section"]["common"]
-
-    actor_evidence = denied["actor_evidence"]
-    role = actor_evidence["seller_database_role"]
-    assert role["role_name"] == "seller"
-    assert role["role_superuser"] is False
-    assert role["role_createdb"] is False
-    assert role["role_createrole"] is False
-    assert role["role_can_login"] is True
-    assert role["merchant_database_owner"] == "seller"
-    assert role["least_privilege"] is True
-    assert actor_evidence["merchant_tree"]["tree_owned_by_seller"] is True
-    assert actor_evidence["merchant_httpd_process_identity"]["effective_uid"] == 2002
-    assert actor_evidence["merchant_keyupdate_process_identity"]["effective_uid"] == 2002
-    assert actor_evidence["wallet_process_identity"]["effective_uid"] == 2001
-    assert denied["actor_identities"]["seller_identity_status"]["effective_uid"] == 2002
-    assert denied["actor_identities"]["buyer_identity_status"]["effective_uid"] == 2001
-
-    pre = denied["pre_denial"]
-    assert all(probe["status"] == "allowed" for probe in pre["seller_probes"])
-    assert all(probe["status"] == "allowed" for probe in pre["buyer_probes"])
-    assert all(
-        probe["tls_verified_without_insecure_flags"] is True
-        for probe in (*pre["seller_probes"], *pre["buyer_probes"])
-    )
-
-    balance = denied["wallet_balance"]
-    assert balance["before"]["available"] == "TESTKUDOS:3"
-    assert balance["after_scenario_1_attempt"]["available"] == "TESTKUDOS:2"
-    assert balance["after_scenario_1_attempt"]["pending_outgoing"] == "TESTKUDOS:1"
-    assert balance["after_scenario_2_attempt"]["available"] == "TESTKUDOS:1"
-    assert balance["after_scenario_2_attempt"]["pending_outgoing"] == "TESTKUDOS:2"
-    for label in (
-        "before",
-        "before_scenario_1_attempt",
-        "after_scenario_1_attempt",
-        "before_scenario_2_attempt",
-        "after_scenario_2_attempt",
-        "final",
+    for legacy in (
+        "purchase",
+        "restriction",
+        "merchant_unreachable",
+        "merchant_exchange_denied",
+        "merchant_exchange_restored",
     ):
-        snap = balance[label]
-        assert snap["pending_incoming"] == "TESTKUDOS:0"
-        assert snap["scope_currency"] == "TESTKUDOS"
-    assert balance["final"]["available"] == "TESTKUDOS:1"
-    assert balance["final"]["pending_outgoing"] == "TESTKUDOS:2"
+        assert legacy not in components
+    for name in runner.REAL_REQUIRED_VERSIONS:
+        assert report["versions"].get(name)
+    assert isinstance(report["run_id"], str) and report["run_id"]
+    assert "@sha256:" in report["image_ref"]
+    assert report["container_hostname"] == report["container_hostname"][:12]
 
-    scenario_1 = denied["scenario_1"]
-    scenario_2 = denied["scenario_2"]
-    for label, scenario in (("scenario_1", scenario_1), ("scenario_2", scenario_2)):
-        order = scenario["order"]
-        assert order["order_amount"] == "TESTKUDOS:1"
-        assert order["entitlement_bytes"] == 100_000_000
-        assert order["order_create_http_status"] in (200, 201)
-        assert order["initial_order_status"] in ("unpaid", "claimed")
-        assert order["order_detail_unauthorized_status"] in (401, 403)
-        final = order["final"]
-        assert final["order_status"] == "claimed"
-        assert final["completed_payment_absent"] is True
-        assert final["deposit_total"] == "TESTKUDOS:0"
-        assert final["last_payment_present"] is False
-        assert final["wired"] is False
-        assert final["refunded"] is False
-        assert final["order_detail_unauthorized_status"] in (401, 403)
-        prepare = scenario["wallet_prepare"]
-        assert prepare["transaction_id"].startswith("txn:payment:")
-        assert prepare["cli_exit_code"] == 0
-        assert (
-            scenario["claim_nginx_stats"]["after"]["claim_requests"]
-            > scenario["claim_nginx_stats"]["before"]["claim_requests"]
-        )
-        after_prepare = scenario["merchant_private_after_prepare"]
-        assert after_prepare["order_status"] == "claimed"
-        assert after_prepare["completed_payment_absent"] is True
-        obs = scenario["wallet_observation"]
-        assert obs["bounded"] is True
-        assert obs["max_wait_seconds"] <= runner.T04_WALLET_MAX_OBSERVATION_SECONDS
-        task = obs["task_snapshot"]
-        assert task["task_present"] is True
-        assert task["matching_task_count"] == 1
-        error = task["last_error"]
-        assert error["present"] is True
-        assert error["code"] == runner.T04_ACCEPTED_WALLET_ERROR_CODE
-        assert error["http_status"] == 504
-        assert error["merchant_error_code"] == runner.T04_ACCEPTED_MERCHANT_ERROR_CODE
-        assert error["request_method"] == "POST"
-        assert error["has_request_url"] is True
-        assert "requestUrl" not in task
-        assert obs["transaction_state"]["major"] == "pending"
-        assert obs["transaction_state"]["minor"] == "submit-payment"
-        while_pending = obs["merchant_private_while_pending"]
-        assert while_pending["order_status"] == "claimed"
-        assert while_pending["completed_payment_absent"] is True
-        assert while_pending["deposit_total"] == "TESTKUDOS:0"
-        assert while_pending["last_payment_present"] is False
-        db = obs["wallet_db_pending"]
-        assert db["status_pending_paying"] is True
-        assert db["status_name"] == "PendingPaying"
-        assert db["purchase_status"] == 0x01000001
-        assert db["merchant_pay_sig_present"] is False
-        assert db["timestamp_successful_pay_present"] is False
-        assert db["download_present"] is True
-        assert db["retry_row_present"] is True
-        assert db["retry_last_error"]["code"] == 7005
-        pay_delta = obs["merchant_pay_log"]["delta"]
-        assert pay_delta["status_504_delta"] >= 1
-        assert pay_delta["status_200_delta"] == 0
-        assert pay_delta["phase14_delta"] >= 1
-        confirm = obs["confirm_pay"]
-        if confirm["response_present"] is True:
-            assert confirm["result_type"] == "pending"
-            assert confirm["last_error_code"] == 7005
-            assert confirm["last_error_http"] == 504
-            assert confirm["merchant_error_code"] == 2011
-            assert confirm["request_method"] == "POST"
-            assert confirm["has_request_url"] is True
-        else:
-            assert confirm["cli_terminated_after_bound"] is True
-            assert confirm["cli_exit_observed"] is False
-        assert obs["label"] == {"scenario_1": "t04-s1", "scenario_2": "t04-s2"}[label]
+    funding = components["funding"]
+    assert funding["currency"] == "TESTKUDOS"
+    assert funding["balance_available"] == "TESTKUDOS:4"
+    assert funding["withdraw_exit_code"] == 0
+    for flag in runner.REAL_REQUIRED_FUNDING_FLAGS:
+        assert funding["flags"][flag] is True, flag
+    wallet_component = components["wallet"]
+    assert wallet_component["withdrawal_state"] == "done"
+    assert wallet_component["balance_available"] == "TESTKUDOS:4"
+    for key in ("chain_verified", "hostname_verified", "sni_verified"):
+        assert components["tls"]["flags"][key] is True, key
+    for key in (
+        "untrusted_rejected",
+        "wrong_hostname_rejected",
+        "verified_without_insecure_flags",
+    ):
+        assert components["tls"]["flags"][key] is True, key
+    assert components["tls"]["distinct_sni_leaf_certificates"] is True
+    assert components["isolation"]["flags"]["probes_while_services_running"] is True
 
-    assert "skuid 2002" in scenario_1["restriction_nft_rules"]
-    assert "skuid 2001" not in scenario_1["restriction_nft_rules"]
-    assert all(
-        probe["status"] == "blocked"
-        for probe in scenario_1["seller_denied_probes"]
+    merchant_component = components["merchant"]
+    assert merchant_component["order_create_http_status"] in (200, 201)
+    assert merchant_component["order_detail_status"] == 200
+    assert merchant_component["order_detail_state"] == "unpaid"
+    assert merchant_component["order_detail_amount"] == "TESTKUDOS:1"
+    assert merchant_component["order_detail_unauthorized_status"] in (401, 403)
+    assert merchant_component["order_created"] is True
+    assert merchant_component["authenticated_order_detail_verified"] is True
+    assert merchant_component["t06_order_count"] == 2
+    assert merchant_component["t06_paid_order_count"] == 2
+    assert merchant_component["t06_claimed_order_count"] == 0
+    assert merchant_component["t06_order_status_counts"] == {"paid": 2}
+    assert merchant_component["t06_list_paid_flag_counts"] == {"true": 2}
+    assert merchant_component["t06_claim_requests"] == 2
+    assert merchant_component["t06_claim_status_counts"] == {"200": 2}
+    assert merchant_component["t06_pay_requests"] == 2
+    assert merchant_component["t06_pay_status_counts"] == {"200": 2}
+    assert merchant_component["t06_transfer_count"] == 1
+    assert merchant_component["t06_exchange_bank_credit_count"] == 1
+
+    ng = components["network_hint_gating"]
+    assert ng["ok"] is True
+    assert ng["not_android_evidence"] is True
+    assert ng["evidence_scope"] == runner.T06_EVIDENCE_SCOPE
+    assert ng["android_stack_used"] is False
+    for flag in runner.REAL_REQUIRED_T06_FLAGS:
+        assert ng["flags"][flag] is True, flag
+    assert ng["prefund"]["expected_balance"] == "TESTKUDOS:4"
+    assert ng["prefund"]["balance"]["available"] == "TESTKUDOS:4"
+    assert ng["prefund"]["withdrawal_exit_code"] == 0
+    assert ng["prefund"]["withdrawal_tx_count"] == 1
+
+    routes = ng["restricted_routes"]
+    baseline_text = routes["nft_rules_text"]
+    assert routes["buyer_uid"] == 2001
+    assert routes["seller_uid"] == 2002
+    assert routes["nft_table_present"] is True
+    assert routes["nft_rule_keys"] == ["buyer_allow_merchant_tls", "buyer_drop_all"]
+    assert "skuid 2001" in baseline_text
+    assert "ip daddr 127.0.0.13" in baseline_text
+    assert "accept" in baseline_text and "drop" in baseline_text
+    assert "skuid 2002" not in baseline_text
+    for flag in lab.T06_REQUIRED_RESTRICTION_FLAGS:
+        assert routes["restriction_phase_flags_required"][flag] is True, flag
+    assert routes["restriction_ok"] is True
+    assert routes["identical_routes_both_hint_states"] is True
+
+    false_trial = ng["false_hint_trial"]
+    assert false_trial["ok"] is True
+    assert false_trial["hint"] is False
+    assert false_trial["claim_initiated"] is False
+    assert false_trial["payment_initiated"] is False
+    hint_false = false_trial["hint_api_call"]
+    assert hint_false["requested_is_network_available"] is False
+    assert hint_false["cli_exit_code"] == 0
+    assert hint_false["response_type"] == "response"
+    assert hint_false["operation"] == "hintNetworkAvailability"
+    assert hint_false["result"] == {}
+    order_a = false_trial["order_created"]
+    assert order_a["order_create_http_status"] in (200, 201)
+    assert order_a["initial_order_status"] == "unpaid"
+    assert order_a["order_detail_unauthorized_status"] in (401, 403)
+    assert order_a["order_amount"] == "TESTKUDOS:1"
+    assert order_a["entitlement_bytes"] == 100_000_000
+    assert order_a["product"]["price"] == "TESTKUDOS:1"
+    assert false_trial["prepare"]["cli_exit_code"] == 0
+    assert false_trial["prepare"]["transaction_present"] is True
+    _assert_probe_batch(false_trial["restricted_probes"], baseline_text)
+
+    false_obs = false_trial["observation"]
+    assert false_obs["ok"] is True
+    assert false_obs["bounded"] is True
+    assert false_obs["max_wait_seconds"] == runner.T06_FALSE_HINT_OBSERVATION_SECONDS
+    assert false_obs["deadline_hit"] is False
+    assert false_obs["sample_count"] >= 2
+    assert false_obs["observation_seconds"] >= runner.T06_FALSE_HINT_OBSERVATION_SECONDS
+    assert false_obs["claim_initiated"] is False
+    assert false_obs["payment_initiated"] is False
+    state = false_obs["wallet_transaction_state"]
+    assert state["type"] == "payment"
+    assert state["major"] == "pending"
+    assert state["minor"] == "claim-proposal"
+    assert state["has_order_info"] is False
+    assert state["has_contract_terms"] is False
+    task = false_obs["wallet_task"]
+    assert task["task_present"] is True
+    assert task["matching_task_count"] == 1
+    assert task["retry_counter"] == 0
+    assert task["last_error"]["present"] is False
+    db = false_obs["wallet_db"]
+    assert db["status_name"] == "PendingDownloadingProposal"
+    assert db["purchase_status"] == 0x01000000
+    assert db["status_pending_downloading_proposal"] is True
+    assert db["status_pending_paying"] is False
+    assert db["status_done"] is False
+    assert db["download_present"] is False
+    assert db["retry_row_present"] is True
+    assert db["retry_counter"] == 0
+    assert db["retry_last_error"]["present"] is False
+    assert db["merchant_pay_sig_present"] is False
+    assert db["timestamp_successful_pay_present"] is False
+    assert db["abort_reason_present"] is False
+    assert db["fail_reason_present"] is False
+    assert false_obs["wallet_balance_before"]["available"] == "TESTKUDOS:4"
+    assert false_obs["wallet_balance_after"] == false_obs["wallet_balance_before"]
+    assert false_obs["merchant_order"]["order_status"] == "unpaid"
+    assert false_obs["merchant_order"]["completed_payment_absent"] is True
+    assert false_obs["merchant_order"]["deposit_total"] == "TESTKUDOS:0"
+    assert false_obs["merchant_order"]["last_payment_present"] is False
+    assert false_obs["merchant_orders_summary"]["order_count"] == 1
+    assert false_obs["merchant_orders_summary"]["order_status_counts"] == {"unpaid": 1}
+    assert false_obs["claim_requests_delta"] == 0
+    assert all(delta == 0 for delta in false_obs["claim_statuses_delta"].values())
+    assert false_obs["pay_log_delta"]["pay_requests_delta"] == 0
+    assert false_obs["pay_log_delta"]["status_200_delta"] == 0
+    assert false_obs["pay_log_delta"]["status_504_delta"] == 0
+
+    restore = ng["same_pending_restore"]
+    assert restore["ok"] is True
+    assert restore["hint"] is True
+    assert restore["same_transaction_used"] is True
+    assert restore["same_order_used"] is True
+    assert restore["claim_initiated"] is True
+    assert restore["payment_initiated_before_confirm"] is False
+    hint_true = restore["hint_api_call"]
+    assert hint_true["requested_is_network_available"] is True
+    assert hint_true["cli_exit_code"] == 0
+    assert hint_true["response_type"] == "response"
+    assert hint_true["operation"] == "hintNetworkAvailability"
+    assert hint_true["result"] == {}
+    wait = restore["wait_for_claim"]
+    assert wait["bounded"] is True
+    assert wait["max_wait_seconds"] == runner.T06_RESTORE_CLAIM_MAX_WAIT_SECONDS
+    assert wait["deadline_hit"] is False
+    assert wait["completed_within_bound"] is True
+    assert wait["wallet_transaction_state"]["major"] == "dialog"
+    assert wait["wallet_transaction_state"]["minor"] == "proposed"
+    assert wait["wallet_transaction_state"]["has_order_info"] is True
+    assert wait["wallet_transaction_state"]["has_contract_terms"] is False
+    assert wait["merchant_order"]["order_status"] == "claimed"
+    assert wait["merchant_order"]["deposit_total"] == "TESTKUDOS:0"
+    assert restore["claim_stats_before"]["claim_requests"] == 0
+    assert restore["claim_stats_after"]["claim_requests"] == 1
+    assert restore["claim_requests_delta"] == 1
+    assert restore["claim_statuses_delta"].get("200") == 1
+    _assert_no_autopay(
+        restore["no_auto_pay"],
+        expected_balance="TESTKUDOS:4",
+        expected_orders_summary={
+            "order_count": 1,
+            "order_status_counts": {"claimed": 1},
+            "paid_order_count": 0,
+            "claimed_order_count": 1,
+            "list_paid_flag_counts": {"false": 1},
+        },
+        expected_claim_requests=1,
     )
-    assert all(
-        probe["status"] == "allowed" for probe in scenario_1["buyer_online_probes"]
+
+    _assert_probe_batch(ng["true_hint_probes"], baseline_text)
+
+    payment_a = ng["order_a_payment"]
+    _assert_capture_payment(
+        payment_a,
+        expected_balance="TESTKUDOS:3",
+        expected_pay_200=1,
+        expected_claim_requests=1,
     )
-    assert all(
-        probe["tls_verified_without_insecure_flags"] is True
-        for probe in scenario_1["buyer_online_probes"]
+    assert payment_a["claim_stats_before"]["claim_requests"] == 1
+    assert payment_a["pay_log_before"]["pay_statuses"] == {}
+    assert payment_a["claim_stats_before"]["claim_statuses"] == {"200": 1}
+    assert payment_a["claim_stats_after"]["claim_statuses"] == {"200": 1}
+    assert payment_a["pay_log_before"]["pay_requests"] == 0
+    assert payment_a["pay_log_after"]["pay_requests"] == 1
+
+    control = ng["true_hint_control"]
+    assert control["ok"] is True
+    assert control["order_created"]["initial_order_status"] == "unpaid"
+    assert control["order_created"]["order_amount"] == "TESTKUDOS:1"
+    assert control["order_created"]["product"]["price"] == "TESTKUDOS:1"
+    assert control["prepare"]["cli_exit_code"] == 0
+    assert control["prepare"]["transaction_present"] is True
+    control_wait = control["wait_for_claim"]
+    assert control_wait["bounded"] is True
+    assert control_wait["max_wait_seconds"] == runner.T06_TRUE_CLAIM_MAX_WAIT_SECONDS
+    assert control_wait["deadline_hit"] is False
+    assert control_wait["completed_within_bound"] is True
+    assert control_wait["wallet_transaction_state"]["major"] == "dialog"
+    assert control_wait["wallet_transaction_state"]["minor"] == "proposed"
+    assert control_wait["wallet_transaction_state"]["has_order_info"] is True
+    assert control_wait["wallet_transaction_state"]["has_contract_terms"] is False
+    assert control["claim_requests_delta"] == 1
+    assert control["claim_statuses_delta"].get("200") == 1
+    assert control["claim_stats_after"]["claim_requests"] == 2
+    _assert_no_autopay(
+        control["no_auto_pay"],
+        expected_balance="TESTKUDOS:3",
+        expected_orders_summary={
+            "order_count": 2,
+            "order_status_counts": {"claimed": 1, "paid": 1},
+            "paid_order_count": 1,
+            "claimed_order_count": 1,
+            "list_paid_flag_counts": {"true": 1, "false": 1},
+        },
+        expected_claim_requests=2,
     )
-    assert (
-        scenario_1["seller_denied_probe_nginx_config_counts"]["before"]
-        == scenario_1["seller_denied_probe_nginx_config_counts"]["after"]
+    _assert_capture_payment(
+        control["payment"],
+        expected_balance="TESTKUDOS:2",
+        expected_pay_200=2,
+        expected_claim_requests=2,
     )
-    assert "skuid 2002" in scenario_2["restriction_nft_rules"]
-    assert "skuid 2001" in scenario_2["restriction_nft_rules"]
-    assert "accept" in scenario_2["restriction_nft_rules"]
-    buyer_by_name = {
-        probe["name"]: probe for probe in scenario_2["buyer_denied_probes"]
+
+    pre = ng["pre_settlement"]
+    assert pre["ok"] is True
+    assert pre["merchant_orders_summary"] == {
+        "order_count": 2,
+        "order_status_counts": {"paid": 2},
+        "paid_order_count": 2,
+        "claimed_order_count": 0,
+        "list_paid_flag_counts": {"true": 2},
     }
-    assert buyer_by_name["merchant_https_ipv4"]["status"] == "allowed"
-    assert buyer_by_name["merchant_https_ipv4"]["address"] == "127.0.0.13"
-    assert (
-        buyer_by_name["merchant_https_ipv4"]["tls_verified_without_insecure_flags"]
-        is True
-    )
-    for name in runner.REAL_REQUIRED_BUYER_DENIED_PROBES:
-        probe = buyer_by_name[name]
-        if name == "proxy_via_merchant_exchange":
-            assert probe["status"] in {"blocked", "failed", "refused"}
-            assert probe["http_status"] != 200
-            assert probe["exchange_config_reached"] is False
-        else:
-            assert probe["status"] == "blocked"
-            assert probe.get("exchange_config_reached") is not True
-    assert all(
-        probe["status"] == "blocked" for probe in scenario_2["seller_denied_probes"]
-    )
-    assert (
-        scenario_2["seller_denied_probe_nginx_config_counts"]["before"]
-        == scenario_2["seller_denied_probe_nginx_config_counts"]["after"]
-    )
-
-    tx = denied["wallet_transactions"]
-    assert tx["withdrawal_done_count"] == 1
-    assert tx["payment_transaction_count"] == 2
-    assert tx["pending_payment_count"] == 2
-    assert tx["done_payment_count"] == 0
-    assert tx["aborted_payment_count"] == 0
-    assert tx["aborted_refused_payment_count"] == 0
-    for label in ("scenario_1", "scenario_2"):
-        entry = tx["orders"][label]
-        assert entry["present"] is True
-        assert entry["transaction_count"] == 1
-        assert entry["major"] == "pending"
-        assert entry["minor"] == "submit-payment"
-
-    db_final = denied["wallet_db_final"]
-    assert db_final["purchase_total_rows"] == 2
-    assert db_final["purchase_status_counts"] == {"PendingPaying": 2}
-    assert db_final["done_purchase_count"] == 0
-    for label in ("scenario_1", "scenario_2"):
-        db_order = db_final["orders"][label]
-        assert db_order["purchase_status"] == 0x01000001
-        assert db_order["status_name"] == "PendingPaying"
-        assert db_order["merchant_pay_sig_present"] is False
-        assert db_order["timestamp_successful_pay_present"] is False
-        assert db_order["download_present"] is True
-        assert db_order["retry_row_present"] is True
-
-    final_state = denied["final_pending_state"]
-    for label in ("scenario_1", "scenario_2"):
-        task = final_state["wallet_tasks"][label]
-        assert task["task_present"] is True
-        assert task["last_error"]["code"] == 7005
-        state = final_state["wallet_transaction_states"][label]
-        assert state["major"] == "pending"
-        assert state["minor"] == "submit-payment"
-    assert "skuid 2002" in final_state["nft_rules"]
-    assert "skuid 2001" in final_state["nft_rules"]
-    assert final_state["nft_rules"].count("drop") >= 4
-    assert final_state["restriction_table_present_for_t05"] is True
-
-    no_payment = denied["merchant_private_no_payment"]
-    assert no_payment["orders_summary"]["order_count"] == 2
-    assert no_payment["orders_summary"]["paid_order_count"] == 0
-    assert no_payment["orders_summary"]["claimed_order_count"] == 2
-    assert no_payment["orders_summary"]["order_status_counts"] == {"claimed": 2}
-    assert no_payment["orders_summary"]["list_paid_flag_counts"] == {"false": 2}
-    for label in ("scenario_1", "scenario_2"):
-        detail = no_payment["order_details"][label]
-        assert detail["order_status"] == "claimed"
-        assert detail["completed_payment_absent"] is True
-        assert detail["deposit_total"] == "TESTKUDOS:0"
-        assert detail["last_payment_present"] is False
-        assert detail["wired"] is False
-        assert detail["refunded"] is False
-    assert no_payment["wire_transfer_count_before"] == 0
-    assert no_payment["wire_transfer_count_after"] == 0
-    assert no_payment["wire_transfers"] == []
-    assert no_payment["bank_exchange_credit_count_after"] == 0
-    assert no_payment["bank_credit_after"]["exchange_credit_count"] == 0
-    assert no_payment["bank_credit_after"]["exchange_credit_amounts"] == []
-    assert no_payment["bank_credit_after"]["exchange_credit_count"] == 0
-    assert no_payment["bank_credit_after"]["incoming_count"] == no_payment[
-        "bank_credit_before"
-    ]["incoming_count"]
-    assert no_payment["bank_credit_after"]["other_credit_count"] == no_payment[
-        "bank_credit_before"
-    ]["other_credit_count"]
-    comparison = denied["comparison_to_t03"]
-    assert comparison["control_case"] == "T03"
-    assert comparison["distinguishes_seller_exchange_denial_from_buyer_network_denial"]
-    assert comparison["t03_buyer_no_network_or_merchant_unreachable_no_payment"]
-    assert comparison["t04_pending_claimed_orders_leave_restoration_for_t05"]
-    assert isinstance(denied["timeline"], list) and denied["timeline"]
-
-    merchant_summary = components["merchant"]
-    assert merchant_summary["t04_order_count"] == 2
-    assert merchant_summary["t04_claimed_order_count"] == 2
-    assert merchant_summary["t04_paid_order_count"] == 0
-    assert merchant_summary["t04_order_status_counts"] == {"claimed": 2}
-    assert merchant_summary["t05_order_count"] == 2
-    assert merchant_summary["t05_paid_order_count"] == 2
-    assert merchant_summary["t05_claimed_order_count"] == 0
-    assert merchant_summary["t05_order_status_counts"] == {"paid": 2}
-    assert merchant_summary["t05_list_paid_flag_counts"] == {"true": 2}
-    assert merchant_summary["t05_transfer_count"] == 1
-    assert merchant_summary["t05_exchange_bank_credit_count"] == 1
-
-    restored = components["merchant_exchange_restored"]
-    for flag in runner.REAL_REQUIRED_T05_FLAGS:
-        assert restored["flags"][flag] is True, flag
-    assert restored["comparison_to_t04"]["control_case"] == "T04"
-    assert restored["comparison_to_t04"]["fresh_order_created"] is False
-    assert restored["comparison_to_t04"]["same_two_t04_orders_used_no_fresh_order"] is True
-    assert restored["comparison_to_t04"][
-        "no_second_charge_wallet_pay_log_order_state"
-    ] is True
-    assert restored["comparison_to_t04"][
-        "no_duplicate_settlement_single_transfer_bank_credit"
-    ] is True
-    assert restored["comparison_to_t04"][
-        "deferred_refresh_handled_separately_not_conflated"
-    ] is True
-
-    same = restored["same_pending_orders"]
-    assert same["capture_scenario_count"] == 2
-    assert same["captured_order_ids_present"] is True
-    assert same["captured_transaction_ids_present"] is True
-    assert same["distinct_order_ids"] is True
-    assert same["distinct_transaction_ids"] is True
-    assert same["wallet_transaction_order_matches"] == {
-        "scenario_1": True,
-        "scenario_2": True,
-    }
-    assert same["merchant_private_exact_order_set_matches"] is True
-    assert same["t04_final_wallet_states_match_pre_restore"] is True
-    assert same["t04_final_nft_rules_match_pre_restore"] is True
-    assert same["same_two_t04_orders_and_transactions"] is True
-    assert same["fresh_orders_created"] is False
-
-    pre_restore = restored["pre_restore"]
-    assert pre_restore["ok"] is True
-    assert pre_restore["wallet_balance"]["available"] == "TESTKUDOS:1"
-    assert pre_restore["wallet_balance"]["pending_incoming"] == "TESTKUDOS:0"
-    assert pre_restore["wallet_balance"]["pending_outgoing"] == "TESTKUDOS:2"
-    assert pre_restore["wallet_db"]["purchase_status_counts"] == {
-        "PendingPaying": 2
-    }
-    for label in ("scenario_1", "scenario_2"):
-        assert pre_restore["wallet_transaction_states"][label]["major"] == "pending"
-        assert pre_restore["wallet_transaction_states"][label]["minor"] == "submit-payment"
-        assert pre_restore["wallet_tasks"][label]["task_present"] is True
-        assert pre_restore["wallet_tasks"][label]["last_error"]["code"] == 7005
-        assert pre_restore["merchant_order_details"][label]["order_status"] == "claimed"
-        assert pre_restore["merchant_order_details"][label]["deposit_total"] == "TESTKUDOS:0"
-        assert pre_restore["wallet_db"]["orders"][label]["status_name"] == "PendingPaying"
-        assert pre_restore["wallet_db"]["orders"][label]["merchant_pay_sig_present"] is False
-        assert (
-            pre_restore["wallet_db"]["orders"][label][
-                "timestamp_successful_pay_present"
-            ]
-            is False
-        )
-    assert pre_restore["nft_table_present"] is True
-    assert pre_restore["nft_rules_text_matches_t04_final"] is True
-    assert set(("buyer_allow_merchant_tls", "buyer_drop_all")).issubset(
-        set(pre_restore["nft_rule_keys"])
-    )
-    assert set(("seller_exchange_drop_ipv4", "seller_exchange_drop_ipv6")).issubset(
-        set(pre_restore["nft_rule_keys"])
-    )
-    assert pre_restore["transfer_count"] == 0
-    assert pre_restore["bank_credit_history"]["exchange_credit_count"] == 0
-    assert int(pre_restore["pay_log_before"]["pay_statuses"].get("200", 0)) == 0
-    assert int(pre_restore["pay_log_before"]["pay_statuses"].get("504", 0)) >= 6
-
-    suspension = restored["scenario_2_suspension"]
-    assert suspension["ok"] is True
-    assert suspension["wallet_action"]["action"] == "suspend"
-    assert suspension["wallet_action"]["cli_exit_code"] == 0
-    assert suspension["wait"]["bounded"] is True
-    assert suspension["wallet_transaction_states"]["scenario_1"]["major"] == "pending"
-    assert suspension["wallet_transaction_states"]["scenario_2"]["major"] == "suspended"
-    assert suspension["wallet_transaction_states"]["scenario_2"]["minor"] == "submit-payment"
-    assert suspension["wallet_db"]["purchase_status_counts"] == {
-        "PendingPaying": 1,
-        "SuspendedPaying": 1,
-    }
-    assert suspension["wallet_db"]["orders"]["scenario_2"]["purchase_status"] == 0x01100001
-    assert suspension["wallet_balance"]["pending_outgoing"] == "TESTKUDOS:2"
-
-    s1 = restored["scenario_1_restore"]
-    assert s1["ok"] is True
-    assert s1["buyer_restriction_applied"] is False
-    assert s1["nft_table"]["present"] is True
-    assert s1["nft_table"]["rule_counters"] == {}
-    assert "skuid" not in s1["nft_table"]["text"]
-    assert s1["retry_action"]["action"] == "retry"
-    assert s1["retry_action"]["cli_exit_code"] == 0
-    assert s1["completion"]["bounded"] is True
-    assert s1["completion"]["deadline_hit"] is False
-    assert s1["completion"]["completed_within_bound"] is True
-    assert s1["wallet_evidence"]["receipt_verified"] is True
-    assert s1["merchant_order_detail"]["order_status"] == "paid"
-    assert s1["merchant_order_detail"]["deposit_total"] == "TESTKUDOS:0"
-    assert s1["merchant_order_detail"]["wired"] is False
-    assert s1["scenario_2_order_detail_still_unpaid"]["order_status"] == "claimed"
-    assert s1["scenario_2_order_detail_still_unpaid"]["completed_payment_absent"] is True
-    assert s1["wallet_transaction_states"]["scenario_1"]["major"] == "done"
-    assert s1["wallet_transaction_states"]["scenario_2"]["major"] == "suspended"
-    assert s1["wallet_balance"]["available"] == "TESTKUDOS:1"
-    assert s1["wallet_balance"]["pending_outgoing"] == "TESTKUDOS:1"
-    assert s1["wallet_db"]["purchase_status_counts"] == {
-        "Done": 1,
-        "SuspendedPaying": 1,
-    }
-    assert s1["wallet_db"]["orders"]["scenario_1"]["status_name"] == "Done"
-    assert s1["wallet_db"]["orders"]["scenario_1"]["merchant_pay_sig_present"] is True
-    assert s1["wallet_db"]["orders"]["scenario_1"][
-        "timestamp_successful_pay_present"
-    ] is True
-    assert s1["wallet_db"]["orders"]["scenario_2"]["status_name"] == "SuspendedPaying"
-    assert s1["pay_log_after"]["pay_statuses"].get("200") == 1
-    assert s1["transfer_count"] == 0
-    assert s1["bank_credit_history"]["exchange_credit_count"] == 0
-
-    s2 = restored["scenario_2_restore"]
-    assert s2["ok"] is True
-    assert s2["buyer_restriction_applied"] is True
-    assert s2["nft_table_restored"]["present"] is True
-    assert set(s2["nft_table_restored"]["rule_counters"]) == {
-        "buyer_allow_merchant_tls",
-        "buyer_drop_all",
-    }
-    assert "skuid 2002" not in s2["nft_table_restored"]["text"]
-    assert "skuid 2001" in s2["nft_table_restored"]["text"]
-    assert "accept" in s2["nft_table_restored"]["text"]
-    assert "drop" in s2["nft_table_restored"]["text"]
-    assert s2["resume_action"]["action"] == "resume"
-    assert s2["resume_action"]["cli_exit_code"] == 0
-    assert s2["completion"]["completed_within_bound"] is True
-    assert s2["wallet_evidence"]["receipt_verified"] is True
-    for label in ("scenario_1", "scenario_2"):
-        detail = s2["merchant_order_details"][label]
+    for label in ("a", "b"):
+        detail = pre["order_details"][label]
         assert detail["order_status"] == "paid"
         assert detail["deposit_total"] == "TESTKUDOS:0"
         assert detail["last_payment_present"] is True
         assert detail["wired"] is False
-        assert s2["wallet_transaction_states"][label]["major"] == "done"
-        assert s2["wallet_payment_tasks"]["tasks"][label]["task_present"] is False
-        assert s2["wallet_db"]["orders"][label]["status_name"] == "Done"
-        assert s2["wallet_db"]["orders"][label]["merchant_pay_sig_present"] is True
-        assert s2["wallet_db"]["orders"][label]["timestamp_successful_pay_present"] is True
-        assert s2["wallet_db"]["orders"][label]["retry_row_present"] is False
-    assert s2["wallet_transaction_states"]["scenario_1"]["major"] == "done"
-    assert s2["wallet_transaction_states"]["scenario_2"]["major"] == "done"
-    assert s2["wallet_balance"]["available"] == "TESTKUDOS:1"
-    assert s2["wallet_balance"]["pending_outgoing"] == "TESTKUDOS:0"
-    assert s2["wallet_db"]["purchase_status_counts"] == {"Done": 2}
-    assert s2["wallet_transactions"]["withdrawal_done_count"] == 1
-    assert s2["wallet_transactions"]["payment_transaction_count"] == 2
-    assert s2["wallet_transactions"]["done_payment_count"] == 2
-    assert s2["pay_log_after"]["pay_statuses"].get("200") == 2
-    assert s2["pay_log_delta_from_pre_restore"]["status_200_delta"] == 2
-    assert s2["merchant_orders_summary"]["order_count"] == 2
-    assert s2["merchant_orders_summary"]["paid_order_count"] == 2
-    assert s2["merchant_orders_summary"]["claimed_order_count"] == 0
-    assert s2["merchant_orders_summary"]["order_status_counts"] == {"paid": 2}
-    assert s2["transfer_count"] == 0
-    assert s2["bank_credit_history"]["exchange_credit_count"] == 0
+        assert detail["refunded"] is False
+        assert pre["wallet_payment_tasks"][label]["task_present"] is False
+        order_db = pre["wallet_db"]["orders"][label]
+        assert order_db["purchase_status"] == 0x05000000
+        assert order_db["status_name"] == "Done"
+        assert order_db["merchant_pay_sig_present"] is True
+        assert order_db["timestamp_successful_pay_present"] is True
+        assert order_db["download_present"] is True
+        assert order_db["retry_row_present"] is False
+    assert pre["wallet_balance"]["available"] == "TESTKUDOS:2"
+    assert pre["wallet_balance"]["pending_outgoing"] == "TESTKUDOS:0"
+    tx = pre["wallet_transactions"]
+    assert tx["withdrawal_done_count"] == 1
+    assert tx["payment_transaction_count"] == 2
+    assert tx["pending_payment_count"] == 0
+    assert tx["done_payment_count"] == 2
+    assert tx["aborted_payment_count"] == 0
+    assert tx["suspended_payment_count"] == 0
+    for label in ("a", "b"):
+        assert tx["orders"][label]["present"] is True
+        assert tx["orders"][label]["transaction_count"] == 1
+        assert tx["orders"][label]["major"] == "done"
+        assert tx["orders"][label]["minor"] is None
+    db = pre["wallet_db"]
+    assert db["purchase_total_rows"] == 2
+    assert db["purchase_status_counts"] == {"Done": 2}
+    assert db["done_purchase_count"] == 2
+    assert db["pending_downloading_count"] == 0
+    assert db["contract_terms_row_count"] == 2
+    assert pre["pay_log"]["pay_requests"] == 2
+    assert pre["pay_log"]["pay_statuses"] == {"200": 2}
+    assert pre["claim_stats"]["claim_requests"] == 2
+    assert pre["claim_stats"]["claim_statuses"] == {"200": 2}
+    assert pre["transfer_count"] == 0
+    assert pre["bank_credit_history"]["exchange_credit_count"] == 0
 
-    probes = restored["post_restore_probes"]
-    assert probes["buyer_probe_count"] == 13
-    assert probes["seller_probe_count"] == 3
-    assert probes["buyer_restricted_probes_ok"] is True
-    assert probes["seller_exchange_probes_ok"] is True
-    buyer_by_name = {probe["name"]: probe for probe in probes["buyer_probes"]}
-    assert buyer_by_name["merchant_https_ipv4"]["status"] == "allowed"
-    assert buyer_by_name["merchant_https_ipv4"]["tls_verified_without_insecure_flags"] is True
-    for name in runner.REAL_REQUIRED_BUYER_DENIED_PROBES:
-        probe = buyer_by_name[name]
-        if name == "proxy_via_merchant_exchange":
-            assert probe["status"] in {"blocked", "failed", "refused"}
-            assert probe["http_status"] != 200
-            assert probe.get("exchange_config_reached") is not True
-        else:
-            assert probe["status"] == "blocked"
-            assert probe.get("exchange_config_reached") is not True
-    seller_by_name = {probe["name"]: probe for probe in probes["seller_probes"]}
-    for name in ("seller_exchange_https_ipv4", "seller_exchange_https_ipv6"):
-        assert seller_by_name[name]["status"] == "allowed"
-        assert seller_by_name[name]["tls_verified_without_insecure_flags"] is True
-        assert seller_by_name[name]["http_status"] == 200
-    assert seller_by_name["seller_exchange_backend_8081"]["status"] == "allowed"
-    assert seller_by_name["seller_exchange_backend_8081"]["result_class"] == "connected"
-    assert probes["buyer_probe_rule_counter_delta"]["buyer_drop_all"]["packets_delta"] >= 1
-    assert probes["buyer_probe_rule_counter_delta"]["buyer_allow_merchant_tls"]["packets_delta"] >= 1
-    nginx = probes["nginx_config_counts"]
-    assert nginx["after_buyer_probes"]["merchant.taler.test"] > nginx["before_buyer_probes"]["merchant.taler.test"]
-    assert nginx["after_buyer_probes"]["exchange.taler.test"] == nginx["before_buyer_probes"]["exchange.taler.test"]
-    assert nginx["after_buyer_probes"]["bank.taler.test"] == nginx["before_buyer_probes"]["bank.taler.test"]
-    assert nginx["after_seller_probes"]["exchange.taler.test"] >= nginx["after_buyer_probes"]["exchange.taler.test"] + 2
-    assert nginx["after_seller_probes"]["bank.taler.test"] == nginx["after_buyer_probes"]["bank.taler.test"]
-    assert nginx["after_seller_probes"]["merchant.taler.test"] == nginx["after_buyer_probes"]["merchant.taler.test"]
-    assert not any(key.startswith("seller_") for key in probes["nft_rule_counters_after_buyer_probes"])
-
-    nsc = restored["no_second_charge"]
-    assert nsc["ok"] is True
-    assert nsc["bounded"] is True
-    assert nsc["before"] == nsc["after"]
-    assert nsc["wallet_db_unchanged"] is True
-    assert nsc["observation_seconds"] >= nsc["wait_seconds"]
-    assert nsc["after"]["transfer_count"] == 0
-    assert nsc["after"]["bank_credit_history"]["exchange_credit_count"] == 0
-    assert nsc["after"]["pay_statuses"].get("200") == 2
-    assert nsc["after"]["wallet_transactions"]["done_payment_count"] == 2
-    assert nsc["after"]["merchant_orders"]["order_count"] == 2
-    assert nsc["after"]["wallet_balance"]["available"] == "TESTKUDOS:1"
-    assert nsc["after"]["wallet_balance"]["pending_outgoing"] == "TESTKUDOS:0"
-
-    settlement = restored["settlement"]
+    settlement = ng["settlement"]
     assert settlement["ok"] is True
     assert settlement["timetravel_seconds"] >= 60
     assert settlement["step_exit_codes"] == {
@@ -515,16 +575,14 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
         "depositcheck": 0,
         "reconciliation": 0,
     }
-    for label in ("scenario_1", "scenario_2"):
-        detail = settlement["merchant_order_details"][label]
-        assert detail["order_status"] == "paid"
-        assert detail["deposit_total"] == "TESTKUDOS:1"
-        assert detail["deposit_total_raw"] == "TESTKUDOS:1"
-        assert detail["wired"] is True
-        assert detail["refunded"] is False
+    for label in ("a", "b"):
+        _assert_settled_detail(settlement["merchant_order_details"][label])
+        assert settlement["wallet_tasks"][label]["task_present"] is False
+        assert settlement["wallet_db"]["orders"][label]["status_done"] is True
+        assert settlement["wallet_db"]["orders"][label]["purchase_status"] == 0x05000000
     assert settlement["merchant_orders_summary"]["order_count"] == 2
     assert settlement["merchant_orders_summary"]["paid_order_count"] == 2
-    assert settlement["merchant_orders_summary"]["claimed_order_count"] == 0
+    assert settlement["merchant_orders_summary"]["order_status_counts"] == {"paid": 2}
     assert settlement["transfer_count"] == 1
     assert len(settlement["transfers_summary"]) == 1
     transfer = settlement["transfers_summary"][0]
@@ -532,55 +590,38 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
     assert transfer["credit_amount"] == "TESTKUDOS:2"
     assert transfer["confirmed"] is True
     assert transfer["execution_time_present"] is True
+    bank = settlement["bank_credit_history"]
     assert settlement["bank_exchange_credit_count_before"] == 0
     assert settlement["bank_exchange_credit_count_after"] == 1
-    bank = settlement["bank_credit_history"]
     assert bank["exchange_credit_count"] == 1
     assert bank["exchange_credit_amounts"] == ["TESTKUDOS:2"]
     assert bank["subject_matches_exchange"] is True
+    assert bank["credit_account_present"] is True
     assert bank["credit_account_matches_merchant"] is True
-    assert bank["incoming_count"] == pre_restore["bank_credit_history"]["incoming_count"] + 1
-    assert bank["other_credit_count"] == pre_restore["bank_credit_history"]["other_credit_count"]
-    assert settlement["wallet_balance"]["available"] == "TESTKUDOS:1"
+    assert bank["incoming_count"] == 2
+    assert bank["other_credit_count"] == 1
+    assert bank["other_credit_amounts"] == ["TESTKUDOS:100"]
+    assert settlement["wallet_balance"]["available"] == "TESTKUDOS:2"
     assert settlement["wallet_balance"]["pending_outgoing"] == "TESTKUDOS:0"
-    assert settlement["wallet_transactions"]["done_payment_count"] == 2
-    for label in ("scenario_1", "scenario_2"):
-        assert settlement["wallet_tasks"][label]["task_present"] is False
-        assert settlement["wallet_db"]["orders"][label]["status_done"] is True
-    assert settlement["pay_log_after"]["pay_statuses"] == s2["pay_log_after"]["pay_statuses"]
+    assert settlement["pay_log_after"]["pay_requests"] == 2
+    assert settlement["pay_log_after"]["pay_statuses"] == {"200": 2}
+    assert settlement["claim_stats_after"]["claim_requests"] == 2
+    assert settlement["claim_stats_after"]["claim_statuses"] == {"200": 2}
+    assert settlement["wallet_db"]["purchase_status_counts"] == {"Done": 2}
 
-    nds = restored["no_duplicate_settlement"]
-    assert nds["ok"] is True
-    assert nds["bounded"] is True
-    assert nds["before"] == nds["after"]
-    assert nds["wallet_db_unchanged"] is True
-    assert nds["observation_seconds"] >= nds["wait_seconds"]
-    assert nds["after"]["transfer_count"] == 1
-    assert nds["after"]["bank_credit_history"]["exchange_credit_count"] == 1
-    assert nds["after"]["bank_credit_history"]["exchange_credit_amounts"] == ["TESTKUDOS:2"]
-    assert nds["after"]["merchant_orders"]["order_count"] == 2
-    assert nds["after"]["pay_statuses"].get("200") == 2
-
-    refresh = restored["refresh_observation"]
-    refresh_entries = [
+    refresh = ng["refresh_observation"]
+    assert refresh["ok"] is True
+    entries = [
         entry
         for entry in refresh["wallet_transaction_types"]
         if entry["type"] == "refresh"
     ]
-    assert refresh["refresh_transaction_count"] == len(refresh_entries)
-    assert refresh["refresh_attempted"] is bool(refresh_entries)
-    assert refresh["refresh_transactions"] == refresh_entries
-    assert refresh["refresh_done_count"] == sum(
-        1 for entry in refresh_entries if entry["major"] == "done"
-    )
-    assert refresh["refresh_pending_count"] == sum(
-        1 for entry in refresh_entries if entry["major"] in {"pending", "suspended"}
-    )
-    assert refresh["pending_refresh_present"] is (
-        refresh["refresh_pending_count"] > 0
-        or refresh["balance"]["pending_incoming"] != "TESTKUDOS:0"
-        or refresh["balance"]["pending_outgoing"] != "TESTKUDOS:0"
-    )
+    assert refresh["refresh_transaction_count"] == len(entries) == 2
+    assert refresh["refresh_transactions"] == entries
+    assert refresh["refresh_attempted"] is True
+    assert refresh["refresh_done_count"] == 0
+    assert refresh["refresh_pending_count"] == 2
+    assert refresh["pending_refresh_present"] is True
     assert refresh["checked_separately_from_payment"] is True
     assert refresh["conflated_with_payment"] is False
     assert refresh["deferred_refresh_scope"] == "T18-T20"
@@ -594,47 +635,61 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
         for entry in refresh["wallet_transaction_types"]
         if entry["type"] == "payment" and entry["major"] == "done"
     ) == 2
-    assert refresh["balance"]["available"] == "TESTKUDOS:1"
-    assert refresh["balance"]["pending_incoming"] == "TESTKUDOS:0"
+    assert refresh["balance"]["available"] == "TESTKUDOS:2"
     assert refresh["balance"]["pending_outgoing"] == "TESTKUDOS:0"
+    assert refresh["balance"]["pending_incoming"] == "TESTKUDOS:0"
 
-    final_state = restored["final_state"]
+    final_state = ng["final_state"]
     assert final_state["ok"] is True
     assert final_state["merchant_private_exact_order_set_matches"] is True
-    assert final_state["wallet_transaction_order_matches"] == {
-        "scenario_1": True,
-        "scenario_2": True,
-    }
-    assert final_state["payment_tasks_cleared"] is True
+    assert final_state["wallet_transaction_order_matches"] == {"a": True, "b": True}
+    assert final_state["merchant_orders_summary"]["order_count"] == 2
+    assert final_state["merchant_orders_summary"]["paid_order_count"] == 2
+    assert final_state["merchant_orders_summary"]["order_status_counts"] == {"paid": 2}
+    assert final_state["wallet_balance"]["available"] == "TESTKUDOS:2"
     assert final_state["wallet_db"]["purchase_status_counts"] == {"Done": 2}
-    assert final_state["wallet_balance"]["available"] == "TESTKUDOS:1"
-    assert final_state["wallet_balance"]["pending_outgoing"] == "TESTKUDOS:0"
-    assert final_state["wallet_transactions"]["payment_transaction_count"] == 2
     assert final_state["wallet_transactions"]["done_payment_count"] == 2
-    assert isinstance(restored["timeline"], list) and restored["timeline"]
-    timeline_events = [entry["event"] for entry in restored["timeline"]]
-    for event in (
-        "same_two_t04_pending_orders_claimed_balance_pending_two",
-        "scenario_2_transaction_suspended_before_scenario_1_restore",
-        "scenario_1_seller_exchange_access_restored_buyer_unrestricted",
-        "scenario_1_same_pending_transaction_retry_triggered",
-        "scenario_1_same_pending_order_paid_once_no_settlement_yet",
-        "scenario_2_seller_exchange_access_restored_buyer_restriction_preserved",
-        "scenario_2_same_suspended_transaction_resumed",
-        "scenario_2_same_suspended_order_paid_once_both_orders_paid_no_settlement_yet",
-        "buyer_restriction_preserved_and_seller_exchange_access_restored_by_active_probes",
-        "bounded_wait_confirms_no_second_charge_or_extra_order",
-        "both_paid_orders_settled_once_with_single_transfer_and_bank_credit",
-        "bounded_wait_confirms_no_duplicate_transfer_bank_credit_or_deposit",
-        "refresh_observed_separately_from_payment",
-        "same_two_orders_paid_once_settled_once_no_second_charge_or_double_settlement",
-    ):
-        assert event in timeline_events
-    assert [entry["elapsed_seconds"] for entry in restored["timeline"]] == sorted(
-        entry["elapsed_seconds"] for entry in restored["timeline"]
+    assert final_state["transfer_count"] == 1
+    assert final_state["bank_credit_history"]["exchange_credit_count"] == 1
+    assert final_state["bank_credit_history"]["exchange_credit_amounts"] == [
+        "TESTKUDOS:2"
+    ]
+    for label in ("a", "b"):
+        _assert_settled_detail(final_state["order_details"][label])
+        assert final_state["wallet_payment_tasks"][label]["task_present"] is False
+        assert final_state["wallet_db"]["orders"][label]["status_done"] is True
+
+    comparison = ng["comparison"]
+    assert comparison["parent_case"] == "T05"
+    assert comparison["variable_false"] is False
+    assert comparison["variable_true"] is True
+    assert comparison["identical_restricted_routes"] is True
+    assert comparison["false_hint_claim_initiated"] is False
+    assert comparison["false_hint_payment_initiated"] is False
+    assert comparison["restore_true_same_transaction_claimed"] is True
+    assert comparison["restore_true_no_auto_pay_until_explicit_confirm"] is True
+    assert comparison["true_hint_control_auto_claimed"] is True
+    assert (
+        comparison["true_hint_control_no_auto_pay_until_explicit_confirm"] is True
+    )
+    assert comparison["true_hint_control_claimed_and_paid"] is True
+    assert comparison["causal_gating_demonstrated"] is True
+    assert comparison["not_android_evidence"] is True
+    assert comparison["android_stack_used"] is False
+
+    timeline = ng["timeline"]
+    assert isinstance(timeline, list) and timeline
+    events = [entry["event"] for entry in timeline]
+    assert events == list(T06_TIMELINE_EVENTS)
+    assert [entry["elapsed_seconds"] for entry in timeline] == sorted(
+        entry["elapsed_seconds"] for entry in timeline
     )
 
-    assert components["exchange"]["keys"]["denomination_count"] > 0
-    assert components["tls"]["distinct_sni_leaf_certificates"] is True
-    assert components["isolation"]["flags"]["probes_while_services_running"] is True
+    isolation = components["isolation"]
+    assert isinstance(isolation["attempts"], list) and isolation["attempts"]
+    assert all(attempt["status"] == "blocked" for attempt in isolation["attempts"])
+    categories = {attempt["category"] for attempt in isolation["attempts"]}
+    assert categories & {"host", "management"}
+    assert "external" in categories
+    assert components["cleanup"]["firewall_table_removed"] is True
     assert all(components["cleanup"]["flags"].values())

@@ -49,16 +49,17 @@ DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_TIMEOUT_SECONDS = 3600.0
 REAL_VERIFICATION_FILENAME = "verification.json"
 REAL_VERIFICATION_KIND = "isoc_taler_real_lab_verification"
-REAL_VERIFICATION_SCHEMA_VERSION = 6
-REAL_RUN_RECORD_SCHEMA_VERSION = 6
-REAL_CASE_ID = "T05"
-REAL_PARENT_CONTROL = "T04"
+REAL_VERIFICATION_SCHEMA_VERSION = 7
+REAL_RUN_RECORD_SCHEMA_VERSION = 7
+REAL_CASE_ID = "T06"
+REAL_PARENT_CONTROL = "T05"
 REAL_CASE_EXPECTED_REAL_CHECKOUT = {
     "T01": True,
     "T02": True,
     "T03": False,
     "T04": False,
     "T05": True,
+    "T06": True,
 }
 REAL_CASE_PARENT_CONTROL = {
     "T01": None,
@@ -66,6 +67,7 @@ REAL_CASE_PARENT_CONTROL = {
     "T03": "T02",
     "T04": "T03",
     "T05": "T04",
+    "T06": "T05",
 }
 T02_BUYER_UID = 2001
 T02_SELLER_UID = 2002
@@ -75,38 +77,23 @@ T02_HOST_IPS = {
     "merchant.taler.test": "127.0.0.13",
 }
 T02_BUYER_ALLOWED_IP = T02_HOST_IPS["merchant.taler.test"]
-T03_A_TARGET_RETRY_COUNTER = 1
-T03_A_MAX_OBSERVATION_SECONDS = 150.0
-T03_A_ACCEPTED_ERROR_CODES = {7013, 7003}
-T03_B_TARGET_RETRY_COUNTER = 3
-T03_B_MAX_OBSERVATION_SECONDS = 25.0
-T03_B_ACCEPTED_ERROR_CODES = {7002, 7005}
-T04_WALLET_MAX_OBSERVATION_SECONDS = 90.0
-T04_ACCEPTED_WALLET_ERROR_CODE = 7005
-T04_ACCEPTED_MERCHANT_ERROR_CODE = 2011
-T04_NFT_SELLER_RULE_KEYS = (
-    "seller_exchange_drop_ipv4",
-    "seller_exchange_drop_ipv6",
-    "seller_exchange_drop_loopback_backend",
-)
-T04_NFT_BUYER_RULE_KEYS = (
-    "buyer_allow_merchant_tls",
-    "buyer_drop_all",
-)
+T06_PREFUND_AMOUNT = 4
+T06_FALSE_HINT_OBSERVATION_SECONDS = 8.0
+T06_RESTORE_CLAIM_MAX_WAIT_SECONDS = 30.0
+T06_TRUE_CLAIM_MAX_WAIT_SECONDS = 30.0
+T06_NO_AUTOPAY_OBSERVATION_SECONDS = 2.0
+T06_CONFIRM_PAY_MAX_WAIT_SECONDS = 150.0
 T05_RESTORE_MAX_WAIT_SECONDS = 120.0
-T05_SUSPEND_MAX_WAIT_SECONDS = 15.0
-T05_NO_DOUBLE_CHARGE_WAIT_SECONDS = 8.0
-T05_NO_DUPLICATE_SETTLEMENT_WAIT_SECONDS = 6.0
-T05_PAY_LOG_MAX_WAIT_SECONDS = 15.0
-T05_TASKS_MAX_WAIT_SECONDS = 10.0
+T06_TASKS_MAX_WAIT_SECONDS = 10.0
+T06_REFRESH_OBSERVATION_MAX_WAIT_SECONDS = 10.0
+T06_EVIDENCE_SCOPE = "local_disposable_taler_stack_not_android"
 CONTAINER_ALLOWED_CAP_ADD = ("CAP_NET_ADMIN",)
 REAL_REQUIRED_COMPONENTS = (
     "wallet",
     "merchant",
     "exchange",
     "funding",
-    "merchant_exchange_denied",
-    "merchant_exchange_restored",
+    "network_hint_gating",
     "tls",
     "isolation",
     "cleanup",
@@ -173,157 +160,46 @@ REAL_REQUIRED_RESTRICTION_FLAGS = (
     "server_side_buyer_exchange_not_observed",
     "server_side_seller_exchange_observed",
 )
-REAL_REQUIRED_T03_SCENARIO_A_FLAGS = (
-    "scenario_a_order_created_while_merchant_up",
-    "scenario_a_initial_merchant_private_order_not_paid",
-    "scenario_a_pre_denial_merchant_tls_control_passed",
-    "scenario_a_buyer_no_network_rule_installed",
-    "scenario_a_buyer_no_network_probe_blocked",
-    "scenario_a_buyer_no_network_drop_counter_increased",
-    "scenario_a_merchant_reachable_to_management_while_buyer_denied",
-    "scenario_a_buyer_no_network_nginx_silent",
-    "scenario_a_wallet_claim_attempt_started",
-    "scenario_a_wallet_timeout_error_observed",
-    "scenario_a_wallet_retry_counter_proven",
-    "scenario_a_wallet_retry_observation_bounded",
-    "scenario_a_wallet_purchase_not_paid",
-    "scenario_a_wallet_abort_cleared_pending_task",
-    "scenario_a_wallet_abort_state_aborted_refused",
-    "scenario_a_wallet_balance_unchanged_after_scenario_a",
-    "scenario_a_merchant_private_order_a_no_completed_payment",
-    "scenario_a_t02_restriction_restored_after_scenario_a",
-)
-REAL_REQUIRED_T03_SCENARIO_B_FLAGS = (
-    "scenario_b_order_created_while_merchant_up",
-    "scenario_b_initial_merchant_private_order_not_paid",
-    "scenario_b_buyer_merchant_connected_tls_control_passed",
-    "scenario_b_merchant_backend_only_stopped",
-    "scenario_b_nginx_tls_backend_unavailable_502_probe",
-    "scenario_b_buyer_local_connectivity_allow_counter_increased",
-    "scenario_b_nginx_observed_buyer_claim_requests_502",
-    "scenario_b_wallet_claim_attempt_started",
-    "scenario_b_wallet_502_error_observed",
-    "scenario_b_wallet_retry_counter_proven",
-    "scenario_b_wallet_retry_observation_bounded",
-    "scenario_b_wallet_purchase_not_paid",
-    "scenario_b_wallet_abort_cleared_pending_task",
-    "scenario_b_wallet_abort_state_aborted_refused",
-    "scenario_b_wallet_balance_unchanged_after_scenario_b",
-    "scenario_b_merchant_backend_restored_healthy",
-    "scenario_b_buyer_merchant_tls_recovery_passed",
-    "scenario_b_merchant_private_order_b_no_completed_payment",
-)
-REAL_REQUIRED_T03_COMMON_FLAGS = (
-    "common_test_currency_only",
-    "common_no_completed_wallet_payment",
-    "common_wallet_balance_and_pending_unchanged",
-    "common_no_paid_or_claimed_merchant_orders",
-    "common_no_merchant_wire_transfers",
-    "common_no_exchange_bank_credit",
-    "common_merchant_private_order_unauthorized",
-    "common_restriction_table_restored_and_persisted",
-    "common_pending_claims_aborted_without_network",
-)
-REAL_REQUIRED_T03_FLAGS = (
-    REAL_REQUIRED_T03_SCENARIO_A_FLAGS
-    + REAL_REQUIRED_T03_SCENARIO_B_FLAGS
-    + REAL_REQUIRED_T03_COMMON_FLAGS
-)
-REAL_REQUIRED_T04_SCENARIO_1_FLAGS = (
-    "scenario_1_order_created_while_merchant_reachable",
-    "scenario_1_initial_merchant_private_order_not_paid",
-    "scenario_1_seller_exchange_drop_rules_installed",
-    "scenario_1_merchant_restarted_under_seller_uid",
-    "scenario_1_seller_exchange_ipv4_ipv6_backend_denied",
-    "scenario_1_seller_drop_counters_incremented",
-    "scenario_1_seller_denied_probes_did_not_reach_exchange_nginx",
-    "scenario_1_buyer_otherwise_online_tls_controls_passed",
-    "scenario_1_wallet_claim_prepared_and_merchant_claimed",
-    "scenario_1_wallet_pending_task_error_observed",
-    "scenario_1_confirm_error_response_or_bounded_cli_timeout_recorded",
-    "scenario_1_merchant_pay_exchange_timeout_504_observed",
-    "scenario_1_wallet_db_pending_paying_no_signature",
-    "scenario_1_merchant_order_claimed_no_deposit_no_authorization",
-    "scenario_1_wallet_balance_pending_outgoing",
-    "scenario_1_seller_drop_counter_increased_during_pay",
-)
-REAL_REQUIRED_T04_SCENARIO_2_FLAGS = (
-    "scenario_2_order_created_while_merchant_reachable",
-    "scenario_2_initial_merchant_private_order_not_paid",
-    "scenario_2_seller_and_buyer_exchange_drop_rules_installed",
-    "scenario_2_buyer_exchange_bank_alternate_paths_denied",
-    "scenario_2_buyer_merchant_tls_allowed",
-    "scenario_2_seller_exchange_denied",
-    "scenario_2_seller_denied_probes_did_not_reach_exchange_nginx",
-    "scenario_2_wallet_claim_prepared_and_merchant_claimed",
-    "scenario_2_wallet_pending_task_error_observed",
-    "scenario_2_confirm_error_response_or_bounded_cli_timeout_recorded",
-    "scenario_2_merchant_pay_exchange_timeout_504_observed",
-    "scenario_2_wallet_db_pending_paying_no_signature",
-    "scenario_2_merchant_order_claimed_no_deposit_no_authorization",
-    "scenario_2_wallet_balance_pending_outgoing",
-    "scenario_2_both_drop_counters_increased_during_pay",
-)
-REAL_REQUIRED_T04_COMMON_FLAGS = (
-    "common_test_currency_only",
-    "common_no_completed_wallet_payment",
-    "common_wallet_balance_pending_matches_two_unpaid_payments",
-    "common_two_orders_claimed_none_paid",
-    "common_no_merchant_wire_transfers",
-    "common_no_exchange_bank_credit",
-    "common_no_pay_signature_or_authorization_for_pending_orders",
-    "common_pending_tasks_left_active_for_t05",
-    "common_restriction_table_present_for_t05",
-    "common_merchant_private_order_unauthorized",
-    "common_seller_uid_nonprivileged",
-    "common_buyer_uid_nonprivileged",
-    "common_seller_database_role_least_privilege",
-    "common_merchant_database_owned_by_seller",
-    "common_merchant_tree_owned_by_seller",
-    "common_merchant_processes_run_as_seller_uid",
-    "common_wallet_process_runs_as_buyer_uid",
-)
-REAL_REQUIRED_T04_FLAGS = (
-    ("pre_denial_seller_exchange_and_buyer_online_controls_passed",)
-    + REAL_REQUIRED_T04_SCENARIO_1_FLAGS
-    + REAL_REQUIRED_T04_SCENARIO_2_FLAGS
-    + REAL_REQUIRED_T04_COMMON_FLAGS
-)
-REAL_REQUIRED_T05_FLAGS = (
-    "same_t04_orders_and_transactions_restored",
-    "pre_restore_two_claimed_pending_orders",
-    "pre_restore_balance_pending_outgoing_two",
-    "pre_restore_restrictions_present",
-    "pre_restore_no_payment_transfer_or_credit",
-    "scenario_2_suspended_before_scenario_1_restore",
-    "scenario_1_restored_seller_access_without_buyer_rule",
-    "scenario_1_same_order_paid_once_within_bound",
-    "scenario_1_wallet_receipt_verified",
-    "scenario_1_no_deposit_or_wire_before_settlement",
-    "scenario_1_scenario_2_still_suspended_unpaid",
-    "scenario_2_restored_seller_access_with_buyer_restriction_preserved",
-    "scenario_2_same_order_paid_once_within_bound",
-    "scenario_2_wallet_receipt_verified",
-    "scenario_2_no_deposit_or_wire_before_settlement",
-    "both_orders_paid_without_new_orders",
-    "wallet_payment_tasks_cleared",
-    "wallet_transactions_one_withdrawal_two_payment_done",
-    "wallet_balance_pending_outgoing_zero",
-    "merchant_pay_log_two_200_no_extra_success",
-    "buyer_restriction_preserved_active_probes",
-    "buyer_probe_rule_counters_incremented",
-    "buyer_denied_probes_did_not_reach_exchange_or_bank_nginx",
-    "seller_exchange_access_restored_active_probes",
-    "seller_restored_probe_reached_exchange_nginx",
-    "no_second_charge_bounded_wait_stable",
+REAL_REQUIRED_T06_FLAGS = (
+    "prefund_four_testkudos_before_restriction",
+    "buyer_restriction_flags_required_for_t06",
+    "false_and_true_hint_trials_same_restricted_routes",
+    "hint_false_confirmed_by_wallet_response",
+    "hint_true_restore_confirmed_by_wallet_response",
+    "false_hint_restricted_probes_pass",
+    "false_hint_merchant_probe_tls_verified_without_insecure_flags",
+    "false_hint_pending_observation_no_claim_or_pay",
+    "false_hint_wallet_task_pending_claim_proposal_no_error",
+    "false_hint_wallet_db_pending_downloading_proposal_no_sig_timestamp",
+    "false_hint_balance_unchanged_order_unpaid",
+    "restore_true_same_pending_transaction_claimed_to_dialog_proposed",
+    "restore_true_wallet_db_dialog_proposed_download_present_no_sig_timestamp",
+    "restore_true_claim_observed_once_claim_log_200",
+    "restore_true_same_balance_no_auto_pay_before_confirm",
+    "true_hint_restricted_probes_pass_same_routes",
+    "true_hint_probes_merchant_tls_verified_without_insecure_flags",
+    "order_a_explicit_confirm_pay_done_receipt_verified",
+    "order_a_paid_once_deposit_zero_unwired_balance_three",
+    "order_a_wallet_db_done_signature_timestamp",
+    "true_hint_control_fresh_order_auto_claims",
+    "true_hint_control_claim_observed_once_claim_log_200",
+    "true_hint_control_wallet_db_dialog_proposed_no_sig_timestamp",
+    "true_hint_control_no_auto_pay_before_explicit_confirm",
+    "true_hint_control_explicit_confirm_pay_done_receipt_verified",
+    "true_hint_control_paid_once_balance_two_deposit_zero_unwired",
+    "true_hint_control_wallet_db_done_signature_timestamp",
+    "both_payment_tasks_cleared",
+    "pre_settlement_two_paid_no_transfer_or_bank_credit",
+    "settlement_five_steps_exit_zero",
     "settlement_both_orders_deposit_one",
     "settlement_both_orders_wired_no_refund",
     "settlement_single_transfer_two_testkudos",
     "settlement_single_exchange_bank_credit_two_testkudos",
-    "no_duplicate_settlement_bounded_wait_stable",
+    "settlement_no_extra_charge_pay_or_claim_requests",
     "refresh_observed_separately_from_payment",
-    "final_wallet_db_both_done_with_signature_timestamp",
-    "final_clean_no_duplicate_charge_transfer_or_settlement",
+    "final_clean_two_paid_done_orders_balance_two_no_duplicate",
+    "causal_gating_false_hint_blocks_claim_restore_true_same_transaction_allows_and_true_control_completes",
+    "not_android_evidence_labeled_local_disposable_stack_only",
 )
 REAL_REQUIRED_BUYER_DENIED_PROBES = (
     "exchange_https_ipv4",
@@ -1224,7 +1100,7 @@ def validate_verification_report(
     image_id: str,
     expected_probe_count: int,
 ) -> None:
-    """Validate the T05 real-lab evidence report written inside the container."""
+    """Validate the T06 real-lab evidence report written inside the container."""
     if not isinstance(report, dict):
         raise RefusalError("verification report is not a JSON object")
 
@@ -1237,17 +1113,16 @@ def validate_verification_report(
         or schema_version != REAL_VERIFICATION_SCHEMA_VERSION
     ):
         fail(
-            "schema_version must be integer "
-            f"{REAL_VERIFICATION_SCHEMA_VERSION} (schemas 1/2/3/4/5 are not a T05 "
-            "merchant-exchange-restored verification)"
+            "schema_version must be integer 7 (schemas 1/2/3/4/5/6 are not a "
+            "T06 network-availability-hint gating verification)"
         )
     case = report.get("case")
     if case != REAL_CASE_ID:
-        fail("case must be T05")
+        fail("case must be T06")
     if case not in REAL_CASE_PARENT_CONTROL:
         fail(f"unknown verification case {case!r}")
     if report.get("comparison_control") != REAL_CASE_PARENT_CONTROL[case]:
-        fail("comparison_control must be T04")
+        fail("comparison_control must be T05")
     if report.get("kind") != REAL_VERIFICATION_KIND:
         fail("kind mismatch")
     if report.get("run_id") != run_id:
@@ -1260,6 +1135,8 @@ def validate_verification_report(
         fail("image_id mismatch")
     if report.get("status") != "complete":
         fail("status is not complete")
+    if report.get("test_currency_only") is not True:
+        fail("test_currency_only must be boolean true")
     if report.get("real_services_executed") is not True:
         fail("real_services_executed must be boolean true")
     expected_checkout = REAL_CASE_EXPECTED_REAL_CHECKOUT[case]
@@ -1268,6 +1145,15 @@ def validate_verification_report(
             "real_checkout must be "
             f"{'true' if expected_checkout else 'false'} for case {case}"
         )
+    if report.get("not_android_evidence") is not True:
+        fail("not_android_evidence must be boolean true")
+    if report.get("evidence_scope") != T06_EVIDENCE_SCOPE:
+        fail(
+            "evidence_scope must be "
+            f"{T06_EVIDENCE_SCOPE!r} (local disposable Taler stack, not Android)"
+        )
+    if report.get("android_stack_used") is not False:
+        fail("android_stack_used must be boolean false")
 
     versions = _as_dict(report.get("versions"))
     for package in REAL_REQUIRED_VERSIONS:
@@ -1276,11 +1162,15 @@ def validate_verification_report(
             fail(f"missing version evidence for {package}")
 
     components = _as_dict(report.get("components"))
-    if "purchase" in components:
-        fail("T05 must not include a completed T02 purchase component")
-    for legacy in ("merchant_unreachable", "restriction"):
+    for legacy, label in (
+        ("purchase", "completed T02 purchase component"),
+        ("merchant_unreachable", "legacy T03 component"),
+        ("restriction", "legacy T02 component"),
+        ("merchant_exchange_denied", "legacy T04 component"),
+        ("merchant_exchange_restored", "legacy T05 component"),
+    ):
         if legacy in components:
-            fail(f"T05 must not include legacy T03 component {legacy}")
+            fail(f"T06 must not include {label} {legacy}")
     for name in REAL_REQUIRED_COMPONENTS:
         component = components.get(name)
         if not isinstance(component, dict):
@@ -1298,45 +1188,70 @@ def validate_verification_report(
     require_flags("tls", REAL_REQUIRED_TLS_FLAGS)
     require_flags("isolation", REAL_REQUIRED_ISOLATION_FLAGS)
     require_flags("funding", REAL_REQUIRED_FUNDING_FLAGS)
-    require_flags("merchant_exchange_denied", REAL_REQUIRED_T04_FLAGS)
-    require_flags("merchant_exchange_restored", REAL_REQUIRED_T05_FLAGS)
+    require_flags("network_hint_gating", REAL_REQUIRED_T06_FLAGS)
     require_flags("cleanup", REAL_REQUIRED_CLEANUP_FLAGS)
 
     funding = _as_dict(components.get("funding"))
     if funding.get("currency") != "TESTKUDOS":
         fail("funding evidence does not prove TESTKUDOS-only test currency")
+    if funding.get("balance_available") != "TESTKUDOS:4":
+        fail("funding evidence does not show the T06 TESTKUDOS:4 prefund")
+    if funding.get("withdraw_exit_code") != 0:
+        fail("funding evidence does not show a completed wallet withdrawal")
+
+    wallet_component = _as_dict(components.get("wallet"))
+    if (
+        wallet_component.get("withdrawal_state") != "done"
+        or wallet_component.get("balance_available") != "TESTKUDOS:4"
+    ):
+        fail("wallet component does not show the completed TESTKUDOS:4 prefund")
+
     merchant = _as_dict(components.get("merchant"))
     if (
-        merchant.get("t04_order_count") != 2
-        or merchant.get("t04_paid_order_count") != 0
-        or merchant.get("t04_claimed_order_count") != 2
-        or merchant.get("t04_order_status_counts") != {"claimed": 2}
+        merchant.get("order_create_http_status") not in (200, 201)
+        or merchant.get("order_detail_status") != 200
+        or merchant.get("order_detail_state") != "unpaid"
+        or merchant.get("order_detail_amount") != "TESTKUDOS:1"
+        or merchant.get("order_detail_unauthorized_status") not in (401, 403)
+        or merchant.get("order_created") is not True
+        or merchant.get("authenticated_order_detail_verified") is not True
     ):
-        fail("merchant component does not summarize two claimed unpaid T04 orders")
+        fail("merchant component does not summarize a created 100 MB unpaid T06 order")
     if (
-        merchant.get("t05_order_count") != 2
-        or merchant.get("t05_paid_order_count") != 2
-        or merchant.get("t05_claimed_order_count") != 0
-        or merchant.get("t05_order_status_counts") != {"paid": 2}
-        or merchant.get("t05_list_paid_flag_counts") != {"true": 2}
-        or merchant.get("t05_transfer_count") != 1
-        or merchant.get("t05_exchange_bank_credit_count") != 1
+        merchant.get("t06_order_count") != 2
+        or merchant.get("t06_paid_order_count") != 2
+        or merchant.get("t06_claimed_order_count") != 0
+        or merchant.get("t06_order_status_counts") != {"paid": 2}
+        or merchant.get("t06_list_paid_flag_counts") != {"true": 2}
+        or merchant.get("t06_claim_requests") != 2
+        or merchant.get("t06_claim_status_counts") != {"200": 2}
+        or merchant.get("t06_pay_requests") != 2
+        or merchant.get("t06_pay_status_counts") != {"200": 2}
+        or merchant.get("t06_transfer_count") != 1
+        or merchant.get("t06_exchange_bank_credit_count") != 1
     ):
-        fail("merchant component does not summarize two paid T05 orders")
+        fail("merchant component does not summarize two paid T06 orders")
 
-    # No raw payment URIs, request URLs, tokens or receipt secrets may appear
-    # in the sanitized verification report.
+    # No raw payment URIs, request URLs, tokens, transaction IDs or receipt
+    # secrets may appear in the sanitized verification report.
     serialized = json.dumps(report, sort_keys=True)
-    for forbidden in ("requestUrl", "access_token", "taler://", "payto://", "Bearer "):
+    for forbidden in (
+        "requestUrl",
+        "access_token",
+        "taler://",
+        "payto://",
+        "Bearer ",
+        "txn:payment:",
+    ):
         if forbidden in serialized:
             fail(f"sanitized report leaks forbidden secret marker {forbidden!r}")
 
     def require_balance(
         label: str,
         value: object,
-        *,
         available: str,
-        pending_outgoing: str,
+        *,
+        pending_outgoing: str = "TESTKUDOS:0",
         pending_incoming: str = "TESTKUDOS:0",
     ) -> None:
         snap = _as_dict(value)
@@ -1345,99 +1260,31 @@ def validate_verification_report(
             or snap.get("pending_incoming") != pending_incoming
             or snap.get("pending_outgoing") != pending_outgoing
             or snap.get("scope_currency") != "TESTKUDOS"
+            or snap.get("test_currency_balance_count") != 1
         ):
             fail(
-                f"T04 wallet balance {label} is not {available} with pending "
+                f"T06 wallet balance {label} is not {available} with pending "
                 f"outgoing {pending_outgoing} and incoming {pending_incoming}"
             )
 
-    def require_identity(
-        label: str,
-        status_obj: object,
-        *,
-        uid: int,
-        require_gid: bool = True,
-    ) -> None:
-        status = _as_dict(status_obj)
-        if (
-            status.get("real_uid") != uid
-            or status.get("effective_uid") != uid
-            or (require_gid and status.get("real_gid") != uid)
-            or (require_gid and status.get("effective_gid") != uid)
-            or status.get("groups") != []
-            or status.get("cap_eff") != "0000000000000000"
-            or status.get("cap_prm") != "0000000000000000"
-            or status.get("cap_inh") != "0000000000000000"
-            or status.get("no_new_privs") != 1
-        ):
-            fail(f"{label} is not the expected unprivileged UID-scoped actor")
+    def require_time_ordered_trace(label: str, trace_obj: object) -> None:
+        if not isinstance(trace_obj, list) or not trace_obj:
+            fail(f"T06 {label} state trace is missing")
+        last = -1.0
+        for entry in trace_obj:
+            if not isinstance(entry, dict):
+                fail(f"T06 {label} state trace entry is not an object")
+            elapsed = entry.get("elapsed_seconds")
+            if (
+                not isinstance(elapsed, (int, float))
+                or isinstance(elapsed, bool)
+                or elapsed < last
+            ):
+                fail(f"T06 {label} state trace is not time-ordered")
+            last = float(elapsed)
 
-    def require_process_identity(
-        label: str, identity_obj: object, *, uid: int
-    ) -> None:
-        identity = _as_dict(identity_obj)
-        if (
-            identity.get("running") is not True
-            or identity.get("real_uid") != uid
-            or identity.get("effective_uid") != uid
-            or identity.get("real_gid") != uid
-            or identity.get("effective_gid") != uid
-            or identity.get("cap_eff") != "0000000000000000"
-            or identity.get("cap_prm") != "0000000000000000"
-            or identity.get("cap_inh") != "0000000000000000"
-            or identity.get("no_new_privs") != 1
-        ):
-            fail(f"{label} is not proven to run as the expected unprivileged UID")
-
-    def require_probe_allowed(
-        label: str, probe_obj: object, *, address: str | None = None
-    ) -> None:
-        probe = _as_dict(probe_obj)
-        if (
-            probe.get("expected") != "allowed"
-            or probe.get("status") != "allowed"
-            or probe.get("tls_verified") is not True
-            or probe.get("tls_verified_without_insecure_flags") is not True
-            or probe.get("http_status") != 200
-            or probe.get("response_json_currency") != "TESTKUDOS"
-            or (address is not None and probe.get("address") != address)
-        ):
-            fail(f"{label} real TLS success control did not pass")
-
-    def require_probe_denied(label: str, probe_obj: object) -> None:
-        probe = _as_dict(probe_obj)
-        if (
-            probe.get("expected") != "denied"
-            or probe.get("status") != "blocked"
-            or probe.get("result_class") not in {"timeout", "network_denied"}
-            or probe.get("exchange_config_reached") is True
-        ):
-            fail(f"{label} forbidden probe was not blocked at the network layer")
-
-    def probe_map(probes_obj: object, label: str) -> dict[str, dict[str, object]]:
-        if not isinstance(probes_obj, list) or not probes_obj:
-            fail(f"T04 {label} probes are missing")
-        return {
-            str(item.get("name")): item
-            for item in probes_obj
-            if isinstance(item, dict)
-        }
-
-    def require_t04_order(
-        label: str, order_obj: object
-    ) -> tuple[dict[str, object], dict[str, object]]:
-        order = _as_dict(order_obj)
-        if order.get("order_create_http_status") not in (200, 201):
-            fail(f"T04 {label} order was not created while merchant was up")
-        if order.get("initial_order_status") not in ("unpaid", "claimed"):
-            fail(f"T04 {label} initial merchant private order was not unpaid")
-        if order.get("order_detail_unauthorized_status") not in (401, 403):
-            fail(f"T04 {label} initial private order detail exposed without auth")
-        if order.get("order_amount") != "TESTKUDOS:1":
-            fail(f"T04 {label} order amount is not TESTKUDOS:1")
-        if order.get("entitlement_bytes") != 100_000_000:
-            fail(f"T04 {label} order does not prove a 100,000,000-byte entitlement")
-        product = _as_dict(order.get("product"))
+    def require_product(label: str, product_obj: object) -> None:
+        product = _as_dict(product_obj)
         if (
             product.get("product_id") != "isoc-100mb"
             or product.get("quantity") != 100
@@ -1445,1966 +1292,1219 @@ def validate_verification_report(
             or product.get("price") != "TESTKUDOS:1"
             or "100000000" not in str(product.get("description") or "")
         ):
-            fail(f"T04 {label} product is not the expected 100 MB TESTKUDOS:1 entitlement")
-        final = _as_dict(order.get("final"))
-        if (
-            final.get("order_status") != "claimed"
-            or final.get("completed_payment_absent") is not True
-            or final.get("deposit_total") != "TESTKUDOS:0"
-            or final.get("last_payment_present") is not False
-            or final.get("wired") is not False
-            or final.get("refunded") is not False
-            or final.get("order_detail_unauthorized_status") not in (401, 403)
-        ):
-            fail(f"T04 {label} merchant private order shows a completed payment or exposure")
-        return order, final
+            fail(f"T06 {label} product is not the expected 100 MB TESTKUDOS:1 entitlement")
 
-    def require_nft_delta(
+    def require_order_created(label: str, order_obj: object) -> None:
+        order = _as_dict(order_obj)
+        if order.get("order_create_http_status") not in (200, 201):
+            fail(f"T06 {label} order was not created while merchant was reachable")
+        if order.get("initial_order_status") != "unpaid":
+            fail(f"T06 {label} initial merchant private order was not unpaid")
+        if order.get("order_detail_unauthorized_status") not in (401, 403):
+            fail(f"T06 {label} initial private order detail exposed without auth")
+        if order.get("order_amount") != "TESTKUDOS:1":
+            fail(f"T06 {label} order amount is not TESTKUDOS:1")
+        if order.get("entitlement_bytes") != 100_000_000:
+            fail(f"T06 {label} order does not prove a 100,000,000-byte entitlement")
+        require_product(label, order.get("product"))
+
+    def require_unpaid_order(label: str, detail_obj: object, status: str) -> None:
+        detail = _as_dict(detail_obj)
+        if (
+            detail.get("order_status") != status
+            or detail.get("completed_payment_absent") is not True
+            or detail.get("deposit_total") != "TESTKUDOS:0"
+            or detail.get("last_payment_present") is not False
+            or detail.get("wired") is not False
+            or detail.get("refunded") is not False
+            or detail.get("order_detail_unauthorized_status") not in (401, 403)
+        ):
+            fail(f"T06 {label} merchant private order shows payment, wire or exposure")
+
+    def require_paid_unwired_detail(label: str, detail_obj: object) -> None:
+        detail = _as_dict(detail_obj)
+        if (
+            detail.get("order_status") != "paid"
+            or detail.get("completed_payment_absent") is not False
+            or detail.get("deposit_total") != "TESTKUDOS:0"
+            or detail.get("last_payment_present") is not True
+            or detail.get("wired") is not False
+            or detail.get("refunded") is not False
+            or detail.get("order_detail_unauthorized_status") not in (401, 403)
+        ):
+            fail(f"T06 {label} merchant order is not paid with deposit TESTKUDOS:0, not wired, and auth-protected")
+
+    def require_settled_detail(label: str, detail_obj: object) -> None:
+        detail = _as_dict(detail_obj)
+        if (
+            detail.get("order_status") != "paid"
+            or detail.get("completed_payment_absent") is not False
+            or detail.get("deposit_total") != "TESTKUDOS:1"
+            or detail.get("deposit_total_raw") != "TESTKUDOS:1"
+            or detail.get("last_payment_present") is not True
+            or detail.get("wired") is not True
+            or detail.get("refunded") is not False
+            or detail.get("order_detail_unauthorized_status") not in (401, 403)
+        ):
+            fail(f"T06 {label} settlement order is not paid, deposit TESTKUDOS:1, wired, no refund")
+
+    def require_orders_summary(
+        label: str,
+        value: object,
+        *,
+        order_count: int,
+        statuses: dict[str, int],
+        paid: int,
+        claimed: int,
+        flags: dict[str, int],
+    ) -> None:
+        summary = _as_dict(value)
+        if summary != {
+            "order_count": order_count,
+            "order_status_counts": statuses,
+            "paid_order_count": paid,
+            "claimed_order_count": claimed,
+            "list_paid_flag_counts": flags,
+        }:
+            fail(f"T06 {label} merchant private order summary is wrong")
+
+    def require_hint_api(label: str, api_obj: object, available: bool) -> None:
+        api = _as_dict(api_obj)
+        seconds = api.get("seconds")
+        if (
+            api.get("requested_is_network_available") is not available
+            or api.get("cli_exit_code") != 0
+            or api.get("response_type") != "response"
+            or api.get("operation") != "hintNetworkAvailability"
+            or api.get("result") != {}
+            or not isinstance(seconds, (int, float))
+            or isinstance(seconds, bool)
+            or seconds < 0
+        ):
+            fail(
+                f"T06 {label} hintNetworkAvailability response is not the "
+                f"confirmed {str(available).lower()} wallet API response"
+            )
+
+    def require_clear_task(label: str, task_obj: object) -> None:
+        task = _as_dict(task_obj)
+        if task.get("task_present") is not False or task.get("matching_task_count") != 0:
+            fail(f"T06 {label} payment task was not cleared")
+        if not isinstance(task.get("last_error"), dict):
+            fail(f"T06 {label} payment task error summary is missing")
+
+    def require_dialog_proposed_state(label: str, state_obj: object) -> None:
+        state = _as_dict(state_obj)
+        if (
+            state.get("type") != "payment"
+            or state.get("major") != "dialog"
+            or state.get("minor") != "proposed"
+            or state.get("has_order_info") is not True
+            or state.get("has_contract_terms") is not False
+        ):
+            fail(f"T06 {label} wallet transaction is not dialog/proposed with order info and no contract terms")
+
+    def require_dialog_db(label: str, db_obj: object) -> None:
+        db = _as_dict(db_obj)
+        db_error = _as_dict(db.get("retry_last_error"))
+        if (
+            db.get("status_name") != "DialogProposed"
+            or db.get("purchase_status") != 0x01010000
+            or db.get("status_pending_downloading_proposal") is not False
+            or db.get("status_pending_paying") is not False
+            or db.get("status_done") is not False
+            or db.get("download_present") is not True
+            or db.get("merchant_pay_sig_present") is not False
+            or db.get("timestamp_successful_pay_present") is not False
+            or db.get("abort_reason_present") is not False
+            or db.get("fail_reason_present") is not False
+            or db_error.get("present") is not False
+        ):
+            fail(f"T06 {label} wallet DB does not prove DialogProposed with download present and no signature/timestamp")
+
+    def require_done_db(label: str, entry_obj: object) -> None:
+        entry = _as_dict(entry_obj)
+        db_error = _as_dict(entry.get("retry_last_error"))
+        if (
+            entry.get("purchase_row_count") != 1
+            or entry.get("purchase_status") != 0x05000000
+            or entry.get("status_name") != "Done"
+            or entry.get("status_done") is not True
+            or entry.get("status_pending_downloading_proposal") is not False
+            or entry.get("status_pending_paying") is not False
+            or entry.get("status_suspended_paying") is not False
+            or entry.get("status_aborted_proposal_refused") is not False
+            or entry.get("status_failed_claim") is not False
+            or entry.get("merchant_pay_sig_present") is not True
+            or entry.get("timestamp_successful_pay_present") is not True
+            or entry.get("download_present") is not True
+            or entry.get("retry_row_present") is not False
+            or db_error.get("present") is not False
+            or entry.get("abort_reason_present") is not False
+            or entry.get("fail_reason_present") is not False
+        ):
+            fail(f"T06 {label} wallet DB is not Done with signature/timestamp, download present and no retry row")
+
+    def require_done_db_block(label: str, db_obj: object) -> dict[str, object]:
+        db = _as_dict(db_obj)
+        orders = _as_dict(db.get("orders"))
+        if (
+            db.get("purchase_total_rows") != 2
+            or db.get("purchase_status_counts") != {"Done": 2}
+            or db.get("done_purchase_count") != 2
+            or db.get("aborted_proposal_refused_count") != 0
+            or db.get("pending_downloading_count") != 0
+            or db.get("failed_claim_count") != 0
+            or db.get("contract_terms_row_count") != 2
+            or not isinstance(db.get("operation_retries_row_count"), int)
+            or isinstance(db.get("operation_retries_row_count"), bool)
+            or db.get("operation_retries_row_count") < 0
+        ):
+            fail(f"T06 {label} wallet DB aggregate does not show exactly two Done purchases")
+        for key in ("a", "b"):
+            require_done_db(f"{label} order {key}", orders.get(key))
+        return db
+
+    def require_done_tx_summary(label: str, tx_obj: object) -> None:
+        tx = _as_dict(tx_obj)
+        if (
+            tx.get("withdrawal_done_count") != 1
+            or tx.get("payment_transaction_count") != 2
+            or tx.get("pending_payment_count") != 0
+            or tx.get("suspended_payment_count") != 0
+            or tx.get("done_payment_count") != 2
+            or tx.get("aborted_payment_count") != 0
+            or tx.get("aborted_refused_payment_count") != 0
+        ):
+            fail(f"T06 {label} wallet transactions must be one withdrawal and two done payments only")
+        if tx.get("orders") != {
+            "a": {
+                "present": True,
+                "transaction_count": 1,
+                "major": "done",
+                "minor": None,
+            },
+            "b": {
+                "present": True,
+                "transaction_count": 1,
+                "major": "done",
+                "minor": None,
+            },
+        }:
+            fail(f"T06 {label} wallet transactions do not map exactly one done transaction each to orders a and b")
+
+    def require_pay_log(
+        label: str, pay_obj: object, *, requests: int, statuses: dict[str, int]
+    ) -> None:
+        pay = _as_dict(pay_obj)
+        if (
+            pay.get("pay_requests") != requests
+            or pay.get("pay_statuses") != statuses
+        ):
+            fail(f"T06 {label} merchant /pay log is not {requests} request(s) with statuses {statuses}")
+        for key in (
+            "log_line_count",
+            "pay_phase12_count",
+            "pay_phase14_count",
+            "pay_suspended_phase11_count",
+        ):
+            value = pay.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                fail(f"T06 {label} merchant /pay log summary field {key} is missing")
+
+    def require_claim_stats(
+        label: str, claim_obj: object, *, requests: int, statuses: dict[str, int]
+    ) -> None:
+        claim = _as_dict(claim_obj)
+        if (
+            claim.get("claim_requests") != requests
+            or claim.get("claim_statuses") != statuses
+        ):
+            fail(f"T06 {label} merchant /claim log is not {requests} request(s) with statuses {statuses}")
+
+    def require_pay_delta(
         label: str,
         delta_obj: object,
         *,
-        require_buyer_drop: bool,
-        seller_rule_keys: tuple[str, ...] = T04_NFT_SELLER_RULE_KEYS,
+        requests: int,
+        status_200: int,
+        status_504: int = 0,
     ) -> None:
         delta = _as_dict(delta_obj)
-        for key in seller_rule_keys:
-            entry = _as_dict(delta.get(key))
-            if not isinstance(entry.get("packets_delta"), int) or entry["packets_delta"] < 1:
-                fail(f"T04 {label} seller drop counter {key} did not increase")
-        if require_buyer_drop:
-            entry = _as_dict(delta.get("buyer_drop_all"))
-            if not isinstance(entry.get("packets_delta"), int) or entry["packets_delta"] < 1:
-                fail(f"T04 {label} buyer drop-all counter did not increase")
+        if (
+            delta.get("pay_requests_delta") != requests
+            or delta.get("status_200_delta") != status_200
+            or delta.get("status_504_delta") != status_504
+            or delta.get("phase14_delta") != requests
+        ):
+            fail(f"T06 {label} merchant /pay delta is not {requests} request(s) with {status_200} 200 and no extra charge")
+        statuses_delta = _as_dict(delta.get("pay_statuses_delta"))
+        if any(value != 0 for code, value in statuses_delta.items() if code not in {"200", "504"}):
+            fail(f"T06 {label} merchant /pay statuses show unexpected responses")
 
-    def require_nginx_counts_equal(label: str, counts_obj: object) -> None:
-        counts = _as_dict(counts_obj)
-        before = _as_dict(counts.get("before"))
-        after = _as_dict(counts.get("after"))
-        if before != after:
-            fail(f"T04 {label} denied probe reached nginx")
-
-    def require_nginx_increase(
-        label: str, counts_obj: object, *, hosts: tuple[str, ...]
-    ) -> None:
-        counts = _as_dict(counts_obj)
-        before = _as_dict(counts.get("before"))
-        after = _as_dict(counts.get("after"))
-        for host in hosts:
-            b = before.get(host)
-            a = after.get(host)
-            if not isinstance(b, int) or not isinstance(a, int) or a <= b:
-                fail(f"T04 {label} did not observe an allowed HTTPS request to {host}")
-
-    def require_pending_observation(
+    def require_probe_batch(
         label: str,
-        obs_obj: object,
-        *,
-        before_available: str,
-        before_pending_out: str,
-        after_available: str,
-        after_pending_out: str,
-        require_buyer_drop: bool,
+        batch_obj: object,
+        baseline_text: str,
+        baseline_rule_keys: list[str],
     ) -> None:
-        obs = _as_dict(obs_obj)
-        max_wait = obs.get("max_wait_seconds")
-        observed_seconds = obs.get("observation_seconds")
-        if obs.get("bounded") is not True:
-            fail(f"T04 {label} pending payment observation is not bounded")
-        if (
-            not isinstance(max_wait, (int, float))
-            or isinstance(max_wait, bool)
-            or max_wait <= 0
-            or max_wait > T04_WALLET_MAX_OBSERVATION_SECONDS + 0.001
-            or not isinstance(observed_seconds, (int, float))
-            or isinstance(observed_seconds, bool)
-            or observed_seconds < 0
-            or observed_seconds > max_wait + 5.0
-            or not isinstance(obs.get("deadline_hit"), bool)
-        ):
-            fail(f"T04 {label} pending payment observation exceeded its time bound")
-        confirm = _as_dict(obs.get("confirm_pay"))
-        if confirm.get("response_present") is True:
-            if (
-                confirm.get("result_type") != "pending"
-                or confirm.get("last_error_code") != T04_ACCEPTED_WALLET_ERROR_CODE
-                or confirm.get("last_error_http") != 504
-                or confirm.get("merchant_error_code") != T04_ACCEPTED_MERCHANT_ERROR_CODE
-                or confirm.get("request_method") != "POST"
-                or confirm.get("has_request_url") is not True
-            ):
-                fail(
-                    f"T04 {label} confirmPay pending/error result does not prove the "
-                    "exchange-timeout 504 state"
-                )
-        elif not (
-            confirm.get("cli_terminated_after_bound") is True
-            and confirm.get("cli_exit_observed") is False
-        ):
-            fail(
-                f"T04 {label} confirmPay neither returned a pending/error result nor "
-                "recorded a bounded CLI timeout"
-            )
-        task = _as_dict(obs.get("task_snapshot"))
-        if task.get("task_present") is not True or task.get("matching_task_count") != 1:
-            fail(f"T04 {label} wallet pending payment task is not present")
-        task_error = _as_dict(task.get("last_error"))
-        if (
-            task_error.get("present") is not True
-            or task_error.get("code") != T04_ACCEPTED_WALLET_ERROR_CODE
-            or task_error.get("http_status") != 504
-            or task_error.get("merchant_error_code") != T04_ACCEPTED_MERCHANT_ERROR_CODE
-            or task_error.get("request_method") != "POST"
-            or task_error.get("has_request_url") is not True
-        ):
-            fail(f"T04 {label} wallet task error is not the expected 7005/504/2011 state")
-        counter = task.get("retry_counter")
-        first_try = _as_dict(task.get("first_try"))
-        next_try = _as_dict(task.get("next_try"))
-        offset = task.get("next_retry_offset_ms")
-        if (
-            not isinstance(counter, int)
-            or isinstance(counter, bool)
-            or counter < 0
-            or first_try.get("present") is not True
-            or next_try.get("present") is not True
-            or not isinstance(offset, int)
-            or offset <= 0
-        ):
-            fail(f"T04 {label} wallet pending task retry schedule is not proven")
-        state = _as_dict(obs.get("transaction_state"))
-        if (
-            state.get("type") != "payment"
-            or state.get("major") != "pending"
-            or state.get("minor") != "submit-payment"
-            or state.get("has_order_info") is not True
-        ):
-            fail(f"T04 {label} wallet transaction is not pending/submit-payment")
-        detail = _as_dict(obs.get("merchant_private_while_pending"))
-        if (
-            detail.get("order_status") != "claimed"
-            or detail.get("completed_payment_absent") is not True
-            or detail.get("deposit_total") != "TESTKUDOS:0"
-            or detail.get("last_payment_present") is not False
-            or detail.get("wired") is not False
-            or detail.get("refunded") is not False
-            or detail.get("order_detail_unauthorized_status") not in (401, 403)
-        ):
-            fail(
-                f"T04 {label} merchant private order shows premature payment, "
-                "authorization or exposure"
-            )
-        db = _as_dict(obs.get("wallet_db_pending"))
-        db_error = _as_dict(db.get("retry_last_error"))
-        if (
-            db.get("purchase_row_count") != 1
-            or db.get("status_pending_paying") is not True
-            or db.get("status_name") != "PendingPaying"
-            or db.get("purchase_status") != 0x01000001
-            or db.get("status_done") is not False
-            or db.get("status_pending_downloading_proposal") is not False
-            or db.get("status_aborted_proposal_refused") is not False
-            or db.get("status_failed_claim") is not False
-            or db.get("merchant_pay_sig_present") is not False
-            or db.get("timestamp_successful_pay_present") is not False
-            or db.get("download_present") is not True
-            or db.get("stored_merchant_base_url_matches") is not True
-            or db.get("retry_row_present") is not True
-            or db.get("retry_first_try_present") is not True
-            or db.get("retry_next_retry_present") is not True
-            or db_error.get("code") != T04_ACCEPTED_WALLET_ERROR_CODE
-        ):
-            fail(
-                f"T04 {label} wallet DB does not prove PendingPaying without "
-                "payment signature, timestamp or authorization"
-            )
-        pay = _as_dict(obs.get("merchant_pay_log"))
-        pay_delta = _as_dict(pay.get("delta"))
-        if (
-            not isinstance(pay_delta.get("pay_requests_delta"), int)
-            or pay_delta["pay_requests_delta"] < 1
-            or not isinstance(pay_delta.get("status_504_delta"), int)
-            or pay_delta["status_504_delta"] < 1
-            or pay_delta.get("status_200_delta") != 0
-            or not isinstance(pay_delta.get("phase14_delta"), int)
-            or pay_delta["phase14_delta"] < 1
-        ):
-            fail(f"T04 {label} merchant /pay log does not prove an exchange-timeout 504")
-        # During payment the seller-UID merchant backends reach the exchange
-        # over IPv4 only; IPv6 and loopback-backend rules were already proven
-        # by the active probes above.
-        require_nft_delta(
-            f"{label} during payment",
-            obs.get("nft_rule_counter_delta"),
-            require_buyer_drop=require_buyer_drop,
-            seller_rule_keys=("seller_exchange_drop_ipv4",),
-        )
-        require_balance(
-            f"{label} before attempt",
-            obs.get("wallet_balance_before_attempt"),
-            available=before_available,
-            pending_outgoing=before_pending_out,
-        )
-        require_balance(
-            f"{label} after attempt",
-            obs.get("wallet_balance_after_attempt"),
-            available=after_available,
-            pending_outgoing=after_pending_out,
-        )
-
-    med = _as_dict(components.get("merchant_exchange_denied"))
-
-    # Actor isolation, least privilege and private merchant API protection.
-    actor_evidence = _as_dict(med.get("actor_evidence"))
-    actor_identities = _as_dict(med.get("actor_identities"))
-    require_identity(
-        "T04 buyer probe process identity",
-        actor_identities.get("buyer_identity_status"),
-        uid=T02_BUYER_UID,
-    )
-    require_identity(
-        "T04 seller probe process identity",
-        actor_identities.get("seller_identity_status"),
-        uid=T02_SELLER_UID,
-    )
-    role_evidence = _as_dict(actor_evidence.get("seller_database_role"))
-    if (
-        role_evidence.get("role_present") is not True
-        or role_evidence.get("role_name") != "seller"
-        or role_evidence.get("role_superuser") is not False
-        or role_evidence.get("role_createdb") is not False
-        or role_evidence.get("role_createrole") is not False
-        or role_evidence.get("role_can_login") is not True
-        or role_evidence.get("merchant_database_owner") != "seller"
-        or role_evidence.get("merchant_database_owner_matches_seller") is not True
-        or role_evidence.get("least_privilege") is not True
-    ):
-        fail("seller database role is not least-privilege owner of the merchant database")
-    tree_evidence = _as_dict(actor_evidence.get("merchant_tree"))
-    if tree_evidence.get("tree_owned_by_seller") is not True:
-        fail("merchant config/home/runtime tree is not owned by the seller UID")
-    require_process_identity(
-        "merchant-httpd process",
-        actor_evidence.get("merchant_httpd_process_identity"),
-        uid=T02_SELLER_UID,
-    )
-    require_process_identity(
-        "merchant-keyupdate process",
-        actor_evidence.get("merchant_keyupdate_process_identity"),
-        uid=T02_SELLER_UID,
-    )
-    wallet_identity = _as_dict(actor_evidence.get("wallet_process_identity"))
-    if (
-        wallet_identity.get("real_uid") != T02_BUYER_UID
-        or wallet_identity.get("effective_uid") != T02_BUYER_UID
-        or wallet_identity.get("cap_eff") != "0000000000000000"
-        or wallet_identity.get("no_new_privs") != 1
-        or wallet_identity.get("wallet_db_owner_uid") != T02_BUYER_UID
-        or wallet_identity.get("wallet_socket_owner_uid") != T02_BUYER_UID
-    ):
-        fail("wallet process is not proven to run as the restricted buyer UID")
-    os_users = actor_evidence.get("os_users")
-    if not isinstance(os_users, list) or not {
-        (entry.get("name"), entry.get("uid"), entry.get("gid"))
-        for entry in os_users
-        if isinstance(entry, dict)
-    }.issuperset(
-        {
-            ("buyer", T02_BUYER_UID, T02_BUYER_UID),
-            ("seller", T02_SELLER_UID, T02_SELLER_UID),
+        batch = _as_dict(batch_obj)
+        if batch.get("ok") is not True:
+            fail(f"T06 {label} restricted probe batch is not ok")
+        if batch.get("buyer_probes_all_expectations_met") is not True:
+            fail(f"T06 {label} settled probe expectations are not reported as met")
+        probes = batch.get("buyer_probes")
+        if not isinstance(probes, list) or len(probes) != 13:
+            fail(f"T06 {label} must contain 13 buyer probes")
+        if batch.get("buyer_probe_count") != 13:
+            fail(f"T06 {label} buyer probe count is not 13")
+        by_name = {
+            str(item.get("name")): item for item in probes if isinstance(item, dict)
         }
-    ):
-        fail("disposable buyer/seller OS account evidence is incomplete")
-
-    # Pre-denial positive controls: seller and unrestricted buyer are online.
-    pre = _as_dict(med.get("pre_denial"))
-    pre_seller = probe_map(pre.get("seller_probes"), "pre-denial seller")
-    for name in (
-        "seller_exchange_https_ipv4",
-        "seller_exchange_https_ipv6",
-    ):
-        require_probe_allowed(f"T04 pre-denial seller {name}", pre_seller.get(name))
-    pre_buyer = probe_map(pre.get("buyer_probes"), "pre-denial buyer")
-    for name in (
-        "buyer_exchange_https_ipv4",
-        "buyer_exchange_https_ipv6",
-        "buyer_bank_https_ipv4",
-        "buyer_merchant_https_ipv4",
-    ):
-        require_probe_allowed(f"T04 pre-denial buyer {name}", pre_buyer.get(name))
-    pre_nginx = _as_dict(pre.get("nginx_config_counts"))
-    pre_before = _as_dict(pre_nginx.get("before"))
-    pre_after = _as_dict(pre_nginx.get("after"))
-    if (
-        not isinstance(pre_after.get("exchange.taler.test"), int)
-        or not isinstance(pre_before.get("exchange.taler.test"), int)
-        or pre_after["exchange.taler.test"]
-        < pre_before["exchange.taler.test"] + 4
-        or pre_after.get("bank.taler.test", 0)
-        <= pre_before.get("bank.taler.test", 0)
-        or pre_after.get("merchant.taler.test", 0)
-        <= pre_before.get("merchant.taler.test", 0)
-    ):
-        fail("T04 pre-denial seller/buyer HTTPS controls did not reach all services")
-
-    # Scenario 1: seller exchange denied while buyer remains online.
-    scenario_1 = _as_dict(med.get("scenario_1"))
-    require_t04_order("scenario_1", scenario_1.get("order"))
-    rules_s1 = str(scenario_1.get("restriction_nft_rules") or "")
-    for fragment in (
-        f"skuid {T02_SELLER_UID}",
-        "ip daddr 127.0.0.12 tcp dport 8443",
-        "ip6 daddr ::1 tcp dport 8443",
-        "ip daddr 127.0.0.1 tcp dport 8081",
-        "drop",
-    ):
-        if fragment not in rules_s1:
-            fail(f"T04 scenario_1 nft rules are missing {fragment!r}")
-    if f"skuid {T02_BUYER_UID}" in rules_s1:
-        fail("T04 scenario_1 rules unexpectedly restrict the online buyer")
-    s1_rule_counters = _as_dict(scenario_1.get("restriction_rule_counters_before"))
-    for key in T04_NFT_SELLER_RULE_KEYS:
-        if not isinstance(_as_dict(s1_rule_counters.get(key)), dict):
-            fail(f"T04 scenario_1 nft rule counter {key} is missing")
-    restart_s1 = _as_dict(scenario_1.get("merchant_restart"))
-    if (
-        restart_s1.get("config_http_status") != 200
-        or restart_s1.get("config_currency") != "TESTKUDOS"
-    ):
-        fail("T04 scenario_1 merchant backend did not restart healthy as seller")
-    require_process_identity(
-        "T04 scenario_1 restarted merchant-httpd process",
-        restart_s1.get("merchant_httpd_process_identity"),
-        uid=T02_SELLER_UID,
-    )
-    require_process_identity(
-        "T04 scenario_1 restarted merchant-keyupdate process",
-        restart_s1.get("merchant_keyupdate_process_identity"),
-        uid=T02_SELLER_UID,
-    )
-    s1_seller_denied = probe_map(
-        scenario_1.get("seller_denied_probes"), "scenario_1 seller denied"
-    )
-    for name in (
-        "seller_exchange_https_ipv4",
-        "seller_exchange_https_ipv6",
-        "seller_exchange_backend_8081",
-    ):
-        require_probe_denied(
-            f"T04 scenario_1 seller {name}", s1_seller_denied.get(name)
-        )
-    require_nginx_counts_equal(
-        "scenario_1 seller denied probe",
-        scenario_1.get("seller_denied_probe_nginx_config_counts"),
-    )
-    require_nft_delta(
-        "scenario_1 seller probe",
-        scenario_1.get("seller_probe_rule_counter_delta"),
-        require_buyer_drop=False,
-    )
-    s1_buyer_online = probe_map(
-        scenario_1.get("buyer_online_probes"), "scenario_1 buyer online"
-    )
-    for name in (
-        "buyer_exchange_https_ipv4",
-        "buyer_exchange_https_ipv6",
-        "buyer_bank_https_ipv4",
-        "buyer_merchant_https_ipv4",
-    ):
-        require_probe_allowed(
-            f"T04 scenario_1 online buyer {name}", s1_buyer_online.get(name)
-        )
-    require_nginx_increase(
-        "scenario_1 buyer online probes",
-        scenario_1.get("buyer_online_probe_nginx_config_counts"),
-        hosts=("exchange.taler.test", "bank.taler.test", "merchant.taler.test"),
-    )
-    prepare_s1 = _as_dict(scenario_1.get("wallet_prepare"))
-    if (
-        not str(prepare_s1.get("transaction_id") or "").startswith("txn:payment:")
-        or prepare_s1.get("cli_exit_code") != 0
-    ):
-        fail("T04 scenario_1 wallet claim/prepare did not create a payment transaction")
-    claims_s1 = _as_dict(scenario_1.get("claim_nginx_stats"))
-    claims_s1_before = _as_dict(claims_s1.get("before")).get("claim_requests")
-    claims_s1_after = _as_dict(claims_s1.get("after")).get("claim_requests")
-    if (
-        not isinstance(claims_s1_before, int)
-        or not isinstance(claims_s1_after, int)
-        or claims_s1_after <= claims_s1_before
-    ):
-        fail("T04 scenario_1 wallet claim did not reach the merchant")
-    after_prepare_s1 = _as_dict(scenario_1.get("merchant_private_after_prepare"))
-    if (
-        after_prepare_s1.get("order_status") != "claimed"
-        or after_prepare_s1.get("completed_payment_absent") is not True
-    ):
-        fail("T04 scenario_1 order was not claimed and unpaid after prepare")
-    require_pending_observation(
-        "scenario_1",
-        scenario_1.get("wallet_observation"),
-        before_available="TESTKUDOS:3",
-        before_pending_out="TESTKUDOS:0",
-        after_available="TESTKUDOS:2",
-        after_pending_out="TESTKUDOS:1",
-        require_buyer_drop=False,
-    )
-
-    # Scenario 2: both seller and buyer exchange denied, local merchant reachable.
-    scenario_2 = _as_dict(med.get("scenario_2"))
-    require_t04_order("scenario_2", scenario_2.get("order"))
-    rules_s2 = str(scenario_2.get("restriction_nft_rules") or "")
-    for fragment in (
-        f"skuid {T02_SELLER_UID}",
-        f"skuid {T02_BUYER_UID}",
-        "ip daddr 127.0.0.13 tcp dport 8443",
-        "accept",
-        "drop",
-    ):
-        if fragment not in rules_s2:
-            fail(f"T04 scenario_2 nft rules are missing {fragment!r}")
-    s2_rule_counters = _as_dict(scenario_2.get("restriction_rule_counters_before"))
-    for key in (*T04_NFT_SELLER_RULE_KEYS, *T04_NFT_BUYER_RULE_KEYS):
-        if not isinstance(_as_dict(s2_rule_counters.get(key)), dict):
-            fail(f"T04 scenario_2 nft rule counter {key} is missing")
-    s2_buyer_probes = probe_map(
-        scenario_2.get("buyer_denied_probes"), "scenario_2 buyer"
-    )
-    for name in REAL_REQUIRED_BUYER_DENIED_PROBES:
-        probe = _as_dict(s2_buyer_probes.get(name))
-        if name == "proxy_via_merchant_exchange":
+        expected_names = set(REAL_REQUIRED_BUYER_DENIED_PROBES) | {"merchant_https_ipv4"}
+        if set(by_name) != expected_names:
+            fail(f"T06 {label} buyer probe names do not match the restricted merchant-only probe set")
+        for name in REAL_REQUIRED_BUYER_DENIED_PROBES:
+            probe = _as_dict(by_name.get(name))
             if (
-                probe.get("status") not in {"blocked", "failed", "refused"}
+                probe.get("expected") != "denied"
+                or probe.get("status") == "allowed"
+                or probe.get("status") not in {"blocked", "failed", "refused"}
                 or probe.get("http_status") == 200
                 or probe.get("exchange_config_reached") is not False
+                or probe.get("tls_verified") is True
             ):
-                fail("T04 scenario_2 buyer proxy bypass through merchant did not fail closed")
-        else:
-            require_probe_denied(f"T04 scenario_2 buyer {name}", probe)
-    s2_merchant_probe = _as_dict(s2_buyer_probes.get("merchant_https_ipv4"))
-    require_probe_allowed(
-        "T04 scenario_2 buyer merchant HTTPS",
-        s2_merchant_probe,
-        address=T02_BUYER_ALLOWED_IP,
-    )
-    if T02_BUYER_ALLOWED_IP not in (s2_merchant_probe.get("resolved_addresses") or []):
-        fail("T04 scenario_2 buyer merchant probe did not resolve to local merchant")
-    require_probe_allowed(
-        "T04 scenario_2 buyer merchant TLS probe",
-        scenario_2.get("buyer_merchant_tls_probe"),
-        address=T02_BUYER_ALLOWED_IP,
-    )
-    s2_buyer_nginx = _as_dict(scenario_2.get("buyer_probe_nginx_config_counts"))
-    s2_buyer_before = _as_dict(s2_buyer_nginx.get("before"))
-    s2_buyer_after = _as_dict(s2_buyer_nginx.get("after"))
-    if (
-        s2_buyer_after.get("merchant.taler.test", 0)
-        <= s2_buyer_before.get("merchant.taler.test", 0)
-        or s2_buyer_after.get("exchange.taler.test", 0)
-        != s2_buyer_before.get("exchange.taler.test", 0)
-        or s2_buyer_after.get("bank.taler.test", 0)
-        != s2_buyer_before.get("bank.taler.test", 0)
-    ):
-        fail(
-            "T04 scenario_2 buyer probes did not show merchant reachability "
-            "with exchange/bank silence"
+                fail(f"T06 {label} buyer {name} forbidden probe was not blocked at the network layer")
+            if probe.get("status") == "blocked" and probe.get("result_class") not in {
+                "timeout",
+                "network_denied",
+            }:
+                fail(f"T06 {label} buyer {name} forbidden probe was not blocked at the network layer")
+            if not isinstance(probe.get("result_class"), str) or not probe.get(
+                "result_class"
+            ):
+                fail(f"T06 {label} buyer {name} forbidden probe has no result class")
+
+        def require_merchant_tls(prefix: str, probe_obj: object) -> None:
+            probe = _as_dict(probe_obj)
+            if (
+                probe.get("name") != "merchant_https_ipv4"
+                or probe.get("expected") != "allowed"
+                or probe.get("status") != "allowed"
+                or probe.get("address") != "127.0.0.13"
+                or "127.0.0.13" not in (probe.get("resolved_addresses") or [])
+                or probe.get("tls_verified") is not True
+                or probe.get("tls_verified_without_insecure_flags") is not True
+                or probe.get("http_status") != 200
+                or probe.get("response_json_currency") != "TESTKUDOS"
+            ):
+                fail(f"{prefix} real TLS success control did not pass")
+
+        require_merchant_tls(
+            f"T06 {label} buyer merchant TLS probe",
+            by_name.get("merchant_https_ipv4"),
         )
-    require_nft_delta(
-        "scenario_2 buyer probe",
-        scenario_2.get("buyer_probe_rule_counter_delta"),
-        require_buyer_drop=True,
-    )
-    s2_seller_denied = probe_map(
-        scenario_2.get("seller_denied_probes"), "scenario_2 seller denied"
-    )
-    for name in (
-        "seller_exchange_https_ipv4",
-        "seller_exchange_https_ipv6",
-        "seller_exchange_backend_8081",
-    ):
-        require_probe_denied(
-            f"T04 scenario_2 seller {name}", s2_seller_denied.get(name)
-        )
-    require_nginx_counts_equal(
-        "scenario_2 seller denied probe",
-        scenario_2.get("seller_denied_probe_nginx_config_counts"),
-    )
-    prepare_s2 = _as_dict(scenario_2.get("wallet_prepare"))
-    if (
-        not str(prepare_s2.get("transaction_id") or "").startswith("txn:payment:")
-        or prepare_s2.get("cli_exit_code") != 0
-    ):
-        fail("T04 scenario_2 wallet claim/prepare did not create a payment transaction")
-    claims_s2 = _as_dict(scenario_2.get("claim_nginx_stats"))
-    claims_s2_before = _as_dict(claims_s2.get("before")).get("claim_requests")
-    claims_s2_after = _as_dict(claims_s2.get("after")).get("claim_requests")
-    if (
-        not isinstance(claims_s2_before, int)
-        or not isinstance(claims_s2_after, int)
-        or claims_s2_after <= claims_s2_before
-    ):
-        fail("T04 scenario_2 wallet claim did not reach the reachable merchant")
-    after_prepare_s2 = _as_dict(scenario_2.get("merchant_private_after_prepare"))
-    if (
-        after_prepare_s2.get("order_status") != "claimed"
-        or after_prepare_s2.get("completed_payment_absent") is not True
-    ):
-        fail("T04 scenario_2 order was not claimed and unpaid after prepare")
-    require_pending_observation(
-        "scenario_2",
-        scenario_2.get("wallet_observation"),
-        before_available="TESTKUDOS:2",
-        before_pending_out="TESTKUDOS:1",
-        after_available="TESTKUDOS:1",
-        after_pending_out="TESTKUDOS:2",
-        require_buyer_drop=True,
-    )
-
-    # Final pending state: both orders remain claimed and unpaid with tasks left
-    # active for T05 restoration, and no authorization/deposit/transfer/bank credit.
-    balance_snapshots = _as_dict(med.get("wallet_balance"))
-    require_balance(
-        "before",
-        balance_snapshots.get("before"),
-        available="TESTKUDOS:3",
-        pending_outgoing="TESTKUDOS:0",
-    )
-    require_balance(
-        "before_scenario_1_attempt",
-        balance_snapshots.get("before_scenario_1_attempt"),
-        available="TESTKUDOS:3",
-        pending_outgoing="TESTKUDOS:0",
-    )
-    require_balance(
-        "after_scenario_1_attempt",
-        balance_snapshots.get("after_scenario_1_attempt"),
-        available="TESTKUDOS:2",
-        pending_outgoing="TESTKUDOS:1",
-    )
-    require_balance(
-        "before_scenario_2_attempt",
-        balance_snapshots.get("before_scenario_2_attempt"),
-        available="TESTKUDOS:2",
-        pending_outgoing="TESTKUDOS:1",
-    )
-    require_balance(
-        "after_scenario_2_attempt",
-        balance_snapshots.get("after_scenario_2_attempt"),
-        available="TESTKUDOS:1",
-        pending_outgoing="TESTKUDOS:2",
-    )
-    require_balance(
-        "final",
-        balance_snapshots.get("final"),
-        available="TESTKUDOS:1",
-        pending_outgoing="TESTKUDOS:2",
-    )
-
-    wallet_transactions = _as_dict(med.get("wallet_transactions"))
-    if (
-        wallet_transactions.get("withdrawal_done_count") != 1
-        or wallet_transactions.get("payment_transaction_count") != 2
-        or wallet_transactions.get("pending_payment_count") != 2
-        or wallet_transactions.get("done_payment_count") != 0
-        or wallet_transactions.get("aborted_payment_count") != 0
-        or wallet_transactions.get("aborted_refused_payment_count") != 0
-    ):
-        fail(
-            "T04 final wallet transactions must contain the prefunding withdrawal "
-            "and two pending unpaid payments only"
-        )
-    tx_orders = _as_dict(wallet_transactions.get("orders"))
-    for label in ("scenario_1", "scenario_2"):
-        entry = _as_dict(tx_orders.get(label))
+        batch_merchant_probe = _as_dict(batch.get("merchant_https_probe"))
+        if batch_merchant_probe != by_name.get("merchant_https_ipv4"):
+            fail(f"T06 {label} merchant HTTPS probe summary does not match the probe result")
         if (
-            entry.get("present") is not True
-            or entry.get("transaction_count") != 1
-            or entry.get("major") != "pending"
-            or entry.get("minor") != "submit-payment"
+            batch.get("merchant_tls_verified_without_insecure_flags") is not True
+            or batch.get("merchant_nginx_config_increased") is not True
+            or batch.get("exchange_nginx_config_unchanged") is not True
+            or batch.get("bank_nginx_config_unchanged") is not True
         ):
-            fail(f"T04 {label} wallet transaction is not the pending submit-payment")
+            fail(f"T06 {label} merchant-only nginx/TLS summary flags are not all true")
+        if (
+            batch.get("nft_table_present_before") is not True
+            or batch.get("nft_table_present_after") is not True
+            or batch.get("nft_rules_text_before") != baseline_text
+            or batch.get("nft_rules_text_after") != baseline_text
+            or batch.get("nft_rules_text_unchanged") is not True
+            or batch.get("nft_rule_keys") != baseline_rule_keys
+        ):
+            fail(f"T06 {label} restricted nftables routes changed or differ from the baseline")
+        counters_before = _as_dict(batch.get("nft_rule_counters_before"))
+        counters_after = _as_dict(batch.get("nft_rule_counters_after"))
+        if set(counters_before) != set(baseline_rule_keys) or set(counters_after) != set(baseline_rule_keys):
+            fail(f"T06 {label} nft rule counters do not match the restricted route keys")
+        deltas = _as_dict(batch.get("nft_rule_counter_delta"))
+        for key in ("buyer_allow_merchant_tls", "buyer_drop_all"):
+            entry = _as_dict(deltas.get(key))
+            if not isinstance(entry.get("packets_delta"), int) or isinstance(
+                entry.get("packets_delta"), bool
+            ) or entry["packets_delta"] < 1:
+                fail(f"T06 {label} nft {key} counter did not increment")
+        if set(deltas) != set(baseline_rule_keys):
+            fail(f"T06 {label} nft counter delta keys do not match the restricted routes")
+        counter_delta = _as_dict(batch.get("counter_delta"))
+        if (
+            not isinstance(counter_delta.get("allow_packets_delta"), int)
+            or isinstance(counter_delta.get("allow_packets_delta"), bool)
+            or counter_delta["allow_packets_delta"] < 1
+            or not isinstance(counter_delta.get("drop_packets_delta"), int)
+            or isinstance(counter_delta.get("drop_packets_delta"), bool)
+            or counter_delta["drop_packets_delta"] < 1
+        ):
+            fail(f"T06 {label} nft allow/drop counters did not increment")
+        nginx = _as_dict(batch.get("nginx_config_counts"))
+        before = _as_dict(nginx.get("before"))
+        after = _as_dict(nginx.get("after"))
+        for host in ("bank.taler.test", "exchange.taler.test", "merchant.taler.test"):
+            b = before.get(host)
+            a = after.get(host)
+            if not isinstance(b, int) or isinstance(b, bool) or not isinstance(a, int) or isinstance(a, bool):
+                fail(f"T06 {label} nginx config counts are incomplete for {host}")
+        if (
+            after["exchange.taler.test"] != before["exchange.taler.test"]
+            or after["bank.taler.test"] != before["bank.taler.test"]
+            or after["merchant.taler.test"] <= before["merchant.taler.test"]
+        ):
+            fail(f"T06 {label} probes did not show merchant reachability with exchange/bank silence")
 
-    db_final = _as_dict(med.get("wallet_db_final"))
+    ng = _as_dict(components.get("network_hint_gating"))
     if (
-        db_final.get("purchase_total_rows") != 2
-        or db_final.get("purchase_status_counts") != {"PendingPaying": 2}
-        or db_final.get("done_purchase_count") != 0
-        or db_final.get("aborted_proposal_refused_count") != 0
-        or db_final.get("pending_downloading_count") != 0
-        or db_final.get("failed_claim_count") != 0
+        ng.get("not_android_evidence") is not True
+        or ng.get("evidence_scope") != T06_EVIDENCE_SCOPE
+        or ng.get("android_stack_used") is not False
     ):
-        fail("T04 final wallet DB must show exactly two PendingPaying purchases")
-    db_orders = _as_dict(db_final.get("orders"))
-    for label in ("scenario_1", "scenario_2"):
-        db_order = _as_dict(db_orders.get(label))
-        if (
-            db_order.get("purchase_status") != 0x01000001
-            or db_order.get("status_name") != "PendingPaying"
-            or db_order.get("merchant_pay_sig_present") is not False
-            or db_order.get("timestamp_successful_pay_present") is not False
-            or db_order.get("download_present") is not True
-            or db_order.get("retry_row_present") is not True
-        ):
-            fail(f"T04 final {label} wallet DB order is not unpaid PendingPaying")
+        fail("network_hint_gating component does not carry the explicit not-Android evidence scope")
 
-    final_state = _as_dict(med.get("final_pending_state"))
-    final_tasks = _as_dict(final_state.get("wallet_tasks"))
-    final_states = _as_dict(final_state.get("wallet_transaction_states"))
-    for label in ("scenario_1", "scenario_2"):
-        task = _as_dict(final_tasks.get(label))
-        error = _as_dict(task.get("last_error"))
-        if (
-            task.get("task_present") is not True
-            or task.get("matching_task_count") != 1
-            or error.get("present") is not True
-            or error.get("code") != T04_ACCEPTED_WALLET_ERROR_CODE
-        ):
-            fail(f"T04 final {label} pending task was not left active for T05")
-        state = _as_dict(final_states.get(label))
-        if state.get("major") != "pending" or state.get("minor") != "submit-payment":
-            fail(f"T04 final {label} wallet state is not pending/submit-payment")
-    final_nft_rules = str(final_state.get("nft_rules") or "")
+    prefund = _as_dict(ng.get("prefund"))
+    require_balance("prefund before restriction", prefund.get("balance"), "TESTKUDOS:4")
+    if (
+        prefund.get("expected_balance") != "TESTKUDOS:4"
+        or prefund.get("withdrawal_exit_code") != 0
+        or prefund.get("withdrawal_tx_count") != 1
+        or prefund.get("ok") is not True
+    ):
+        fail("T06 prefund evidence does not show TESTKUDOS:4 with one completed withdrawal")
+
+    routes = _as_dict(ng.get("restricted_routes"))
+    baseline_text = routes.get("nft_rules_text")
+    baseline_rule_keys = routes.get("nft_rule_keys")
+    if (
+        routes.get("buyer_uid") != T02_BUYER_UID
+        or routes.get("seller_uid") != T02_SELLER_UID
+        or routes.get("nft_table_present") is not True
+        or not isinstance(baseline_text, str)
+        or not baseline_text.strip()
+        or baseline_rule_keys
+        != ["buyer_allow_merchant_tls", "buyer_drop_all"]
+    ):
+        fail("T06 restricted route baseline is missing the buyer UID-scoped merchant-only nftables rules")
     for fragment in (
-        f"skuid {T02_SELLER_UID}",
         f"skuid {T02_BUYER_UID}",
+        f"ip daddr {T02_BUYER_ALLOWED_IP}",
+        "tcp dport 8443",
         "accept",
         "drop",
     ):
-        if fragment not in final_nft_rules:
-            fail(f"T04 final nft restriction evidence is missing {fragment!r}")
-    if final_nft_rules.count("drop") < 4:
-        fail("T04 final nft restriction does not retain seller and buyer drop rules")
-    if final_state.get("restriction_table_present_for_t05") is not True:
-        fail("T04 final restriction table was not retained for T05 restoration")
-
-    merchant_private = _as_dict(med.get("merchant_private_no_payment"))
-    orders_summary = _as_dict(merchant_private.get("orders_summary"))
+        if fragment not in baseline_text:
+            fail(f"T06 restricted nft rules are missing {fragment!r}")
+    if f"skuid {T02_SELLER_UID}" in baseline_text:
+        fail("T06 restricted nft rules unexpectedly restrict the seller UID")
+    restricted_phase_flags = _as_dict(routes.get("restriction_phase_flags_required"))
+    for flag in REAL_REQUIRED_RESTRICTION_FLAGS:
+        if restricted_phase_flags.get(flag) is not True:
+            fail(f"T06 restricted route phase flag {flag} is not true")
+    if routes.get("restriction_ok") is not True:
+        fail("T06 restriction phase is not ok")
     if (
-        orders_summary.get("order_count") != 2
-        or orders_summary.get("paid_order_count") != 0
-        or orders_summary.get("claimed_order_count") != 2
-        or orders_summary.get("order_status_counts") != {"claimed": 2}
-        or orders_summary.get("list_paid_flag_counts") != {"false": 2}
+        routes.get("false_hint_route_text_matches") is not True
+        or routes.get("true_hint_route_text_matches") is not True
+        or routes.get("identical_routes_both_hint_states") is not True
     ):
-        fail("T04 merchant private order list does not show two claimed unpaid orders")
-    order_details = _as_dict(merchant_private.get("order_details"))
-    for label in ("scenario_1", "scenario_2"):
-        detail = _as_dict(order_details.get(label))
+        fail("T06 false/true hint trials did not keep identical restricted nftables routes")
+
+    false_trial = _as_dict(ng.get("false_hint_trial"))
+    if false_trial.get("hint") is not False:
+        fail("T06 false_hint_trial hint is not boolean false")
+    if (
+        false_trial.get("claim_initiated") is not False
+        or false_trial.get("payment_initiated") is not False
+        or false_trial.get("ok") is not True
+    ):
+        fail("T06 false_hint_trial does not report no claim/payment initiated and ok")
+    require_hint_api(
+        "false_hint_trial",
+        false_trial.get("hint_api_call"),
+        False,
+    )
+    require_probe_batch(
+        "false_hint",
+        false_trial.get("restricted_probes"),
+        baseline_text,
+        baseline_rule_keys,
+    )
+    require_order_created("false_hint order A", false_trial.get("order_created"))
+    prepare_a = _as_dict(false_trial.get("prepare"))
+    if (
+        prepare_a.get("cli_exit_code") != 0
+        or prepare_a.get("transaction_present") is not True
+        or not isinstance(prepare_a.get("prepare_seconds"), (int, float))
+        or isinstance(prepare_a.get("prepare_seconds"), bool)
+        or prepare_a.get("prepare_seconds") < 0
+    ):
+        fail("T06 false-hint preparePay did not create a payment transaction")
+
+    false_obs = _as_dict(false_trial.get("observation"))
+    max_wait = false_obs.get("max_wait_seconds")
+    observed = false_obs.get("observation_seconds")
+    if (
+        false_obs.get("bounded") is not True
+        or max_wait != T06_FALSE_HINT_OBSERVATION_SECONDS
+        or false_obs.get("deadline_hit") is not False
+        or not isinstance(observed, (int, float))
+        or isinstance(observed, bool)
+        or observed < T06_FALSE_HINT_OBSERVATION_SECONDS
+        or observed > T06_FALSE_HINT_OBSERVATION_SECONDS + 10.0
+        or not isinstance(false_obs.get("sample_count"), int)
+        or isinstance(false_obs.get("sample_count"), bool)
+        or false_obs["sample_count"] < 2
+    ):
+        fail("T06 false-hint pending observation is not the bounded 8s no-claim/no-pay window")
+    require_time_ordered_trace("false-hint observation", false_obs.get("state_trace"))
+    false_state = _as_dict(false_obs.get("wallet_transaction_state"))
+    if (
+        false_state.get("type") != "payment"
+        or false_state.get("major") != "pending"
+        or false_state.get("minor") != "claim-proposal"
+        or false_state.get("has_order_info") is not False
+        or false_state.get("has_contract_terms") is not False
+    ):
+        fail("T06 false-hint wallet transaction is not pending/claim-proposal without order/contract data")
+    false_task = _as_dict(false_obs.get("wallet_task"))
+    if (
+        false_task.get("task_present") is not True
+        or false_task.get("matching_task_count") != 1
+        or not isinstance(false_task.get("active_task_count"), int)
+        or isinstance(false_task.get("active_task_count"), bool)
+        or false_task.get("active_task_count") < 1
+        or false_task.get("retry_counter") != 0
+        or _as_dict(false_task.get("last_error")).get("present") is not False
+    ):
+        fail("T06 false-hint wallet task is not the pending claim-proposal task with retry 0 and no error")
+    false_db = _as_dict(false_obs.get("wallet_db"))
+    false_db_error = _as_dict(false_db.get("retry_last_error"))
+    if (
+        false_db.get("purchase_row_count") != 1
+        or false_db.get("purchase_status") != 0x01000000
+        or false_db.get("status_name") != "PendingDownloadingProposal"
+        or false_db.get("status_pending_downloading_proposal") is not True
+        or false_db.get("status_pending_paying") is not False
+        or false_db.get("status_done") is not False
+        or false_db.get("merchant_pay_sig_present") is not False
+        or false_db.get("timestamp_successful_pay_present") is not False
+        or false_db.get("download_present") is not False
+        or false_db.get("retry_row_present") is not True
+        or false_db.get("retry_counter") != 0
+        or false_db_error.get("present") is not False
+        or false_db.get("abort_reason_present") is not False
+        or false_db.get("fail_reason_present") is not False
+    ):
+        fail("T06 false-hint wallet DB does not prove PendingDownloadingProposal without download, signature or timestamp")
+    require_unpaid_order("false-hint", false_obs.get("merchant_order"), "unpaid")
+    require_orders_summary(
+        "false-hint",
+        false_obs.get("merchant_orders_summary"),
+        order_count=1,
+        statuses={"unpaid": 1},
+        paid=0,
+        claimed=0,
+        flags={"false": 1},
+    )
+    require_balance(
+        "false-hint before", false_obs.get("wallet_balance_before"), "TESTKUDOS:4"
+    )
+    require_balance(
+        "false-hint after", false_obs.get("wallet_balance_after"), "TESTKUDOS:4"
+    )
+    if false_obs.get("claim_requests_delta") != 0:
+        fail("T06 false-hint claim request delta is not zero")
+    if any(
+        value != 0
+        for value in _as_dict(false_obs.get("claim_statuses_delta")).values()
+    ):
+        fail("T06 false-hint claim status delta is not zero")
+    require_pay_delta(
+        "false-hint",
+        false_obs.get("pay_log_delta"),
+        requests=0,
+        status_200=0,
+        status_504=0,
+    )
+    if (
+        false_obs.get("claim_initiated") is not False
+        or false_obs.get("payment_initiated") is not False
+        or false_obs.get("ok") is not True
+    ):
+        fail("T06 false-hint observation does not prove no claim or payment was initiated")
+
+    restore = _as_dict(ng.get("same_pending_restore"))
+    if (
+        restore.get("hint") is not True
+        or restore.get("same_transaction_used") is not True
+        or restore.get("same_order_used") is not True
+        or restore.get("claim_initiated") is not True
+        or restore.get("payment_initiated_before_confirm") is not False
+        or restore.get("ok") is not True
+    ):
+        fail("T06 same_pending_restore does not prove restoration on the same pending order/transaction without auto-pay")
+    require_hint_api("same_pending_restore", restore.get("hint_api_call"), True)
+    restore_wait = _as_dict(restore.get("wait_for_claim"))
+    restore_observed = restore_wait.get("observation_seconds")
+    if (
+        restore_wait.get("bounded") is not True
+        or restore_wait.get("max_wait_seconds") != T06_RESTORE_CLAIM_MAX_WAIT_SECONDS
+        or restore_wait.get("deadline_hit") is not False
+        or restore_wait.get("completed_within_bound") is not True
+        or not isinstance(restore_observed, (int, float))
+        or isinstance(restore_observed, bool)
+        or restore_observed < 0
+        or restore_observed > T06_RESTORE_CLAIM_MAX_WAIT_SECONDS + 5.0
+    ):
+        fail("T06 restored hint claim wait is not bounded and completed within 30s")
+    require_time_ordered_trace("restored hint claim wait", restore_wait.get("state_trace"))
+    require_dialog_proposed_state(
+        "restored hint claim", restore_wait.get("wallet_transaction_state")
+    )
+    require_unpaid_order(
+        "restored hint claim", restore_wait.get("merchant_order"), "claimed"
+    )
+    if restore.get("claim_requests_delta") != 1:
+        fail("T06 restored hint claim request delta is not exactly one")
+    restore_claim_delta = _as_dict(restore.get("claim_statuses_delta"))
+    if restore_claim_delta != {"200": 1}:
+        fail("T06 restored hint claim log status delta is not one HTTP 200")
+    require_claim_stats(
+        "restored hint claim",
+        restore.get("claim_stats_before"),
+        requests=0,
+        statuses={},
+    )
+    require_claim_stats(
+        "restored hint claim",
+        restore.get("claim_stats_after"),
+        requests=1,
+        statuses={"200": 1},
+    )
+    restore_no_autopay = _as_dict(restore.get("no_auto_pay"))
+    if (
+        restore_no_autopay.get("bounded") is not True
+        or restore_no_autopay.get("wait_seconds") != T06_NO_AUTOPAY_OBSERVATION_SECONDS
+        or not isinstance(restore_no_autopay.get("observation_seconds"), (int, float))
+        or isinstance(restore_no_autopay.get("observation_seconds"), bool)
+        or restore_no_autopay["observation_seconds"]
+        < T06_NO_AUTOPAY_OBSERVATION_SECONDS
+        or restore_no_autopay["observation_seconds"]
+        > T06_NO_AUTOPAY_OBSERVATION_SECONDS + 10.0
+        or restore_no_autopay.get("deadline_hit") is not False
+        or not isinstance(restore_no_autopay.get("sample_count"), int)
+        or isinstance(restore_no_autopay.get("sample_count"), bool)
+        or restore_no_autopay["sample_count"] < 2
+        or restore_no_autopay.get("payment_initiated") is not False
+        or restore_no_autopay.get("ok") is not True
+    ):
+        fail("T06 restored hint proposal no-auto-pay observation is not the bounded 2s window")
+    require_time_ordered_trace(
+        "restored hint no-auto-pay", restore_no_autopay.get("state_trace")
+    )
+    require_dialog_proposed_state(
+        "restored hint no-auto-pay",
+        restore_no_autopay.get("wallet_transaction_state"),
+    )
+    if _as_dict(_as_dict(restore_no_autopay.get("wallet_task")).get("last_error")).get(
+        "present"
+    ) is not False:
+        fail("T06 restored hint proposal wallet task reports an error")
+    require_dialog_db("restored hint no-auto-pay", restore_no_autopay.get("wallet_db"))
+    require_unpaid_order(
+        "restored hint no-auto-pay",
+        restore_no_autopay.get("merchant_order"),
+        "claimed",
+    )
+    require_orders_summary(
+        "restored hint no-auto-pay",
+        restore_no_autopay.get("merchant_orders_summary"),
+        order_count=1,
+        statuses={"claimed": 1},
+        paid=0,
+        claimed=1,
+        flags={"false": 1},
+    )
+    require_balance(
+        "restored hint no-auto-pay",
+        restore_no_autopay.get("wallet_balance"),
+        "TESTKUDOS:4",
+    )
+    if restore_no_autopay.get("claim_requests_delta") != 0:
+        fail("T06 restored hint no-auto-pay observed an extra claim request")
+    if any(
+        value != 0
+        for value in _as_dict(restore_no_autopay.get("claim_statuses_delta")).values()
+    ):
+        fail("T06 restored hint no-auto-pay observed a claim status change")
+    require_pay_delta(
+        "restored hint no-auto-pay",
+        restore_no_autopay.get("pay_log_delta"),
+        requests=0,
+        status_200=0,
+        status_504=0,
+    )
+
+    require_probe_batch(
+        "true_hint",
+        ng.get("true_hint_probes"),
+        baseline_text,
+        baseline_rule_keys,
+    )
+
+    def require_confirm_done(label: str, confirm_obj: object) -> None:
+        confirm = _as_dict(confirm_obj)
+        seconds = confirm.get("seconds")
         if (
-            detail.get("order_status") != "claimed"
-            or detail.get("completed_payment_absent") is not True
-            or detail.get("deposit_total") != "TESTKUDOS:0"
-            or detail.get("last_payment_present") is not False
-            or detail.get("wired") is not False
-            or detail.get("refunded") is not False
-            or detail.get("order_detail_unauthorized_status") not in (401, 403)
+            confirm.get("bounded") is not True
+            or confirm.get("max_wait_seconds") != T06_CONFIRM_PAY_MAX_WAIT_SECONDS
+            or confirm.get("deadline_hit") is not False
+            or confirm.get("termination") != {}
+            or confirm.get("cli_exit_code") != 0
+            or confirm.get("cli_exit_observed") is not True
+            or confirm.get("response_present") is not True
+            or confirm.get("response_type") != "response"
+            or confirm.get("result_type") != "done"
+            or confirm.get("last_error_code") is not None
+            or confirm.get("last_error_http") is not None
+            or confirm.get("merchant_error_code") is not None
+            or confirm.get("has_request_url") is not False
+            or not isinstance(seconds, (int, float))
+            or isinstance(seconds, bool)
+            or seconds < 0
+            or seconds > T06_CONFIRM_PAY_MAX_WAIT_SECONDS + 5.0
         ):
-            fail(
-                f"T04 merchant private {label} order shows a completed payment, "
-                "deposit or authorization"
-            )
-    if (
-        merchant_private.get("wire_transfer_count_before") != 0
-        or merchant_private.get("wire_transfer_count_after") != 0
-        or merchant_private.get("wire_transfers") != []
-    ):
-        fail("T04 merchant wire transfers show a completed payment")
-    bank_before = _as_dict(merchant_private.get("bank_credit_before"))
-    bank_after = _as_dict(merchant_private.get("bank_credit_after"))
-    if (
-        merchant_private.get("bank_exchange_credit_count_after") != 0
-        or bank_before.get("exchange_credit_count") != 0
-        or bank_after.get("exchange_credit_count") != 0
-        or bank_after.get("exchange_credit_amounts") != []
-        or bank_after.get("incoming_count") != bank_before.get("incoming_count")
-        or bank_after.get("other_credit_count") != bank_before.get("other_credit_count")
-        or bank_after.get("credit_account_matches_merchant") is not True
-    ):
-        fail("T04 exchange bank credits show a completed payment")
+            fail(f"T06 {label} confirmPay did not return a bounded successful done response")
+        require_time_ordered_trace(f"{label} confirmPay", confirm.get("state_trace"))
 
-    comparison = _as_dict(med.get("comparison_to_t03"))
-    if comparison.get("control_case") != "T03":
-        fail("T04 comparison_to_t03 control_case is not T03")
+    def require_completion(label: str, completion_obj: object) -> None:
+        completion = _as_dict(completion_obj)
+        seconds = completion.get("observation_seconds")
+        if (
+            completion.get("bounded") is not True
+            or completion.get("max_wait_seconds") != T05_RESTORE_MAX_WAIT_SECONDS
+            or completion.get("deadline_hit") is not False
+            or completion.get("completed_within_bound") is not True
+            or not isinstance(seconds, (int, float))
+            or isinstance(seconds, bool)
+            or seconds < 0
+            or seconds > T05_RESTORE_MAX_WAIT_SECONDS + 5.0
+        ):
+            fail(f"T06 {label} payment completion is not bounded and complete")
+        require_time_ordered_trace(f"{label} completion", completion.get("state_trace"))
+        final_state = _as_dict(completion.get("wallet_transaction_final"))
+        if (
+            final_state.get("type") != "payment"
+            or final_state.get("major") != "done"
+            or final_state.get("minor") is not None
+            or final_state.get("has_order_info") is not True
+        ):
+            fail(f"T06 {label} final wallet transaction is not done/payment")
+        require_paid_unwired_detail(label, completion.get("merchant_private_final"))
+
+    def require_receipt(label: str, receipt_obj: object) -> None:
+        receipt = _as_dict(receipt_obj)
+        if receipt.get("receipt_verified") is not True:
+            fail(f"T06 {label} wallet receipt is not verified")
+        paid = _as_dict(receipt.get("merchant_private_paid"))
+        if (
+            paid.get("order_status") != "paid"
+            or paid.get("deposit_total") != "TESTKUDOS:0"
+            or paid.get("last_payment_present") is not True
+            or paid.get("wired") is not False
+            or paid.get("refunded") is not False
+            or paid.get("order_detail_unauthorized_status") not in (401, 403)
+            or paid.get("contract_terms_amount") != "TESTKUDOS:1"
+            or paid.get("contract_terms_product_count") != 1
+            or paid.get("contract_terms_products_match") is not True
+            or paid.get("order_id_matches") is not True
+        ):
+            fail(f"T06 {label} merchant private paid receipt evidence is invalid")
+        require_product(label, paid.get("product_evidence"))
+        wallet_payment = _as_dict(receipt.get("wallet_payment"))
+        if (
+            wallet_payment.get("tx_type") != "payment"
+            or wallet_payment.get("tx_state_major") != "done"
+            or wallet_payment.get("tx_state_minor") is not None
+            or wallet_payment.get("amount_raw") != "TESTKUDOS:1"
+            or wallet_payment.get("merchant_base_url_matches") is not True
+            or wallet_payment.get("order_id_match") is not True
+            or wallet_payment.get("summary_match") is not True
+            or wallet_payment.get("contract_terms_match") is not True
+            or wallet_payment.get("contract_hash_present") is not True
+            or wallet_payment.get("merchant_pay_attestation_stored") is not True
+            or wallet_payment.get("purchase_status_done") is not True
+            or wallet_payment.get("timestamp_successful_pay_present") is not True
+            or wallet_payment.get("download_hash_matches_transaction") is not True
+            or wallet_payment.get("contract_terms_row_matches_merchant") is not True
+            or wallet_payment.get("stored_merchant_base_url_matches") is not True
+            or wallet_payment.get("completed_payment_tx_count") != 1
+        ):
+            fail(f"T06 {label} wallet payment receipt evidence is invalid")
+
+    def require_capture_payment(
+        label: str,
+        payment_obj: object,
+        *,
+        expected_balance: str,
+        expected_pay_200: int,
+        expected_claim_requests: int,
+    ) -> None:
+        payment = _as_dict(payment_obj)
+        if (
+            payment.get("ok") is not True
+            or payment.get("claim_initiated") is not False
+            or payment.get("payment_initiated") is not True
+        ):
+            fail(f"T06 {label} payment capture does not report explicit payment with no new claim")
+        require_confirm_done(label, payment.get("confirm_pay"))
+        require_completion(label, payment.get("completion"))
+        require_receipt(label, payment.get("payment_evidence"))
+        state = _as_dict(payment.get("wallet_transaction_state"))
+        if (
+            state.get("type") != "payment"
+            or state.get("major") != "done"
+            or state.get("minor") is not None
+            or state.get("has_order_info") is not True
+        ):
+            fail(f"T06 {label} wallet transaction state is not done/payment")
+        require_done_db(label, payment.get("wallet_db"))
+        if _as_dict(payment.get("wallet_db")).get("purchase_row_count") != 1:
+            fail(f"T06 {label} wallet DB purchase row count is not one")
+        require_paid_unwired_detail(label, payment.get("merchant_order"))
+        require_balance(label, payment.get("wallet_balance"), expected_balance)
+        if payment.get("claim_requests_delta") != 0:
+            fail(f"T06 {label} payment unexpectedly issued a claim request")
+        if any(
+            value != 0
+            for value in _as_dict(payment.get("claim_statuses_delta")).values()
+        ):
+            fail(f"T06 {label} payment unexpectedly changed claim status counts")
+        require_claim_stats(
+            f"{label} payment claim stats",
+            payment.get("claim_stats_after"),
+            requests=expected_claim_requests,
+            statuses={"200": expected_claim_requests},
+        )
+        require_pay_delta(
+            label,
+            payment.get("pay_log_delta"),
+            requests=1,
+            status_200=1,
+            status_504=0,
+        )
+        require_pay_log(
+            f"{label} payment pay log",
+            payment.get("pay_log_after"),
+            requests=expected_pay_200,
+            statuses={"200": expected_pay_200},
+        )
+
+    require_capture_payment(
+        "order A",
+        ng.get("order_a_payment"),
+        expected_balance="TESTKUDOS:3",
+        expected_pay_200=1,
+        expected_claim_requests=1,
+    )
+
+    control = _as_dict(ng.get("true_hint_control"))
+    if control.get("ok") is not True:
+        fail("T06 true_hint_control is not ok")
+    require_order_created("true-hint control order B", control.get("order_created"))
+    prepare_b = _as_dict(control.get("prepare"))
+    if (
+        prepare_b.get("cli_exit_code") != 0
+        or prepare_b.get("transaction_present") is not True
+        or not isinstance(prepare_b.get("prepare_seconds"), (int, float))
+        or isinstance(prepare_b.get("prepare_seconds"), bool)
+        or prepare_b.get("prepare_seconds") < 0
+    ):
+        fail("T06 true-hint control preparePay did not create a payment transaction")
+    control_wait = _as_dict(control.get("wait_for_claim"))
+    control_observed = control_wait.get("observation_seconds")
+    if (
+        control_wait.get("bounded") is not True
+        or control_wait.get("max_wait_seconds") != T06_TRUE_CLAIM_MAX_WAIT_SECONDS
+        or control_wait.get("deadline_hit") is not False
+        or control_wait.get("completed_within_bound") is not True
+        or not isinstance(control_observed, (int, float))
+        or isinstance(control_observed, bool)
+        or control_observed < 0
+        or control_observed > T06_TRUE_CLAIM_MAX_WAIT_SECONDS + 5.0
+    ):
+        fail("T06 true-hint control claim wait is not bounded and completed within 30s")
+    require_time_ordered_trace("true-hint control claim wait", control_wait.get("state_trace"))
+    require_dialog_proposed_state(
+        "true-hint control claim", control_wait.get("wallet_transaction_state")
+    )
+    require_unpaid_order(
+        "true-hint control claim", control_wait.get("merchant_order"), "claimed"
+    )
+    if control.get("claim_requests_delta") != 1:
+        fail("T06 true-hint control claim request delta is not exactly one")
+    if _as_dict(control.get("claim_statuses_delta")) != {"200": 1}:
+        fail("T06 true-hint control claim status delta is not one HTTP 200")
+    require_claim_stats(
+        "true-hint control claim after",
+        control.get("claim_stats_after"),
+        requests=2,
+        statuses={"200": 2},
+    )
+    control_no_autopay = _as_dict(control.get("no_auto_pay"))
+    if (
+        control_no_autopay.get("bounded") is not True
+        or control_no_autopay.get("wait_seconds") != T06_NO_AUTOPAY_OBSERVATION_SECONDS
+        or not isinstance(control_no_autopay.get("observation_seconds"), (int, float))
+        or isinstance(control_no_autopay.get("observation_seconds"), bool)
+        or control_no_autopay["observation_seconds"]
+        < T06_NO_AUTOPAY_OBSERVATION_SECONDS
+        or control_no_autopay["observation_seconds"]
+        > T06_NO_AUTOPAY_OBSERVATION_SECONDS + 10.0
+        or control_no_autopay.get("deadline_hit") is not False
+        or not isinstance(control_no_autopay.get("sample_count"), int)
+        or isinstance(control_no_autopay.get("sample_count"), bool)
+        or control_no_autopay["sample_count"] < 2
+        or control_no_autopay.get("payment_initiated") is not False
+        or control_no_autopay.get("ok") is not True
+    ):
+        fail("T06 true-hint control no-auto-pay observation is not the bounded 2s window")
+    require_time_ordered_trace(
+        "true-hint control no-auto-pay", control_no_autopay.get("state_trace")
+    )
+    require_dialog_proposed_state(
+        "true-hint control no-auto-pay",
+        control_no_autopay.get("wallet_transaction_state"),
+    )
+    if _as_dict(_as_dict(control_no_autopay.get("wallet_task")).get("last_error")).get(
+        "present"
+    ) is not False:
+        fail("T06 true-hint control proposal wallet task reports an error")
+    require_dialog_db("true-hint control no-auto-pay", control_no_autopay.get("wallet_db"))
+    require_unpaid_order(
+        "true-hint control no-auto-pay",
+        control_no_autopay.get("merchant_order"),
+        "claimed",
+    )
+    require_orders_summary(
+        "true-hint control no-auto-pay",
+        control_no_autopay.get("merchant_orders_summary"),
+        order_count=2,
+        statuses={"claimed": 1, "paid": 1},
+        paid=1,
+        claimed=1,
+        flags={"true": 1, "false": 1},
+    )
+    require_balance(
+        "true-hint control no-auto-pay",
+        control_no_autopay.get("wallet_balance"),
+        "TESTKUDOS:3",
+    )
+    if control_no_autopay.get("claim_requests_delta") != 0:
+        fail("T06 true-hint control no-auto-pay observed an extra claim request")
+    if any(
+        value != 0
+        for value in _as_dict(control_no_autopay.get("claim_statuses_delta")).values()
+    ):
+        fail("T06 true-hint control no-auto-pay observed a claim status change")
+    require_pay_delta(
+        "true-hint control no-auto-pay",
+        control_no_autopay.get("pay_log_delta"),
+        requests=0,
+        status_200=0,
+        status_504=0,
+    )
+    require_capture_payment(
+        "true-hint control order B",
+        control.get("payment"),
+        expected_balance="TESTKUDOS:2",
+        expected_pay_200=2,
+        expected_claim_requests=2,
+    )
+
+    pre = _as_dict(ng.get("pre_settlement"))
+    if pre.get("ok") is not True:
+        fail("T06 pre_settlement is not ok")
+    require_orders_summary(
+        "pre-settlement",
+        pre.get("merchant_orders_summary"),
+        order_count=2,
+        statuses={"paid": 2},
+        paid=2,
+        claimed=0,
+        flags={"true": 2},
+    )
+    pre_details = _as_dict(pre.get("order_details"))
+    for key in ("a", "b"):
+        require_paid_unwired_detail(f"pre-settlement order {key}", pre_details.get(key))
+    require_balance("pre-settlement", pre.get("wallet_balance"), "TESTKUDOS:2")
+    require_done_tx_summary("pre-settlement", pre.get("wallet_transactions"))
+    require_done_db_block("pre-settlement", pre.get("wallet_db"))
+    pre_tasks = _as_dict(pre.get("wallet_payment_tasks"))
+    for key in ("a", "b"):
+        require_clear_task(f"pre-settlement order {key}", pre_tasks.get(key))
+    require_pay_log("pre-settlement", pre.get("pay_log"), requests=2, statuses={"200": 2})
+    require_claim_stats(
+        "pre-settlement", pre.get("claim_stats"), requests=2, statuses={"200": 2}
+    )
+    if pre.get("transfer_count") != 0:
+        fail("T06 pre_settlement shows a merchant transfer before settlement")
+    pre_bank = _as_dict(pre.get("bank_credit_history"))
+    if pre_bank.get("exchange_credit_count") != 0:
+        fail("T06 pre_settlement shows an exchange bank credit before settlement")
+
+    settlement = _as_dict(ng.get("settlement"))
+    if settlement.get("ok") is not True:
+        fail("T06 settlement is not ok")
+    tt = settlement.get("timetravel_seconds")
+    if not isinstance(tt, int) or isinstance(tt, bool) or tt < 60:
+        fail("T06 settlement time travel is missing or below 60s")
+    if _as_dict(settlement.get("step_exit_codes")) != {
+        "aggregator": 0,
+        "transfer": 0,
+        "wirewatch": 0,
+        "depositcheck": 0,
+        "reconciliation": 0,
+    }:
+        fail("T06 settlement steps are incomplete or nonzero")
+    settled_details = _as_dict(settlement.get("merchant_order_details"))
+    for key in ("a", "b"):
+        require_settled_detail(f"settlement order {key}", settled_details.get(key))
+    require_orders_summary(
+        "settlement",
+        settlement.get("merchant_orders_summary"),
+        order_count=2,
+        statuses={"paid": 2},
+        paid=2,
+        claimed=0,
+        flags={"true": 2},
+    )
+    if settlement.get("transfer_count") != 1:
+        fail("T06 settlement does not show exactly one merchant transfer")
+    transfers = settlement.get("transfers_summary")
+    if not isinstance(transfers, list) or len(transfers) != 1:
+        fail("T06 settlement transfer summary is not exactly one transfer")
+    transfer = _as_dict(transfers[0])
+    if (
+        transfer.get("credit_amount") != "TESTKUDOS:2"
+        or transfer.get("confirmed") is not True
+        or transfer.get("transfer_serial_id_present") is not True
+        or transfer.get("execution_time_present") is not True
+    ):
+        fail("T06 settlement transfer is not one confirmed TESTKUDOS:2 transfer with serial and execution time")
+    bank = _as_dict(settlement.get("bank_credit_history"))
+    if (
+        settlement.get("bank_exchange_credit_count_before") != 0
+        or settlement.get("bank_exchange_credit_count_after") != 1
+        or bank.get("exchange_credit_count") != 1
+        or bank.get("exchange_credit_amounts") != ["TESTKUDOS:2"]
+        or bank.get("subject_matches_exchange") is not True
+        or bank.get("credit_account_matches_merchant") is not True
+        or bank.get("credit_account_present") is not True
+        or bank.get("incoming_count") != 2
+        or bank.get("other_credit_count") != 1
+        or bank.get("other_credit_amounts") != ["TESTKUDOS:100"]
+    ):
+        fail("T06 settlement bank credit is not exactly one exchange credit of TESTKUDOS:2")
+    require_balance("settlement", settlement.get("wallet_balance"), "TESTKUDOS:2")
+    require_done_tx_summary("settlement", settlement.get("wallet_transactions"))
+    settlement_tasks = _as_dict(settlement.get("wallet_tasks"))
+    for key in ("a", "b"):
+        require_clear_task(f"settlement order {key}", settlement_tasks.get(key))
+    require_done_db_block("settlement", settlement.get("wallet_db"))
+    require_pay_log(
+        "settlement", settlement.get("pay_log_after"), requests=2, statuses={"200": 2}
+    )
+    require_claim_stats(
+        "settlement", settlement.get("claim_stats_after"), requests=2, statuses={"200": 2}
+    )
+    pre_pay = _as_dict(pre.get("pay_log"))
+    settled_pay = _as_dict(settlement.get("pay_log_after"))
     for key in (
-        "distinguishes_seller_exchange_denial_from_buyer_network_denial",
-        "scenario_1_seller_exchange_denied_buyer_online_pending_no_payment",
-        "scenario_2_both_exchange_denied_merchant_reachable_pending_no_payment",
-        "t03_buyer_no_network_or_merchant_unreachable_no_payment",
-        "t04_pending_claimed_orders_leave_restoration_for_t05",
+        "pay_requests",
+        "pay_statuses",
+        "pay_phase12_count",
+        "pay_phase14_count",
+        "pay_suspended_phase11_count",
     ):
-        if comparison.get(key) is not True:
-            fail(f"T04 comparison_to_t03 flag {key} is not true")
+        if settled_pay.get(key) != pre_pay.get(key):
+            fail("T06 settlement unexpectedly changed merchant /pay log beyond the two early payments")
 
-    timeline = med.get("timeline")
+    refresh = _as_dict(ng.get("refresh_observation"))
+    if refresh.get("ok") is not True:
+        fail("T06 refresh observation is not ok")
+    ref_seconds = refresh.get("observation_seconds")
+    if (
+        not isinstance(ref_seconds, (int, float))
+        or isinstance(ref_seconds, bool)
+        or ref_seconds < 0
+    ):
+        fail("T06 refresh observation seconds are missing")
+    tx_types = refresh.get("wallet_transaction_types")
+    if not isinstance(tx_types, list) or not tx_types:
+        fail("T06 refresh observation transaction list is missing")
+    for entry in tx_types:
+        if not isinstance(entry, dict) or entry.get("type") not in {
+            "withdrawal",
+            "payment",
+            "refresh",
+        }:
+            fail("T06 refresh observation contains an unknown transaction type")
+    refresh_entries = [entry for entry in tx_types if entry.get("type") == "refresh"]
+    refresh_done = sum(1 for entry in refresh_entries if entry.get("major") == "done")
+    refresh_pending = sum(
+        1 for entry in refresh_entries if entry.get("major") in {"pending", "suspended"}
+    )
+    if (
+        refresh.get("refresh_transactions") != refresh_entries
+        or refresh.get("refresh_transaction_count") != len(refresh_entries)
+        or len(refresh_entries) != 2
+        or refresh.get("refresh_transaction_count") != 2
+        or refresh.get("refresh_attempted") is not True
+        or refresh.get("refresh_done_count") != refresh_done
+        or refresh.get("refresh_pending_count") != refresh_pending
+        or refresh_done != 0
+        or refresh_pending != 2
+        or refresh.get("pending_refresh_present") is not True
+        or refresh.get("checked_separately_from_payment") is not True
+        or refresh.get("conflated_with_payment") is not False
+        or refresh.get("deferred_refresh_scope") != "T18-T20"
+    ):
+        fail("T06 refresh observation is inconsistent or conflates refresh with payment")
+    if sum(
+        1
+        for entry in tx_types
+        if entry.get("type") == "withdrawal" and entry.get("major") == "done"
+    ) != 1 or sum(
+        1
+        for entry in tx_types
+        if entry.get("type") == "payment" and entry.get("major") == "done"
+    ) != 2 or len(tx_types) != 5:
+        fail("T06 refresh observation transactions are not one withdrawal, two done payments and two separate refreshes")
+    require_balance("refresh observation", refresh.get("balance"), "TESTKUDOS:2")
+
+    final = _as_dict(ng.get("final_state"))
+    if final.get("ok") is not True:
+        fail("T06 final_state is not ok")
+    if final.get("merchant_private_exact_order_set_matches") is not True:
+        fail("T06 final state merchant order set does not match the two capture orders")
+    if _as_dict(final.get("wallet_transaction_order_matches")) != {
+        "a": True,
+        "b": True,
+    }:
+        fail("T06 final state wallet transactions do not match the two capture orders")
+    require_orders_summary(
+        "final",
+        final.get("merchant_orders_summary"),
+        order_count=2,
+        statuses={"paid": 2},
+        paid=2,
+        claimed=0,
+        flags={"true": 2},
+    )
+    final_details = _as_dict(final.get("order_details"))
+    for key in ("a", "b"):
+        require_settled_detail(f"final order {key}", final_details.get(key))
+    require_balance("final", final.get("wallet_balance"), "TESTKUDOS:2")
+    require_done_tx_summary("final", final.get("wallet_transactions"))
+    require_done_db_block("final", final.get("wallet_db"))
+    final_tasks = _as_dict(final.get("wallet_payment_tasks"))
+    for key in ("a", "b"):
+        require_clear_task(f"final order {key}", final_tasks.get(key))
+    require_pay_log("final", final.get("pay_log"), requests=2, statuses={"200": 2})
+    require_claim_stats(
+        "final", final.get("claim_stats"), requests=2, statuses={"200": 2}
+    )
+    if final.get("transfer_count") != 1:
+        fail("T06 final state does not show exactly one merchant transfer")
+    final_bank = _as_dict(final.get("bank_credit_history"))
+    if (
+        final_bank.get("exchange_credit_count") != 1
+        or final_bank.get("exchange_credit_amounts") != ["TESTKUDOS:2"]
+        or final_bank.get("subject_matches_exchange") is not True
+        or final_bank.get("credit_account_matches_merchant") is not True
+    ):
+        fail("T06 final bank credit is not exactly one exchange credit of TESTKUDOS:2")
+
+    comparison = _as_dict(ng.get("comparison"))
+    if (
+        comparison.get("parent_case") != "T05"
+        or not isinstance(comparison.get("parent_behavior"), str)
+        or not comparison.get("parent_behavior")
+        or not isinstance(comparison.get("single_variable"), str)
+        or not comparison.get("single_variable")
+        or not isinstance(comparison.get("within_run_control"), str)
+        or not comparison.get("within_run_control")
+        or comparison.get("variable_false") is not False
+        or comparison.get("variable_true") is not True
+        or comparison.get("identical_restricted_routes") is not True
+        or comparison.get("false_hint_claim_initiated") is not False
+        or comparison.get("false_hint_payment_initiated") is not False
+        or comparison.get("restore_true_same_transaction_claimed") is not True
+        or comparison.get("restore_true_no_auto_pay_until_explicit_confirm") is not True
+        or comparison.get("true_hint_control_auto_claimed") is not True
+        or comparison.get("true_hint_control_no_auto_pay_until_explicit_confirm") is not True
+        or comparison.get("true_hint_control_claimed_and_paid") is not True
+        or comparison.get("causal_gating_demonstrated") is not True
+        or comparison.get("not_android_evidence") is not True
+        or comparison.get("android_stack_used") is not False
+    ):
+        fail("T06 comparison does not document the T05 control, identical routes, causal hint gating and not-Android scope")
+
+    timeline = ng.get("timeline")
     if not isinstance(timeline, list) or not timeline:
-        fail("T04 time-ordered attempt timeline is missing")
+        fail("T06 attempt timeline is missing")
+    event_names: list[str] = []
     last_elapsed = -1.0
-    timeline_event_names: list[str] = []
     for entry in timeline:
         if not isinstance(entry, dict):
-            fail("T04 attempt timeline entry is not an object")
+            fail("T06 attempt timeline entry is not an object")
         elapsed = entry.get("elapsed_seconds")
         if (
             not isinstance(elapsed, (int, float))
             or isinstance(elapsed, bool)
             or elapsed < last_elapsed
         ):
-            fail("T04 attempt timeline is not time-ordered")
+            fail("T06 attempt timeline is not time-ordered")
         last_elapsed = float(elapsed)
-        if entry.get("event"):
-            timeline_event_names.append(str(entry.get("event")))
-    timeline_events = set(timeline_event_names)
-    ordered_events = (
-        "pre_denial_seller_exchange_and_buyer_online_controls_passed",
-        "seller_exchange_denial_installed_and_merchant_restarted_as_seller",
-        "seller_denied_probes_blocked_and_buyer_online_verified",
-        "scenario_1_order_created_while_merchant_reachable",
-        "scenario_1_wallet_claim_prepared",
-        "scenario_1_wallet_pending_error_observed",
-        "both_actor_exchange_denial_installed_and_buyer_merchant_reachable",
-        "both_actors_exchange_denied_and_buyer_merchant_tls_reachable",
-        "scenario_2_order_created_while_merchant_reachable",
-        "scenario_2_wallet_claim_prepared",
-        "scenario_2_wallet_pending_error_observed",
-        "final_pending_state_confirmed_no_authorization_deposit_or_transfer",
-    )
-    for event_name in ordered_events:
-        if event_name not in timeline_events:
-            fail(f"T04 attempt timeline is missing event {event_name}")
-    ordered_positions = [timeline_event_names.index(name) for name in ordered_events]
-    if ordered_positions != sorted(ordered_positions):
-        fail("T04 attempt timeline events are out of order")
-
-    # ------------------------------ T05 seller->exchange restoration
-    mer = _as_dict(components.get("merchant_exchange_restored"))
-
-    def require_t05_balance(
-        label: str,
-        value: object,
-        *,
-        available: str,
-        pending_outgoing: str,
-    ) -> None:
-        snap = _as_dict(value)
-        if (
-            snap.get("available") != available
-            or snap.get("pending_incoming") != "TESTKUDOS:0"
-            or snap.get("pending_outgoing") != pending_outgoing
-            or snap.get("scope_currency") != "TESTKUDOS"
-        ):
-            fail(
-                f"T05 {label} wallet balance is not {available} with pending "
-                f"outgoing {pending_outgoing} and incoming TESTKUDOS:0"
-            )
-
-    def require_t05_wallet_evidence(label: str, evidence_obj: object) -> None:
-        evidence = _as_dict(evidence_obj)
-        if evidence.get("receipt_verified") is not True:
-            fail(f"T05 {label} wallet receipt is not verified")
-        private = _as_dict(evidence.get("merchant_private_paid"))
-        wallet = _as_dict(evidence.get("wallet_payment"))
-        if not (
-            private.get("order_status") == "paid"
-            and private.get("last_payment_present") is True
-            and private.get("deposit_total") == "TESTKUDOS:0"
-            and private.get("wired") is False
-            and private.get("refunded") is False
-            and private.get("order_detail_unauthorized_status") in (401, 403)
-            and private.get("contract_terms_amount") == "TESTKUDOS:1"
-            and private.get("contract_terms_products_match") is True
-            and private.get("order_id_matches") is True
-        ):
-            fail(f"T05 {label} wallet receipt private-payment evidence is incomplete")
-        if not (
-            wallet.get("tx_type") == "payment"
-            and wallet.get("tx_state_major") == "done"
-            and wallet.get("amount_raw") == "TESTKUDOS:1"
-            and wallet.get("merchant_base_url_matches") is True
-            and wallet.get("order_id_match") is True
-            and wallet.get("summary_match") is True
-            and wallet.get("contract_terms_match") is True
-            and wallet.get("contract_hash_present") is True
-            and wallet.get("merchant_pay_attestation_stored") is True
-            and wallet.get("purchase_status_done") is True
-            and wallet.get("timestamp_successful_pay_present") is True
-            and wallet.get("download_hash_matches_transaction") is True
-            and wallet.get("contract_terms_row_matches_merchant") is True
-            and wallet.get("stored_merchant_base_url_matches") is True
-            and wallet.get("completed_payment_tx_count") == 1
-        ):
-            fail(f"T05 {label} wallet receipt evidence does not prove a verified payment")
-
-    def require_t05_paid_detail(label: str, detail_obj: object) -> None:
-        detail = _as_dict(detail_obj)
-        if not (
-            detail.get("order_status") == "paid"
-            and detail.get("last_payment_present") is True
-            and detail.get("deposit_total") == "TESTKUDOS:0"
-            and detail.get("wired") is False
-            and detail.get("refunded") is False
-            and detail.get("order_detail_unauthorized_status") in (401, 403)
-        ):
-            fail(
-                f"T05 {label} merchant order detail is not paid with deposit "
-                "TESTKUDOS:0, not wired, and auth-protected"
-            )
-
-    def require_t05_claimed_unpaid_detail(label: str, detail_obj: object) -> None:
-        detail = _as_dict(detail_obj)
-        if not (
-            detail.get("order_status") == "claimed"
-            and detail.get("completed_payment_absent") is True
-            and detail.get("deposit_total") == "TESTKUDOS:0"
-            and detail.get("last_payment_present") is False
-            and detail.get("wired") is False
-        ):
-            fail(f"T05 {label} merchant order is not claimed and unpaid")
-
-    def require_t05_completion(
-        label: str, completion_obj: object
-    ) -> dict[str, object]:
-        completion = _as_dict(completion_obj)
-        max_wait = completion.get("max_wait_seconds")
-        observed = completion.get("observation_seconds")
-        final_tx = _as_dict(completion.get("wallet_transaction_final"))
-        final_detail = _as_dict(completion.get("merchant_private_final"))
-        trace = completion.get("state_trace")
-        if not (
-            completion.get("bounded") is True
-            and isinstance(max_wait, (int, float))
-            and not isinstance(max_wait, bool)
-            and 0 < max_wait <= T05_RESTORE_MAX_WAIT_SECONDS + 0.001
-            and isinstance(observed, (int, float))
-            and not isinstance(observed, bool)
-            and 0 <= observed <= float(max_wait) + 5.0
-            and completion.get("deadline_hit") is False
-            and completion.get("completed_within_bound") is True
-            and isinstance(trace, list)
-            and bool(trace)
-            and final_tx.get("major") == "done"
-            and final_detail.get("order_status") == "paid"
-        ):
-            fail(f"T05 {label} completion observation is not bounded or finished")
-        require_t05_paid_detail(f"{label} completion", final_detail)
-        return completion
-
-    same_pending = _as_dict(mer.get("same_pending_orders"))
-    if not (
-        same_pending.get("capture_scenario_count") == 2
-        and same_pending.get("captured_order_ids_present") is True
-        and same_pending.get("captured_transaction_ids_present") is True
-        and same_pending.get("distinct_order_ids") is True
-        and same_pending.get("distinct_transaction_ids") is True
-        and same_pending.get("wallet_transaction_order_matches")
-        == {"scenario_1": True, "scenario_2": True}
-        and same_pending.get("merchant_private_exact_order_set_matches") is True
-        and same_pending.get("t04_final_wallet_states_match_pre_restore") is True
-        and same_pending.get("t04_final_nft_rules_match_pre_restore") is True
-        and same_pending.get("same_two_t04_orders_and_transactions") is True
-        and same_pending.get("fresh_orders_created") is False
-    ):
-        fail(
-            "T05 same-pending-order identity evidence does not prove reuse of "
-            "the same two T04 orders"
-        )
-
-    pre_restore = _as_dict(mer.get("pre_restore"))
-    require_t05_balance(
-        "pre-restore",
-        pre_restore.get("wallet_balance"),
-        available="TESTKUDOS:1",
-        pending_outgoing="TESTKUDOS:2",
-    )
-    pre_states = _as_dict(pre_restore.get("wallet_transaction_states"))
-    pre_tasks = _as_dict(pre_restore.get("wallet_tasks"))
-    pre_tx = _as_dict(pre_restore.get("wallet_transactions"))
-    pre_db = _as_dict(pre_restore.get("wallet_db"))
-    pre_db_orders = _as_dict(pre_db.get("orders"))
-    pre_orders = _as_dict(pre_restore.get("merchant_orders_summary"))
-    pre_details = _as_dict(pre_restore.get("merchant_order_details"))
-    pre_bank = _as_dict(pre_restore.get("bank_credit_history"))
-    pre_pay = _as_dict(pre_restore.get("pay_log_before"))
-    pre_pay_statuses = _as_dict(pre_pay.get("pay_statuses"))
-    if not (
-        pre_restore.get("ok") is True
-        and pre_restore.get("nft_table_present") is True
-        and pre_restore.get("nft_rules_text_matches_t04_final") is True
-        and set(pre_restore.get("nft_rule_keys") or ())
-        .issuperset(
-            set(T04_NFT_SELLER_RULE_KEYS) | set(T04_NFT_BUYER_RULE_KEYS)
-        )
-        and pre_restore.get("transfer_count") == 0
-        and pre_bank.get("exchange_credit_count") == 0
-        and pre_bank.get("exchange_credit_amounts") == []
-        and all(
-            _as_dict(pre_states.get(label)).get("major") == "pending"
-            and _as_dict(pre_states.get(label)).get("minor") == "submit-payment"
-            for label in ("scenario_1", "scenario_2")
-        )
-        and all(
-            _as_dict(pre_tasks.get(label)).get("task_present") is True
-            and _as_dict(pre_tasks.get(label)).get("matching_task_count") == 1
-            and _as_dict(_as_dict(pre_tasks.get(label)).get("last_error")).get(
-                "code"
-            )
-            == T04_ACCEPTED_WALLET_ERROR_CODE
-            for label in ("scenario_1", "scenario_2")
-        )
-        and pre_tx.get("withdrawal_done_count") == 1
-        and pre_tx.get("payment_transaction_count") == 2
-        and pre_tx.get("pending_payment_count") == 2
-        and pre_tx.get("suspended_payment_count") == 0
-        and pre_tx.get("done_payment_count") == 0
-        and pre_db.get("purchase_total_rows") == 2
-        and pre_db.get("purchase_status_counts") == {"PendingPaying": 2}
-        and pre_db.get("done_purchase_count") == 0
-        and pre_db.get("contract_terms_row_count") == 2
-        and all(
-            _as_dict(pre_db_orders.get(label)).get("purchase_status")
-            == 0x01000001
-            and _as_dict(pre_db_orders.get(label)).get("status_name")
-            == "PendingPaying"
-            and _as_dict(pre_db_orders.get(label)).get("status_pending_paying")
-            is True
-            and _as_dict(pre_db_orders.get(label)).get(
-                "merchant_pay_sig_present"
-            )
-            is False
-            and _as_dict(pre_db_orders.get(label)).get(
-                "timestamp_successful_pay_present"
-            )
-            is False
-            and _as_dict(pre_db_orders.get(label)).get("download_present")
-            is True
-            for label in ("scenario_1", "scenario_2")
-        )
-        and pre_orders.get("order_count") == 2
-        and pre_orders.get("paid_order_count") == 0
-        and pre_orders.get("claimed_order_count") == 2
-        and pre_orders.get("order_status_counts") == {"claimed": 2}
-        and pre_orders.get("list_paid_flag_counts") == {"false": 2}
-        and all(
-            _as_dict(pre_details.get(label)).get("order_status") == "claimed"
-            and _as_dict(pre_details.get(label)).get("completed_payment_absent")
-            is True
-            and _as_dict(pre_details.get(label)).get("deposit_total")
-            == "TESTKUDOS:0"
-            and _as_dict(pre_details.get(label)).get("last_payment_present")
-            is False
-            and _as_dict(pre_details.get(label)).get("wired") is False
-            and _as_dict(pre_details.get(label)).get("refunded") is False
-            and _as_dict(pre_details.get(label)).get(
-                "order_detail_unauthorized_status"
-            )
-            in (401, 403)
-            for label in ("scenario_1", "scenario_2")
-        )
-        and int(pre_pay_statuses.get("200") or 0) == 0
-        and int(pre_pay.get("pay_requests") or 0) >= 7
-        and int(pre_pay_statuses.get("504") or 0) >= 6
-    ):
-        fail("T05 pre-restore state does not prove the same two T04 claimed pending orders")
-    suspension = _as_dict(mer.get("scenario_2_suspension"))
-    sus_states = _as_dict(suspension.get("wallet_transaction_states"))
-    sus_db = _as_dict(suspension.get("wallet_db"))
-    sus_db_orders = _as_dict(sus_db.get("orders"))
-    sus_details = _as_dict(suspension.get("merchant_order_details"))
-    sus_tx = _as_dict(suspension.get("wallet_transactions"))
-    sus_tx_orders = _as_dict(sus_tx.get("orders"))
-    sus_wait = _as_dict(suspension.get("wait"))
-    sus_action = _as_dict(suspension.get("wallet_action"))
-    sus_pay = _as_dict(suspension.get("pay_log_after_suspend"))
-    sus_pay_statuses = _as_dict(sus_pay.get("pay_statuses"))
-    if not (
-        suspension.get("ok") is True
-        and sus_action.get("action") == "suspend"
-        and sus_action.get("cli_exit_code") == 0
-        and sus_wait.get("bounded") is True
-        and isinstance(sus_wait.get("max_wait_seconds"), (int, float))
-        and 0 < float(sus_wait["max_wait_seconds"])
-        <= T05_SUSPEND_MAX_WAIT_SECONDS + 0.001
-        and isinstance(sus_wait.get("observation_seconds"), (int, float))
-        and 0 <= float(sus_wait["observation_seconds"])
-        <= float(sus_wait["max_wait_seconds"]) + 5.0
-        and isinstance(sus_wait.get("state_trace"), list)
-        and bool(sus_wait.get("state_trace"))
-        and _as_dict(sus_wait.get("wallet_transaction_final")).get("major")
-        == "suspended"
-        and _as_dict(sus_states.get("scenario_1")).get("major") == "pending"
-        and _as_dict(sus_states.get("scenario_1")).get("minor")
-        == "submit-payment"
-        and _as_dict(sus_states.get("scenario_2")).get("major") == "suspended"
-        and _as_dict(sus_states.get("scenario_2")).get("minor")
-        == "submit-payment"
-    ):
-        fail(
-            "T05 scenario 2 suspension does not put only scenario 2 into "
-            "suspended/submit-payment"
-        )
-    if not (
-        sus_db.get("purchase_total_rows") == 2
-        and sus_db.get("purchase_status_counts")
-        == {"PendingPaying": 1, "SuspendedPaying": 1}
-        and sus_db.get("done_purchase_count") == 0
-        and sus_db.get("contract_terms_row_count") == 2
-        and _as_dict(sus_db_orders.get("scenario_1")).get("purchase_status")
-        == 0x01000001
-        and _as_dict(sus_db_orders.get("scenario_1")).get(
-            "status_pending_paying"
-        )
-        is True
-        and _as_dict(sus_db_orders.get("scenario_2")).get("purchase_status")
-        == 0x01100001
-        and _as_dict(sus_db_orders.get("scenario_2")).get(
-            "status_suspended_paying"
-        )
-        is True
-        and _as_dict(sus_db_orders.get("scenario_2")).get("status_name")
-        == "SuspendedPaying"
-        and all(
-            _as_dict(sus_db_orders.get(label)).get("merchant_pay_sig_present")
-            is False
-            and _as_dict(sus_db_orders.get(label)).get(
-                "timestamp_successful_pay_present"
-            )
-            is False
-            for label in ("scenario_1", "scenario_2")
-        )
-    ):
-        fail(
-            "T05 scenario 2 suspension wallet DB is not one PendingPaying plus "
-            "one SuspendedPaying without signature/timestamp"
-        )
-    for label in ("scenario_1", "scenario_2"):
-        require_t05_claimed_unpaid_detail(
-            f"scenario 2 suspension {label}", sus_details.get(label)
-        )
-    require_t05_balance(
-        "scenario 2 suspension",
-        suspension.get("wallet_balance"),
-        available="TESTKUDOS:1",
-        pending_outgoing="TESTKUDOS:2",
-    )
-    if not (
-        sus_tx.get("withdrawal_done_count") == 1
-        and sus_tx.get("payment_transaction_count") == 2
-        and sus_tx.get("pending_payment_count") == 1
-        and sus_tx.get("suspended_payment_count") == 1
-        and sus_tx.get("done_payment_count") == 0
-        and _as_dict(sus_tx_orders.get("scenario_1")).get("major") == "pending"
-        and _as_dict(sus_tx_orders.get("scenario_1")).get("minor")
-        == "submit-payment"
-        and _as_dict(sus_tx_orders.get("scenario_2")).get("major")
-        == "suspended"
-        and _as_dict(sus_tx_orders.get("scenario_2")).get("minor")
-        == "submit-payment"
-        and int(sus_pay_statuses.get("200") or 0) == 0
-    ):
-        fail(
-            "T05 scenario 2 suspension wallet transactions or pay log are not "
-            "unchanged with no completed payment"
-        )
-
-    s1 = _as_dict(mer.get("scenario_1_restore"))
-    s1_nft = _as_dict(s1.get("nft_table"))
-    s1_nft_text = str(s1_nft.get("text") or "")
-    if s1.get("buyer_restriction_applied") is not False:
-        fail("T05 scenario 1 restore unexpectedly restricts the buyer")
-    if not (
-        s1_nft.get("present") is True
-        and _as_dict(s1_nft.get("rule_counters")) == {}
-        and f"skuid {T02_SELLER_UID}" not in s1_nft_text
-        and "skuid" not in s1_nft_text
-    ):
-        fail(
-            "T05 scenario 1 restored nft rules still contain seller restrictions "
-            "or counters"
-        )
-    if f"skuid {T02_BUYER_UID}" in s1_nft_text:
-        fail("T05 scenario 1 restored nft rules unexpectedly restrict the buyer")
-    s1_retry = _as_dict(s1.get("retry_action"))
-    if not (
-        s1_retry.get("action") == "retry"
-        and s1_retry.get("cli_exit_code") == 0
-    ):
-        fail(
-            "T05 scenario 1 did not trigger retry on the same pending T04 "
-            "transaction"
-        )
-    require_t05_completion("scenario 1", s1.get("completion"))
-    require_t05_wallet_evidence("scenario 1", s1.get("wallet_evidence"))
-    require_t05_paid_detail(
-        "scenario 1 restore", s1.get("merchant_order_detail")
-    )
-    require_t05_claimed_unpaid_detail(
-        "scenario 1 restore still-unpaid scenario 2",
-        s1.get("scenario_2_order_detail_still_unpaid"),
-    )
-    s1_states = _as_dict(s1.get("wallet_transaction_states"))
-    if not (
-        _as_dict(s1_states.get("scenario_1")).get("major") == "done"
-        and _as_dict(s1_states.get("scenario_2")).get("major") == "suspended"
-        and _as_dict(s1_states.get("scenario_2")).get("minor")
-        == "submit-payment"
-    ):
-        fail(
-            "T05 scenario 1 restore transaction states are not scenario 1 done "
-            "and scenario 2 suspended"
-        )
-    require_t05_balance(
-        "scenario 1",
-        s1.get("wallet_balance"),
-        available="TESTKUDOS:1",
-        pending_outgoing="TESTKUDOS:1",
-    )
-    s1_tx = _as_dict(s1.get("wallet_transactions"))
-    s1_tx_orders = _as_dict(s1_tx.get("orders"))
-    if not (
-        s1_tx.get("withdrawal_done_count") == 1
-        and s1_tx.get("payment_transaction_count") == 2
-        and s1_tx.get("pending_payment_count") == 0
-        and s1_tx.get("suspended_payment_count") == 1
-        and s1_tx.get("done_payment_count") == 1
-        and s1_tx.get("aborted_payment_count") == 0
-        and s1_tx.get("aborted_refused_payment_count") == 0
-        and _as_dict(s1_tx_orders.get("scenario_1")).get("major") == "done"
-        and _as_dict(s1_tx_orders.get("scenario_2")).get("major")
-        == "suspended"
-    ):
-        fail(
-            "T05 scenario 1 wallet transactions are not one withdrawal, one done "
-            "payment and one suspended payment"
-        )
-    s1_db = _as_dict(s1.get("wallet_db"))
-    s1_db_orders = _as_dict(s1_db.get("orders"))
-    if not (
-        s1_db.get("purchase_total_rows") == 2
-        and s1_db.get("purchase_status_counts")
-        == {"Done": 1, "SuspendedPaying": 1}
-        and s1_db.get("done_purchase_count") == 1
-        and s1_db.get("contract_terms_row_count") == 2
-        and _as_dict(s1_db_orders.get("scenario_1")).get("purchase_status")
-        == 0x05000000
-        and _as_dict(s1_db_orders.get("scenario_1")).get("status_done") is True
-        and _as_dict(s1_db_orders.get("scenario_1")).get(
-            "merchant_pay_sig_present"
-        )
-        is True
-        and _as_dict(s1_db_orders.get("scenario_1")).get(
-            "timestamp_successful_pay_present"
-        )
-        is True
-        and _as_dict(s1_db_orders.get("scenario_2")).get("purchase_status")
-        == 0x01100001
-        and _as_dict(s1_db_orders.get("scenario_2")).get(
-            "status_suspended_paying"
-        )
-        is True
-        and _as_dict(s1_db_orders.get("scenario_2")).get(
-            "merchant_pay_sig_present"
-        )
-        is False
-        and _as_dict(s1_db_orders.get("scenario_2")).get(
-            "timestamp_successful_pay_present"
-        )
-        is False
-    ):
-        fail(
-            "T05 scenario 1 wallet DB is not one Done with signature/timestamp "
-            "and one SuspendedPaying without signature/timestamp"
-        )
-    s1_pay = _as_dict(s1.get("pay_log_after"))
-    s1_pay_statuses = _as_dict(s1_pay.get("pay_statuses"))
-    if not (
-        int(s1_pay_statuses.get("200") or 0) == 1
-        and int(s1_pay_statuses.get("504") or 0) >= int(
-            pre_pay_statuses.get("504") or 0
-        )
-    ):
-        fail(
-            "T05 scenario 1 merchant /pay log does not show exactly one new "
-            "successful payment"
-        )
-    s1_bank = _as_dict(s1.get("bank_credit_history"))
-    if not (
-        s1.get("transfer_count") == 0
-        and s1_bank.get("exchange_credit_count") == 0
-        and s1_bank.get("exchange_credit_amounts") == []
-    ):
-        fail("T05 scenario 1 shows premature transfer or bank credit")
-    s1_nft_after = _as_dict(s1.get("nft_after_payment"))
-    if not (
-        s1_nft_after.get("present") is True
-        and _as_dict(s1_nft_after.get("rule_counters")) == {}
-        and s1.get("ok") is True
-    ):
-        fail("T05 scenario 1 restore nft/payment summary is not consistently ok")
-
-    s2 = _as_dict(mer.get("scenario_2_restore"))
-    if s2.get("buyer_restriction_applied") is not True:
-        fail("T05 scenario 2 restore did not preserve the buyer restriction")
-    s2_nft = _as_dict(s2.get("nft_table_restored"))
-    s2_nft_text = str(s2_nft.get("text") or "")
-    s2_nft_keys = set(_as_dict(s2_nft.get("rule_counters")))
-    if not (
-        s2_nft.get("present") is True
-        and f"skuid {T02_SELLER_UID}" not in s2_nft_text
-        and not any(key.startswith("seller_") for key in s2_nft_keys)
-    ):
-        fail(
-            "T05 scenario 2 restored nft rules still contain seller restrictions "
-            "or are missing"
-        )
-    if not (
-        s2_nft_keys == set(T04_NFT_BUYER_RULE_KEYS)
-        and f"skuid {T02_BUYER_UID}" in s2_nft_text
-        and f"ip daddr {T02_HOST_IPS['merchant.taler.test']} tcp dport 8443"
-        in s2_nft_text
-        and "accept" in s2_nft_text
-        and "drop" in s2_nft_text
-    ):
-        fail(
-            "T05 scenario 2 restored nft rules do not preserve buyer restrictions"
-        )
-    s2_resume = _as_dict(s2.get("resume_action"))
-    if not (
-        s2_resume.get("action") == "resume"
-        and s2_resume.get("cli_exit_code") == 0
-    ):
-        fail(
-            "T05 scenario 2 did not resume the same suspended T04 transaction"
-        )
-    require_t05_completion("scenario 2", s2.get("completion"))
-    require_t05_wallet_evidence("scenario 2", s2.get("wallet_evidence"))
-    s2_details = _as_dict(s2.get("merchant_order_details"))
-    for label in ("scenario_1", "scenario_2"):
-        require_t05_paid_detail(
-            f"scenario 2 {label} restore", s2_details.get(label)
-        )
-    s2_states = _as_dict(s2.get("wallet_transaction_states"))
-    if not all(
-        _as_dict(s2_states.get(label)).get("major") == "done"
-        for label in ("scenario_1", "scenario_2")
-    ):
-        fail("T05 scenario 2 wallet transaction states are not both done")
-    require_t05_balance(
-        "scenario 2",
-        s2.get("wallet_balance"),
-        available="TESTKUDOS:1",
-        pending_outgoing="TESTKUDOS:0",
-    )
-    s2_tasks = _as_dict(s2.get("wallet_payment_tasks"))
-    s2_task_entries = _as_dict(s2_tasks.get("tasks"))
-    if not (
-        s2_tasks.get("bounded") is True
-        and isinstance(s2_tasks.get("max_wait_seconds"), (int, float))
-        and 0 < float(s2_tasks["max_wait_seconds"])
-        <= T05_TASKS_MAX_WAIT_SECONDS + 0.001
-        and isinstance(s2_tasks.get("observation_seconds"), (int, float))
-        and 0 <= float(s2_tasks["observation_seconds"])
-        <= float(s2_tasks["max_wait_seconds"]) + 5.0
-        and all(
-            _as_dict(s2_task_entries.get(label)).get("task_present") is False
-            and _as_dict(s2_task_entries.get(label)).get("matching_task_count")
-            == 0
-            for label in ("scenario_1", "scenario_2")
-        )
-    ):
-        fail("T05 scenario 2 payment tasks were not cleared")
-    s2_tx = _as_dict(s2.get("wallet_transactions"))
-    s2_tx_orders = _as_dict(s2_tx.get("orders"))
-    if not (
-        s2_tx.get("withdrawal_done_count") == 1
-        and s2_tx.get("payment_transaction_count") == 2
-        and s2_tx.get("pending_payment_count") == 0
-        and s2_tx.get("suspended_payment_count") == 0
-        and s2_tx.get("done_payment_count") == 2
-        and s2_tx.get("aborted_payment_count") == 0
-        and s2_tx.get("aborted_refused_payment_count") == 0
-        and all(
-            _as_dict(s2_tx_orders.get(label)).get("present") is True
-            and _as_dict(s2_tx_orders.get(label)).get("transaction_count") == 1
-            and _as_dict(s2_tx_orders.get(label)).get("major") == "done"
-            for label in ("scenario_1", "scenario_2")
-        )
-    ):
-        fail(
-            "T05 scenario 2 wallet transactions are not one withdrawal and two "
-            "done payments"
-        )
-    s2_db = _as_dict(s2.get("wallet_db"))
-    s2_db_orders = _as_dict(s2_db.get("orders"))
-    if not (
-        s2_db.get("purchase_total_rows") == 2
-        and s2_db.get("purchase_status_counts") == {"Done": 2}
-        and s2_db.get("done_purchase_count") == 2
-        and s2_db.get("aborted_proposal_refused_count") == 0
-        and s2_db.get("pending_downloading_count") == 0
-        and s2_db.get("failed_claim_count") == 0
-        and s2_db.get("contract_terms_row_count") == 2
-        and all(
-            _as_dict(s2_db_orders.get(label)).get("purchase_status")
-            == 0x05000000
-            and _as_dict(s2_db_orders.get(label)).get("status_name") == "Done"
-            and _as_dict(s2_db_orders.get(label)).get("status_done") is True
-            and _as_dict(s2_db_orders.get(label)).get(
-                "merchant_pay_sig_present"
-            )
-            is True
-            and _as_dict(s2_db_orders.get(label)).get(
-                "timestamp_successful_pay_present"
-            )
-            is True
-            and _as_dict(s2_db_orders.get(label)).get("download_present")
-            is True
-            and _as_dict(s2_db_orders.get(label)).get(
-                "stored_merchant_base_url_matches"
-            )
-            is True
-            and _as_dict(s2_db_orders.get(label)).get("retry_row_present")
-            is False
-            for label in ("scenario_1", "scenario_2")
-        )
-    ):
-        fail(
-            "T05 scenario 2 wallet DB does not show both purchases Done with "
-            "signature/timestamp, no retry row, and two contract terms rows"
-        )
-    s2_pay_wait = _as_dict(s2.get("pay_log_wait"))
-    s2_pay = _as_dict(s2.get("pay_log_after"))
-    s2_pay_statuses = _as_dict(s2_pay.get("pay_statuses"))
-    s2_pay_delta = _as_dict(s2.get("pay_log_delta_from_pre_restore"))
-    if not (
-        s2_pay_wait.get("bounded") is True
-        and isinstance(s2_pay_wait.get("max_wait_seconds"), (int, float))
-        and 0 < float(s2_pay_wait["max_wait_seconds"])
-        <= T05_PAY_LOG_MAX_WAIT_SECONDS + 0.001
-        and isinstance(s2_pay_wait.get("observation_seconds"), (int, float))
-        and 0 <= float(s2_pay_wait["observation_seconds"])
-        <= float(s2_pay_wait["max_wait_seconds"]) + 5.0
-        and s2_pay_wait.get("expected_200_count") == 2
-        and s2_pay_wait.get("observed_200_count") == 2
-    ):
-        fail(
-            "T05 scenario 2 merchant /pay log wait is not bounded at exactly "
-            "two 200s"
-        )
-    if not (
-        int(s2_pay_statuses.get("200") or 0) == 2
-        and int(s2_pay_statuses.get("504") or 0)
-        >= int(pre_pay_statuses.get("504") or 0)
-        and s2_pay_delta.get("status_200_delta") == 2
-        and isinstance(s2_pay_delta.get("pay_requests_delta"), int)
-        and s2_pay_delta["pay_requests_delta"] >= 2
-        and isinstance(s2_pay_delta.get("status_504_delta"), int)
-        and s2_pay_delta["status_504_delta"] >= 0
-    ):
-        fail(
-            "T05 scenario 2 merchant /pay log does not prove exactly two "
-            "successful payments without extra requests"
-        )
-    s2_orders = _as_dict(s2.get("merchant_orders_summary"))
-    if not (
-        s2_orders.get("order_count") == 2
-        and s2_orders.get("paid_order_count") == 2
-        and s2_orders.get("claimed_order_count") == 0
-        and s2_orders.get("order_status_counts") == {"paid": 2}
-        and s2_orders.get("list_paid_flag_counts") == {"true": 2}
-    ):
-        fail("T05 scenario 2 merchant order summary is not two paid orders")
-    s2_bank = _as_dict(s2.get("bank_credit_history"))
-    if not (
-        s2.get("transfer_count") == 0
-        and s2_bank.get("exchange_credit_count") == 0
-        and s2_bank.get("exchange_credit_amounts") == []
-    ):
-        fail("T05 scenario 2 shows premature transfer or bank credit")
-    s2_nft_after = _as_dict(s2.get("nft_after_payment"))
-    s2_nft_after_keys = set(_as_dict(s2_nft_after.get("rule_counters")))
-    if not (
-        s2_nft_after.get("present") is True
-        and s2_nft_after_keys.issuperset(set(T04_NFT_BUYER_RULE_KEYS))
-        and not any(key.startswith("seller_") for key in s2_nft_after_keys)
-    ):
-        fail(
-            "T05 scenario 2 nft after payment does not preserve buyer-only "
-            "restriction"
-        )
-    if s2.get("ok") is not True:
-        fail("T05 scenario 2 restore summary is not ok")
-
-    post = _as_dict(mer.get("post_restore_probes"))
-    buyer_probe_list = post.get("buyer_probes")
-    seller_probe_list = post.get("seller_probes")
-    if not isinstance(buyer_probe_list, list) or not isinstance(
-        seller_probe_list, list
-    ):
-        fail("T05 post-restore probe evidence is missing")
-    buyer_probes = probe_map(buyer_probe_list, "post-restore buyer")
-    expected_buyer_names = set(REAL_REQUIRED_BUYER_DENIED_PROBES) | {
-        "merchant_https_ipv4"
-    }
-    if set(buyer_probes) != expected_buyer_names or len(buyer_probe_list) != 13:
-        fail("T05 post-restore buyer probe set is incomplete")
-    for name in REAL_REQUIRED_BUYER_DENIED_PROBES:
-        probe = _as_dict(buyer_probes.get(name))
-        if name == "proxy_via_merchant_exchange":
-            if not (
-                probe.get("expected") == "denied"
-                and probe.get("status") in {"blocked", "failed", "refused"}
-                and probe.get("http_status") != 200
-                and probe.get("exchange_config_reached") is not True
-            ):
-                fail(
-                    f"T05 post-restore buyer probe {name} was not blocked at "
-                    "the network layer"
-                )
-        else:
-            require_probe_denied(f"T05 post-restore buyer probe {name}", probe)
-    buyer_merchant_probe = _as_dict(buyer_probes.get("merchant_https_ipv4"))
-    require_probe_allowed(
-        "T05 post-restore buyer merchant TLS probe",
-        buyer_merchant_probe,
-        address=T02_BUYER_ALLOWED_IP,
-    )
-    if T02_BUYER_ALLOWED_IP not in (
-        buyer_merchant_probe.get("resolved_addresses") or []
-    ):
-        fail("T05 post-restore buyer merchant probe did not resolve to local merchant")
-    seller_probes = probe_map(seller_probe_list, "post-restore seller")
-    expected_seller_names = {
-        "seller_exchange_https_ipv4",
-        "seller_exchange_https_ipv6",
-        "seller_exchange_backend_8081",
-    }
-    if set(seller_probes) != expected_seller_names or len(seller_probe_list) != 3:
-        fail("T05 post-restore seller probe set is incomplete")
-    for name in ("seller_exchange_https_ipv4", "seller_exchange_https_ipv6"):
-        require_probe_allowed(
-            f"T05 post-restore seller probe {name}",
-            seller_probes.get(name),
-            address=("127.0.0.12" if name.endswith("ipv4") else "::1"),
-        )
-    seller_tcp = _as_dict(seller_probes.get("seller_exchange_backend_8081"))
-    if not (
-        seller_tcp.get("kind") == "tcp"
-        and seller_tcp.get("expected") == "allowed"
-        and seller_tcp.get("status") == "allowed"
-        and seller_tcp.get("result_class") == "connected"
-        and seller_tcp.get("address") == "127.0.0.1"
-    ):
-        fail("T05 post-restore seller probe seller_exchange_backend_8081 did not pass")
-    if not (
-        post.get("buyer_restricted_probes_ok") is True
-        and post.get("seller_exchange_probes_ok") is True
-    ):
-        fail("T05 post-restore probe summary flags are not true")
-    buyer_probe_delta = _as_dict(post.get("buyer_probe_rule_counter_delta"))
-    if not (
-        int(
-            _as_dict(buyer_probe_delta.get("buyer_allow_merchant_tls")).get(
-                "packets_delta", 0
-            )
-            or 0
-        )
-        >= 1
-        and int(
-            _as_dict(buyer_probe_delta.get("buyer_drop_all")).get(
-                "packets_delta", 0
-            )
-            or 0
-        )
-        >= 1
-    ):
-        fail("T05 buyer probe rule counters did not increment")
-    nginx = _as_dict(post.get("nginx_config_counts"))
-    before_counts = _as_dict(nginx.get("before_buyer_probes"))
-    after_buyer = _as_dict(nginx.get("after_buyer_probes"))
-    after_seller = _as_dict(nginx.get("after_seller_probes"))
-    if not all(
-        isinstance(counts.get(host), int)
-        for counts in (before_counts, after_buyer, after_seller)
-        for host in ("bank.taler.test", "exchange.taler.test", "merchant.taler.test")
-    ):
-        fail("T05 post-restore nginx count evidence is incomplete")
-    if not (
-        after_buyer["merchant.taler.test"] > before_counts["merchant.taler.test"]
-        and after_buyer["exchange.taler.test"] == before_counts["exchange.taler.test"]
-        and after_buyer["bank.taler.test"] == before_counts["bank.taler.test"]
-    ):
-        fail("T05 buyer denied probes reached exchange or bank nginx")
-    if not (
-        after_seller["exchange.taler.test"] >= after_buyer["exchange.taler.test"] + 2
-        and after_seller["bank.taler.test"] == after_buyer["bank.taler.test"]
-        and after_seller["merchant.taler.test"] == after_buyer["merchant.taler.test"]
-    ):
-        fail("T05 seller restored probes did not reach exchange nginx")
-    buyer_before_counters = _as_dict(post.get("nft_rule_counters_before_probes"))
-    buyer_after_counters = _as_dict(post.get("nft_rule_counters_after_buyer_probes"))
-    if not (
-        set(buyer_before_counters).issuperset(set(T04_NFT_BUYER_RULE_KEYS))
-        and set(buyer_after_counters).issuperset(set(T04_NFT_BUYER_RULE_KEYS))
-        and not any(key.startswith("seller_") for key in buyer_before_counters)
-        and not any(key.startswith("seller_") for key in buyer_after_counters)
-    ):
-        fail("T05 post-restore buyer nft counter evidence is not buyer-only")
-
-    def require_t05_stability(
-        label: str,
-        block_obj: object,
-        *,
-        wait_seconds: float,
-    ) -> dict[str, object]:
-        block = _as_dict(block_obj)
-        wait = block.get("wait_seconds")
-        observed = block.get("observation_seconds")
-        samples = block.get("sample_count")
-        trace = block.get("state_trace")
-        before = _as_dict(block.get("before"))
-        after = _as_dict(block.get("after"))
-        if not (
-            block.get("ok") is True
-            and block.get("bounded") is True
-            and block.get("deadline_enforced") is True
-            and isinstance(wait, (int, float))
-            and not isinstance(wait, bool)
-            and abs(float(wait) - wait_seconds) <= 0.001
-            and isinstance(observed, (int, float))
-            and not isinstance(observed, bool)
-            and wait_seconds <= float(observed) <= wait_seconds + 60.0
-            and isinstance(samples, int)
-            and not isinstance(samples, bool)
-            and samples >= 1
-            and isinstance(trace, list)
-            and bool(trace)
-            and block.get("before_equals_after") is True
-            and block.get("wallet_db_unchanged") is True
-            and before == after
-        ):
-            fail(f"T05 bounded {label} stability failed")
-        checks = _as_dict(block.get("checks"))
-        if not checks or not all(value is True for value in checks.values()):
-            fail(f"T05 bounded {label} stability failed")
-        db_state = _as_dict(block.get("wallet_db_state_after"))
-        if db_state.get("purchase_status_counts") != {"Done": 2}:
-            fail(f"T05 bounded {label} stability wallet DB is not Done for both orders")
-        return after
-
-    nsc_after = require_t05_stability(
-        "no-second-charge",
-        mer.get("no_second_charge"),
-        wait_seconds=T05_NO_DOUBLE_CHARGE_WAIT_SECONDS,
-    )
-    nsc_balance = _as_dict(nsc_after.get("wallet_balance"))
-    nsc_tx = _as_dict(nsc_after.get("wallet_transactions"))
-    nsc_orders = _as_dict(nsc_after.get("merchant_orders"))
-    nsc_details = _as_dict(nsc_after.get("order_details"))
-    nsc_pay_statuses = _as_dict(nsc_after.get("pay_statuses"))
-    nsc_bank = _as_dict(nsc_after.get("bank_credit_history"))
-    if not (
-        nsc_after.get("transfer_count") == 0
-        and nsc_bank.get("exchange_credit_count") == 0
-        and nsc_bank.get("exchange_credit_amounts") == []
-    ):
-        fail("T05 no-second-charge window shows premature transfer or bank credit")
-    if not (
-        nsc_balance.get("available") == "TESTKUDOS:1"
-        and nsc_balance.get("pending_incoming") == "TESTKUDOS:0"
-        and nsc_balance.get("pending_outgoing") == "TESTKUDOS:0"
-        and nsc_tx.get("payment_transaction_count") == 2
-        and nsc_tx.get("done_payment_count") == 2
-        and nsc_tx.get("pending_payment_count") == 0
-        and nsc_tx.get("suspended_payment_count") == 0
-        and nsc_orders.get("order_count") == 2
-        and nsc_orders.get("paid_order_count") == 2
-        and nsc_orders.get("claimed_order_count") == 0
-        and nsc_orders.get("order_status_counts") == {"paid": 2}
-        and nsc_orders.get("list_paid_flag_counts") == {"true": 2}
-        and all(
-            _as_dict(nsc_details.get(label)).get("order_status") == "paid"
-            and _as_dict(nsc_details.get(label)).get("last_payment_present")
-            is True
-            and _as_dict(nsc_details.get(label)).get("deposit_total")
-            == "TESTKUDOS:0"
-            and _as_dict(nsc_details.get(label)).get("wired") is False
-            for label in ("scenario_1", "scenario_2")
-        )
-        and int(nsc_pay_statuses.get("200") or 0) == 2
-        and int(nsc_pay_statuses.get("504") or 0)
-        >= int(pre_pay_statuses.get("504") or 0)
-    ):
-        fail("T05 no-second-charge window shows extra charge, order or state change")
-
-    settlement = _as_dict(mer.get("settlement"))
-    settled_steps = _as_dict(settlement.get("step_exit_codes"))
-    settled_deadlines = _as_dict(settlement.get("wire_transfer_deadlines"))
-    if not (
-        settlement.get("ok") is True
-        and isinstance(settlement.get("timetravel_seconds"), int)
-        and not isinstance(settlement.get("timetravel_seconds"), bool)
-        and settlement["timetravel_seconds"] >= 60
-        and set(settled_deadlines) == {"scenario_1", "scenario_2"}
-        and all(
-            isinstance(value, int) and not isinstance(value, bool)
-            for value in settled_deadlines.values()
-        )
-        and settled_steps
-        == {
-            "aggregator": 0,
-            "transfer": 0,
-            "wirewatch": 0,
-            "depositcheck": 0,
-            "reconciliation": 0,
-        }
-    ):
-        fail("T05 settlement steps or time travel are incomplete")
-    settled_details = _as_dict(settlement.get("merchant_order_details"))
-    settled_orders = _as_dict(settlement.get("merchant_orders_summary"))
-    if not (
-        settled_orders.get("order_count") == 2
-        and settled_orders.get("paid_order_count") == 2
-        and settled_orders.get("claimed_order_count") == 0
-        and settled_orders.get("order_status_counts") == {"paid": 2}
-        and settled_orders.get("list_paid_flag_counts") == {"true": 2}
-        and all(
-            _as_dict(settled_details.get(label)).get("order_status") == "paid"
-            and _as_dict(settled_details.get(label)).get("deposit_total")
-            == "TESTKUDOS:1"
-            and _as_dict(settled_details.get(label)).get("deposit_total_raw")
-            == "TESTKUDOS:1"
-            and _as_dict(settled_details.get(label)).get("last_payment_present")
-            is True
-            and _as_dict(settled_details.get(label)).get("wired") is True
-            and _as_dict(settled_details.get(label)).get("refunded") is False
-            and _as_dict(settled_details.get(label)).get(
-                "order_detail_unauthorized_status"
-            )
-            in (401, 403)
-            for label in ("scenario_1", "scenario_2")
-        )
-    ):
-        fail(
-            "T05 settlement orders do not show both paid, deposit TESTKUDOS:1, "
-            "wired, no refund"
-        )
-    transfer_summary = settlement.get("transfers_summary")
-    if not (
-        settlement.get("transfer_count") == 1
-        and isinstance(transfer_summary, list)
-        and len(transfer_summary) == 1
-        and _as_dict(transfer_summary[0]).get("transfer_serial_id_present") is True
-        and _as_dict(transfer_summary[0]).get("credit_amount") == "TESTKUDOS:2"
-        and _as_dict(transfer_summary[0]).get("confirmed") is True
-        and _as_dict(transfer_summary[0]).get("execution_time_present") is True
-    ):
-        fail(
-            "T05 settlement does not show exactly one merchant transfer for "
-            "TESTKUDOS:2"
-        )
-    settled_bank = _as_dict(settlement.get("bank_credit_history"))
-    if not (
-        settlement.get("bank_exchange_credit_count_before") == 0
-        and settlement.get("bank_exchange_credit_count_after") == 1
-        and settled_bank.get("exchange_credit_count") == 1
-        and settled_bank.get("exchange_credit_amounts") == ["TESTKUDOS:2"]
-        and settled_bank.get("subject_matches_exchange") is True
-        and settled_bank.get("credit_account_matches_merchant") is True
-        and settled_bank.get("credit_account_present") is True
-        and settled_bank.get("incoming_count")
-        == int(pre_bank.get("incoming_count") or 0) + 1
-        and settled_bank.get("other_credit_count")
-        == pre_bank.get("other_credit_count")
-        and settled_bank.get("other_credit_amounts")
-        == pre_bank.get("other_credit_amounts")
-    ):
-        fail(
-            "T05 settlement bank credit is not exactly one exchange credit of "
-            "TESTKUDOS:2"
-        )
-    settled_wallet = _as_dict(settlement.get("wallet_balance"))
-    settled_tx = _as_dict(settlement.get("wallet_transactions"))
-    settled_tasks = _as_dict(settlement.get("wallet_tasks"))
-    settled_db = _as_dict(settlement.get("wallet_db"))
-    settled_db_orders = _as_dict(settled_db.get("orders"))
-    if not (
-        settled_wallet.get("available") == "TESTKUDOS:1"
-        and settled_wallet.get("pending_incoming") == "TESTKUDOS:0"
-        and settled_wallet.get("pending_outgoing") == "TESTKUDOS:0"
-        and settled_tx.get("withdrawal_done_count") == 1
-        and settled_tx.get("payment_transaction_count") == 2
-        and settled_tx.get("done_payment_count") == 2
-        and settled_tx.get("pending_payment_count") == 0
-        and settled_tx.get("suspended_payment_count") == 0
-        and settled_tx.get("aborted_payment_count") == 0
-        and all(
-            _as_dict(settled_tasks.get(label)).get("task_present") is False
-            and _as_dict(settled_tasks.get(label)).get("matching_task_count")
-            == 0
-            for label in ("scenario_1", "scenario_2")
-        )
-        and settled_db.get("purchase_status_counts") == {"Done": 2}
-        and settled_db.get("purchase_total_rows") == 2
-        and settled_db.get("contract_terms_row_count") == 2
-        and all(
-            _as_dict(settled_db_orders.get(label)).get("status_done") is True
-            and _as_dict(settled_db_orders.get(label)).get(
-                "merchant_pay_sig_present"
-            )
-            is True
-            and _as_dict(settled_db_orders.get(label)).get(
-                "timestamp_successful_pay_present"
-            )
-            is True
-            for label in ("scenario_1", "scenario_2")
-        )
-    ):
-        fail(
-            "T05 settlement wallet state is not one withdrawal, two done "
-            "payments, two Done purchases"
-        )
-    settled_pay = _as_dict(settlement.get("pay_log_after"))
-    settled_pay_statuses = _as_dict(settled_pay.get("pay_statuses"))
-    s2_pay = _as_dict(s2.get("pay_log_after"))
-    if not (
-        settled_pay_statuses == _as_dict(s2_pay.get("pay_statuses"))
-        and settled_pay.get("pay_requests") == s2_pay.get("pay_requests")
-        and int(settled_pay_statuses.get("200") or 0) == 2
-        and int(settled_pay_statuses.get("504") or 0)
-        >= int(pre_pay_statuses.get("504") or 0)
-    ):
-        fail("T05 settlement changed merchant /pay log after payment")
-
-    nd_after = require_t05_stability(
-        "no-duplicate-settlement",
-        mer.get("no_duplicate_settlement"),
-        wait_seconds=T05_NO_DUPLICATE_SETTLEMENT_WAIT_SECONDS,
-    )
-    nd_bank = _as_dict(nd_after.get("bank_credit_history"))
-    nd_balance = _as_dict(nd_after.get("wallet_balance"))
-    nd_tx = _as_dict(nd_after.get("wallet_transactions"))
-    nd_orders = _as_dict(nd_after.get("merchant_orders"))
-    nd_details = _as_dict(nd_after.get("order_details"))
-    nd_pay_statuses = _as_dict(nd_after.get("pay_statuses"))
-    if not (
-        nd_after.get("transfer_count") == 1
-        and nd_bank.get("exchange_credit_count") == 1
-        and nd_bank.get("exchange_credit_amounts") == ["TESTKUDOS:2"]
-        and nd_bank.get("incoming_count")
-        == int(pre_bank.get("incoming_count") or 0) + 1
-    ):
-        fail(
-            "T05 no-duplicate-settlement window shows duplicate or changed "
-            "transfer/credit"
-        )
-    if not (
-        nd_orders.get("order_count") == 2
-        and nd_orders.get("paid_order_count") == 2
-        and nd_orders.get("order_status_counts") == {"paid": 2}
-        and all(
-            _as_dict(nd_details.get(label)).get("order_status") == "paid"
-            and _as_dict(nd_details.get(label)).get("deposit_total")
-            == "TESTKUDOS:1"
-            and _as_dict(nd_details.get(label)).get("wired") is True
-            and _as_dict(nd_details.get(label)).get("refunded") is False
-            and _as_dict(nd_details.get(label)).get("last_payment_present")
-            is True
-            for label in ("scenario_1", "scenario_2")
-        )
-        and nd_tx.get("payment_transaction_count") == 2
-        and nd_tx.get("done_payment_count") == 2
-        and nd_balance.get("available") == "TESTKUDOS:1"
-        and nd_balance.get("pending_incoming") == "TESTKUDOS:0"
-        and nd_balance.get("pending_outgoing") == "TESTKUDOS:0"
-        and int(nd_pay_statuses.get("200") or 0) == 2
-    ):
-        fail(
-            "T05 no-duplicate-settlement window state changed unexpectedly"
-        )
-
-    refresh = _as_dict(mer.get("refresh_observation"))
-    refresh_types = refresh.get("wallet_transaction_types")
-    refresh_balance = _as_dict(refresh.get("balance"))
-    refresh_transactions = refresh.get("refresh_transactions")
-    refresh_entries = (
-        [
-            entry
-            for entry in refresh_types
-            if isinstance(entry, dict) and entry.get("type") == "refresh"
-        ]
-        if isinstance(refresh_types, list)
-        else []
-    )
-    expected_refresh_done = sum(
-        1 for entry in refresh_entries if entry.get("major") == "done"
-    )
-    expected_refresh_pending = sum(
-        1
-        for entry in refresh_entries
-        if entry.get("major") in {"pending", "suspended"}
-    )
-    expected_pending_refresh = expected_refresh_pending > 0 or (
-        refresh_balance.get("pending_incoming") != "TESTKUDOS:0"
-        or refresh_balance.get("pending_outgoing") != "TESTKUDOS:0"
-    )
-    if not (
-        isinstance(refresh_types, list)
-        and isinstance(refresh_transactions, list)
-        and refresh.get("refresh_transaction_count") == len(refresh_entries)
-        and refresh.get("refresh_attempted") == bool(refresh_entries)
-        and refresh_transactions == refresh_entries
-        and refresh.get("refresh_done_count") == expected_refresh_done
-        and refresh.get("refresh_pending_count") == expected_refresh_pending
-        and refresh.get("pending_refresh_present") is expected_pending_refresh
-        and refresh.get("checked_separately_from_payment") is True
-        and refresh.get("conflated_with_payment") is False
-        and refresh.get("deferred_refresh_scope") == "T18-T20"
-        and refresh_balance.get("available") == "TESTKUDOS:1"
-        and refresh_balance.get("pending_incoming") == "TESTKUDOS:0"
-        and refresh_balance.get("pending_outgoing") == "TESTKUDOS:0"
-        and sum(
-            1
-            for entry in refresh_types
-            if isinstance(entry, dict)
-            and entry.get("type") == "withdrawal"
-            and entry.get("major") == "done"
-        )
-        == 1
-        and sum(
-            1
-            for entry in refresh_types
-            if isinstance(entry, dict)
-            and entry.get("type") == "payment"
-            and entry.get("major") == "done"
-        )
-        == 2
-    ):
-        fail(
-            "T05 refresh observation is inconsistent or conflates refresh "
-            "with payment"
-        )
-
-    final_state = _as_dict(mer.get("final_state"))
-    final_orders = _as_dict(final_state.get("merchant_orders_summary"))
-    final_balance = _as_dict(final_state.get("wallet_balance"))
-    final_tx = _as_dict(final_state.get("wallet_transactions"))
-    final_db = _as_dict(final_state.get("wallet_db"))
-    final_db_orders = _as_dict(final_db.get("orders"))
-    if not (
-        final_state.get("ok") is True
-        and final_state.get("merchant_private_exact_order_set_matches") is True
-        and final_state.get("wallet_transaction_order_matches")
-        == {"scenario_1": True, "scenario_2": True}
-        and final_state.get("payment_tasks_cleared") is True
-    ):
-        fail(
-            "T05 final state does not preserve the same two T04 order/"
-            "transaction identities"
-        )
-    if not (
-        final_orders.get("order_count") == 2
-        and final_orders.get("paid_order_count") == 2
-        and final_orders.get("claimed_order_count") == 0
-        and final_orders.get("order_status_counts") == {"paid": 2}
-        and final_orders.get("list_paid_flag_counts") == {"true": 2}
-        and final_balance.get("available") == "TESTKUDOS:1"
-        and final_balance.get("pending_incoming") == "TESTKUDOS:0"
-        and final_balance.get("pending_outgoing") == "TESTKUDOS:0"
-        and final_balance.get("scope_currency") == "TESTKUDOS"
-        and final_tx.get("withdrawal_done_count") == 1
-        and final_tx.get("payment_transaction_count") == 2
-        and final_tx.get("done_payment_count") == 2
-        and final_tx.get("pending_payment_count") == 0
-        and final_tx.get("suspended_payment_count") == 0
-        and final_tx.get("aborted_payment_count") == 0
-        and final_db.get("purchase_total_rows") == 2
-        and final_db.get("purchase_status_counts") == {"Done": 2}
-        and final_db.get("done_purchase_count") == 2
-        and final_db.get("aborted_proposal_refused_count") == 0
-        and final_db.get("pending_downloading_count") == 0
-        and final_db.get("failed_claim_count") == 0
-        and final_db.get("contract_terms_row_count") == 2
-        and all(
-            _as_dict(final_db_orders.get(label)).get("purchase_status")
-            == 0x05000000
-            and _as_dict(final_db_orders.get(label)).get("status_done") is True
-            and _as_dict(final_db_orders.get(label)).get(
-                "merchant_pay_sig_present"
-            )
-            is True
-            and _as_dict(final_db_orders.get(label)).get(
-                "timestamp_successful_pay_present"
-            )
-            is True
-            and _as_dict(final_db_orders.get(label)).get("download_present")
-            is True
-            for label in ("scenario_1", "scenario_2")
-        )
-    ):
-        fail(
-            "T05 final state is not two paid settled orders with Done "
-            "purchases, no pending tasks and zero pending balance"
-        )
-
-    comparison_t05 = _as_dict(mer.get("comparison_to_t04"))
-    if not (
-        comparison_t05.get("control_case") == "T04"
-        and comparison_t05.get("fresh_order_created") is False
-        and all(
-            comparison_t05.get(key) is True
-            for key in (
-                "same_two_t04_orders_used_no_fresh_order",
-                "scenario_1_restored_buyer_unrestricted_seller_allowed",
-                "scenario_2_restored_buyer_restriction_preserved_seller_allowed",
-                "no_second_charge_wallet_pay_log_order_state",
-                "no_duplicate_settlement_single_transfer_bank_credit",
-                "deferred_refresh_handled_separately_not_conflated",
-            )
-        )
-    ):
-        fail(
-            "T05 comparison_to_t04 does not document the T04 control and "
-            "restored same-order behavior"
-        )
-
-    timeline_t05 = mer.get("timeline")
-    if not isinstance(timeline_t05, list) or not timeline_t05:
-        fail("T05 restoration timeline is missing")
-    last_elapsed_t05 = -1.0
-    t05_event_names: list[str] = []
-    for entry in timeline_t05:
-        if not isinstance(entry, dict):
-            fail("T05 restoration timeline entry is not an object")
-        elapsed = entry.get("elapsed_seconds")
-        if (
-            not isinstance(elapsed, (int, float))
-            or isinstance(elapsed, bool)
-            or elapsed < last_elapsed_t05
-        ):
-            fail("T05 restoration timeline is not time-ordered")
-        last_elapsed_t05 = float(elapsed)
-        if entry.get("event"):
-            t05_event_names.append(str(entry.get("event")))
-    t05_ordered_events = (
-        "same_two_t04_pending_orders_claimed_balance_pending_two",
-        "scenario_2_transaction_suspended_before_scenario_1_restore",
-        "scenario_1_seller_exchange_access_restored_buyer_unrestricted",
-        "scenario_1_same_pending_transaction_retry_triggered",
-        "scenario_1_same_pending_order_paid_once_no_settlement_yet",
-        "scenario_2_seller_exchange_access_restored_buyer_restriction_preserved",
-        "scenario_2_same_suspended_transaction_resumed",
-        "scenario_2_same_suspended_order_paid_once_both_orders_paid_no_settlement_yet",
-        "buyer_restriction_preserved_and_seller_exchange_access_restored_by_active_probes",
-        "bounded_wait_confirms_no_second_charge_or_extra_order",
-        "both_paid_orders_settled_once_with_single_transfer_and_bank_credit",
-        "bounded_wait_confirms_no_duplicate_transfer_bank_credit_or_deposit",
+        event = entry.get("event")
+        if not isinstance(event, str) or not event:
+            fail("T06 attempt timeline entry has no event name")
+        if not isinstance(entry.get("phase"), str) or not entry.get("phase"):
+            fail("T06 attempt timeline entry has no phase")
+        event_names.append(event)
+    required_events = (
+        "prefund_four_before_buyer_restriction",
+        "hint_set_false_confirmed_by_wallet_api",
+        "false_hint_restricted_routes_active_probes_passed",
+        "false_hint_order_created",
+        "false_hint_prepare_pay_created_pending_transaction",
+        "false_hint_bounded_observation_no_claim_or_pay",
+        "hint_restored_true_same_pending_transaction_claimed",
+        "restored_true_proposal_no_auto_pay_observed",
+        "true_hint_restricted_routes_active_probes_passed",
+        "order_a_explicit_confirm_pay_paid_once_without_settlement",
+        "true_hint_fresh_control_order_auto_claimed",
+        "true_hint_control_no_auto_pay_before_explicit_confirm",
+        "true_hint_control_explicit_confirm_pay_paid_once_without_settlement",
+        "both_payment_tasks_cleared_and_balances_two",
+        "both_paid_orders_settled_once_single_transfer_and_bank_credit",
         "refresh_observed_separately_from_payment",
-        "same_two_orders_paid_once_settled_once_no_second_charge_or_double_settlement",
+        "causal_gating_false_hint_blocks_true_hint_allows_not_android_evidence",
     )
-    for event_name in t05_ordered_events:
-        if event_name not in t05_event_names:
-            fail(f"T05 restoration timeline is missing event {event_name}")
-    t05_positions = [t05_event_names.index(name) for name in t05_ordered_events]
-    if t05_positions != sorted(t05_positions):
-        fail("T05 restoration timeline events are out of order")
+    for event_name in required_events:
+        if event_name not in event_names:
+            fail(f"T06 attempt timeline is missing event {event_name}")
+    positions = [event_names.index(name) for name in required_events]
+    if positions != sorted(positions):
+        fail("T06 attempt timeline events are out of order")
 
     isolation = _as_dict(components.get("isolation"))
     attempts = isolation.get("attempts")
