@@ -10998,7 +10998,7 @@ master_key = {self.master_pub}
                 raise LabError(
                     f"T06 {label} observed a pay status change without explicit confirmPay: {pay!r}"
                 )
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= deadline and sample_count >= 2:
                 break
             time.sleep(0.5)
         observation_seconds = round(time.monotonic() - started, 3)
@@ -11059,6 +11059,8 @@ master_key = {self.master_pub}
         if not ok:
             raise LabError(
                 f"T06 {label} proposal auto-pay/state observation failed: "
+                f"observation_seconds={observation_seconds} "
+                f"sample_count={sample_count} task={task!r} "
                 f"state={state_after!r} detail={detail_after!r} db={db!r} "
                 f"balance={balance!r} claim_delta={claim_status_delta!r} "
                 f"pay_delta={pay_delta!r} orders={orders!r}"
