@@ -7,21 +7,37 @@ entry point. Do **not** use the root pytest configuration or hardware targets.
 ## Build and run (repository root)
 
 Prerequisites: Linux x86-64, Docker daemon access, Python 3 and pytest on the
-host, sufficient disk/RAM, and the authenticated package bundle described below.
-Only base/frontend retrieval needs network during build; package installation and
-runtime services have no external network. Clear inherited
+host and sufficient disk/RAM. First recover the authenticated package bundle
+from public repositories using the command below; no maintainer-private cache
+is required while those exact public artifacts remain available. Recovery needs
+network; only base/frontend retrieval needs network during the subsequent build.
+Package installation in the final image and runtime services have no external network. Clear inherited
 router/device/cloud settings; the entry point refuses unsafe defaults.
 
 ```sh
-# New checkout of the exact tested feature revision, not a moving branch:
+# Fetch the existing delivery PR; record and retain its exact revision.
+# For a repeat run, check out that recorded SHA rather than refetching a moving PR.
 git clone https://github.com/OpenTollGate/physical-router-test-automation.git lab
 cd lab
-git checkout --detach <tested-feature-commit>
+git fetch origin pull/434/head
+git checkout --detach FETCH_HEAD
+git rev-parse HEAD
+# Compare this SHA with the verification revisions recorded below and in PR #434.
+
+# Recover into a NEW, gitignored directory, not a maintainer's private cache.
+# This container has network solely for authenticated dependency retrieval.
+mkdir -p results/dependency-recovery
+# Inner timeout ensures cleanup even if the client-side operation is interrupted.
+docker run --rm --name taler-package-recovery \
+  --mount type=bind,src="$PWD/tollgate_test_lab/p03",dst=/lock,readonly \
+  --mount type=bind,src="$PWD/results/dependency-recovery",dst=/output \
+  debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c \
+  timeout 840 sh /lock/recover-packages.sh
 
 # No reuse of application/package RUN layers. The digest-pinned base and
 # Dockerfile frontend may still be present locally; retain the build log.
 docker build --pull --no-cache --progress=plain \
-  --build-context packages=/absolute/path/to/authenticated/debs \
+  --build-context packages="$PWD/results/dependency-recovery/debs" \
   -t tollgate-taler-lab:local -f tollgate_test_lab/p03/Dockerfile .
 
 # The runner accepts a local image ID as an identity pin; this is NOT a
@@ -66,13 +82,23 @@ The reference artifacts were recovered using apt's normal signature verification
   Signed-By Taler key SHA256
   `173823431a6bdaf06d315cd86b2c50937eafac986eb8f127b2953210fba6b79c`.
 
-In a disposable recovery container with these sources, run `apt-get update`,
-then download each `name:architecture=version` from the lock. Preserve InRelease
-and Packages indexes; check each archive's SHA256 against its signed-index entry
-and the committed hashes. Keep the resulting bundle **privately**, outside build
-scratch; supply only its `debs` directory as the named build context. Taler's
-repository is moving: future availability is not guaranteed. Missing artifacts
-are a blocker, not permission to change versions or use unauthenticated files.
+`p03/recover-packages.sh` implements the command above in a disposable pinned
+base, without an existing lab image, package cache or private key. It bootstraps
+HTTPS tooling from Debian's signed HTTP snapshot metadata (the minimal base may
+lack CA certificates), then uses HTTPS and the hash-pinned public Taler key.
+Apt signature/hash validation remains enabled throughout. It downloads exact
+`name:architecture=version` entries, verifies all committed archive hashes and
+preserves InRelease/Packages indexes with the bundle. This is dependency
+retrieval only, not a payment or image-build acceptance test. Do not run this
+root-level provisioning script on the host. Output can be root-owned; retain it
+privately and supply only its `debs` directory as the named build context.
+
+Private image/archive preservation is a separate recovery safeguard, **not** an
+independently obtainable dependency source. Taler's repository is moving:
+future availability is not guaranteed. If a key hash, signature, exact version
+or archive hash fails, stop and retain the error; do not silently substitute a
+maintainer cache, update the lock, disable authentication or claim a public
+rebuild succeeded. A missing artifact is an explicit reconstruction blocker.
 No images or package binaries are distributed by this repository.
 
 For offline runtime recovery, privately `docker image save` the tested image,
@@ -84,6 +110,29 @@ independently verified registry provenance claim is made. Intentional updates mu
 re-authenticate all artifacts, regenerate the full lock/hash/source records,
 review the complete inventory diff, and rerun drift tests plus genuine restricted
 checkout, settlement and cleanup before replacing a tested backup.
+
+## Sanitized verification matrix
+
+Runtime-tested source: `c878b9463a54fc9f2b0d08f0afb29e99cde870f9`, clean
+Linux amd64 checkout. Commands above use fresh local run IDs and the image
+built on the developer's machine; image IDs are not portable registry pins.
+Later documentation/recovery changes do not imply another payment run.
+
+| Check | Observed result at runtime-tested source |
+| --- | --- |
+| Full isolated unit suite | 549 passed, 1 deselected; 661.98 seconds |
+| Clean final-image build | 304 archive hashes and complete installed inventory match; package RUN uncached/network disabled |
+| Real acceptance | 1 passed, 549 deselected; 675.75 seconds; schema 10/T18–T20 |
+| Restricted purchase | Merchant HTTPS allowed, forbidden paths denied; wallet receipt validated |
+| Seller settlement | Observed and validated separately from buyer refresh |
+| Cleanup | Container/scratch removed; firewall, ports, services, PostgreSQL and temporary files cleaned |
+| Private archive restore | Checksum, same-daemon reload and offline inventory use verified; not an empty-daemon recovery test |
+| Router/Android/manual human validation | NOT RUN; no human sign-off or production claim |
+
+The runtime-tested rebuild reused a private authenticated package bundle plus
+cached pinned base/frontend, not package RUN layers. The public recovery path
+above is separate; its current validation status is recorded in the PR. No
+private archive or raw run output is required to read these instructions.
 
 ## Scenario and implementation map
 
