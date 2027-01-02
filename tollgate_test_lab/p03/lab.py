@@ -2186,54 +2186,104 @@ master_key = {self.master_pub}
     def _wallet_db_claim_evidence_for_orders(
         self, orders: dict[str, str]
     ) -> dict[str, object]:
+        """Read final per-order and aggregate DB evidence from a frozen snapshot.
+
+        While T04 leaves several payment tasks pending, wallet-serve's retry
+        loop can hold SQLite locks continuously.  Pause the wallet process
+        group just long enough to copy the DB/WAL/SHM files, resume it, then
+        read the consistent filesystem snapshot.
+        """
         import sqlite3
 
-        last_error = ""
-        for _ in range(10):
-            try:
-                evidence = {
-                    label: self._wallet_db_claim_evidence(order_id)
-                    for label, order_id in orders.items()
-                }
-                conn = sqlite3.connect(str(self.wallet_db), timeout=5)
+        snapshot_path = self.root / "wallet-evidence-final.sqlite3"
+        wallet_proc: subprocess.Popen[str] | None = None
+        for name, proc, _ in reversed(self.procs):
+            if name == "wallet-serve" and proc.poll() is None:
+                wallet_proc = proc
+                break
+        if wallet_proc is None:
+            raise LabError("wallet-serve process is not running for DB snapshot")
+        paths: list[tuple[Path, Path]] = [
+            (self.wallet_db, snapshot_path),
+            (Path(f"{self.wallet_db}-wal"), Path(f"{snapshot_path}-wal")),
+            (Path(f"{self.wallet_db}-shm"), Path(f"{snapshot_path}-shm")),
+        ]
+        stopped = False
+        try:
+            os.killpg(wallet_proc.pid, signal.SIGSTOP)
+            stopped = True
+            for source, target in paths:
+                with contextlib.suppress(OSError):
+                    target.unlink()
+                if source.exists():
+                    shutil.copyfile(source, target)
+            os.killpg(wallet_proc.pid, signal.SIGCONT)
+            stopped = False
+            last_error = ""
+            for _ in range(10):
                 try:
-                    purchase_counts = conn.execute(
-                        "SELECT purchase_status, COUNT(*) FROM purchases GROUP BY purchase_status"
-                    ).fetchall()
-                    status_counts = {
-                        T03_PURCHASE_STATUS_NAMES.get(int(st), f"status_{int(st)}"): int(count)
-                        for st, count in purchase_counts
+                    evidence = {
+                        label: self._wallet_db_claim_evidence(
+                            order_id, db_path=snapshot_path
+                        )
+                        for label, order_id in orders.items()
                     }
-                    contract_terms_count = int(
-                        conn.execute("SELECT COUNT(*) FROM contract_terms").fetchone()[0]
-                    )
-                    retry_total = int(
-                        conn.execute("SELECT COUNT(*) FROM operation_retries").fetchone()[0]
-                    )
-                    purchase_total = int(
-                        conn.execute("SELECT COUNT(*) FROM purchases").fetchone()[0]
-                    )
-                finally:
-                    conn.close()
-                return {
-                    "orders": evidence,
-                    "purchase_total_rows": purchase_total,
-                    "purchase_status_counts": status_counts,
-                    "done_purchase_count": status_counts.get("Done", 0),
-                    "aborted_proposal_refused_count": status_counts.get(
-                        "AbortedProposalRefused", 0
-                    ),
-                    "pending_downloading_count": status_counts.get(
-                        "PendingDownloadingProposal", 0
-                    ),
-                    "failed_claim_count": status_counts.get("FailedClaim", 0),
-                    "contract_terms_row_count": contract_terms_count,
-                    "operation_retries_row_count": retry_total,
-                }
-            except (sqlite3.Error, LabError) as exc:
-                last_error = _sanitize(str(exc))[:300]
-                time.sleep(0.5)
-        raise LabError(f"could not read wallet claim evidence: {last_error}")
+                    conn = sqlite3.connect(str(snapshot_path), timeout=5)
+                    try:
+                        purchase_counts = conn.execute(
+                            "SELECT purchase_status, COUNT(*) FROM purchases GROUP BY purchase_status"
+                        ).fetchall()
+                        status_counts = {
+                            T03_PURCHASE_STATUS_NAMES.get(
+                                int(st), f"status_{int(st)}"
+                            ): int(count)
+                            for st, count in purchase_counts
+                        }
+                        contract_terms_count = int(
+                            conn.execute(
+                                "SELECT COUNT(*) FROM contract_terms"
+                            ).fetchone()[0]
+                        )
+                        retry_total = int(
+                            conn.execute(
+                                "SELECT COUNT(*) FROM operation_retries"
+                            ).fetchone()[0]
+                        )
+                        purchase_total = int(
+                            conn.execute(
+                                "SELECT COUNT(*) FROM purchases"
+                            ).fetchone()[0]
+                        )
+                    finally:
+                        conn.close()
+                    for entry in evidence.values():
+                        entry["snapshot_read_while_wallet_running"] = True
+                    return {
+                        "orders": evidence,
+                        "purchase_total_rows": purchase_total,
+                        "purchase_status_counts": status_counts,
+                        "done_purchase_count": status_counts.get("Done", 0),
+                        "aborted_proposal_refused_count": status_counts.get(
+                            "AbortedProposalRefused", 0
+                        ),
+                        "pending_downloading_count": status_counts.get(
+                            "PendingDownloadingProposal", 0
+                        ),
+                        "failed_claim_count": status_counts.get("FailedClaim", 0),
+                        "contract_terms_row_count": contract_terms_count,
+                        "operation_retries_row_count": retry_total,
+                    }
+                except (sqlite3.Error, LabError) as exc:
+                    last_error = _sanitize(str(exc))[:300]
+                    time.sleep(0.5)
+            raise LabError(f"could not read wallet claim evidence: {last_error}")
+        finally:
+            if stopped:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(wallet_proc.pid, signal.SIGCONT)
+            for _, target in paths:
+                with contextlib.suppress(OSError):
+                    target.unlink()
 
     def _create_t03_order(self) -> dict[str, Any]:
         product_request = {
