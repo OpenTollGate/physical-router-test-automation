@@ -1407,9 +1407,10 @@ def validate_verification_report(
         delta_obj: object,
         *,
         require_buyer_drop: bool,
+        seller_rule_keys: tuple[str, ...] = T04_NFT_SELLER_RULE_KEYS,
     ) -> None:
         delta = _as_dict(delta_obj)
-        for key in T04_NFT_SELLER_RULE_KEYS:
+        for key in seller_rule_keys:
             entry = _as_dict(delta.get(key))
             if not isinstance(entry.get("packets_delta"), int) or entry["packets_delta"] < 1:
                 fail(f"T04 {label} seller drop counter {key} did not increase")
@@ -1571,10 +1572,14 @@ def validate_verification_report(
             or pay_delta["phase14_delta"] < 1
         ):
             fail(f"T04 {label} merchant /pay log does not prove an exchange-timeout 504")
+        # During payment the seller-UID merchant backends reach the exchange
+        # over IPv4 only; IPv6 and loopback-backend rules were already proven
+        # by the active probes above.
         require_nft_delta(
             f"{label} during payment",
             obs.get("nft_rule_counter_delta"),
             require_buyer_drop=require_buyer_drop,
+            seller_rule_keys=("seller_exchange_drop_ipv4",),
         )
         require_balance(
             f"{label} before attempt",

@@ -158,7 +158,7 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
         else:
             assert confirm["cli_terminated_after_bound"] is True
             assert confirm["cli_exit_observed"] is False
-        assert f"{label}" in obs["label"]
+        assert obs["label"] == {"scenario_1": "t04-s1", "scenario_2": "t04-s2"}[label]
 
     assert "skuid 2002" in scenario_1["restriction_nft_rules"]
     assert "skuid 2001" not in scenario_1["restriction_nft_rules"]
