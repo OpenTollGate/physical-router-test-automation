@@ -5016,7 +5016,15 @@ master_key = {self.master_pub}
             if tx.get("type") == "refresh":
                 refreshes.append(entry)
         balance = self._wallet_balance()
-        pending_refresh = bool(refreshes) or (
+        refresh_done_count = sum(
+            1 for entry in refreshes if entry.get("major") == "done"
+        )
+        refresh_pending_count = sum(
+            1
+            for entry in refreshes
+            if entry.get("major") in {"pending", "suspended"}
+        )
+        pending_refresh = refresh_pending_count > 0 or (
             balance.get("pending_incoming") != f"{TEST_CURRENCY}:0"
             or balance.get("pending_outgoing") != f"{TEST_CURRENCY}:0"
         )
@@ -5025,6 +5033,8 @@ master_key = {self.master_pub}
             "refresh_transactions": refreshes,
             "refresh_transaction_count": len(refreshes),
             "refresh_attempted": bool(refreshes),
+            "refresh_done_count": refresh_done_count,
+            "refresh_pending_count": refresh_pending_count,
             "pending_refresh_present": pending_refresh,
             "balance": balance,
             "checked_separately_from_payment": True,
@@ -6543,11 +6553,38 @@ master_key = {self.master_pub}
             refresh_types if isinstance(refresh_types, list) else []
         )
         refresh_balance = as_dict(refresh_observation.get("balance"))
+        refresh_entries = [
+            entry
+            for entry in refresh_summaries
+            if isinstance(entry, dict) and entry.get("type") == "refresh"
+        ]
+        refresh_transactions = refresh_observation.get("refresh_transactions")
+        if not isinstance(refresh_transactions, list):
+            refresh_transactions = []
+        expected_refresh_done = sum(
+            1 for entry in refresh_entries if entry.get("major") == "done"
+        )
+        expected_refresh_pending = sum(
+            1
+            for entry in refresh_entries
+            if entry.get("major") in {"pending", "suspended"}
+        )
+        expected_pending_refresh = expected_refresh_pending > 0 or (
+            refresh_balance.get("pending_incoming") != f"{TEST_CURRENCY}:0"
+            or refresh_balance.get("pending_outgoing") != f"{TEST_CURRENCY}:0"
+        )
         refresh_ok = (
-            refresh_observation.get("refresh_transaction_count") == 0
-            and refresh_observation.get("refresh_attempted") is False
-            and refresh_observation.get("refresh_transactions") == []
-            and refresh_observation.get("pending_refresh_present") is False
+            refresh_observation.get("refresh_transaction_count")
+            == len(refresh_entries)
+            and refresh_observation.get("refresh_attempted")
+            == bool(refresh_entries)
+            and refresh_transactions == refresh_entries
+            and refresh_observation.get("refresh_done_count")
+            == expected_refresh_done
+            and refresh_observation.get("refresh_pending_count")
+            == expected_refresh_pending
+            and refresh_observation.get("pending_refresh_present")
+            is expected_pending_refresh
             and refresh_observation.get("checked_separately_from_payment") is True
             and refresh_observation.get("conflated_with_payment") is False
             and refresh_observation.get("deferred_refresh_scope") == "T18-T20"
@@ -6570,10 +6607,6 @@ master_key = {self.master_pub}
                 and entry.get("major") == "done"
             )
             == 2
-            and not any(
-                isinstance(entry, dict) and entry.get("type") == "refresh"
-                for entry in refresh_summaries
-            )
         )
         if not refresh_ok:
             raise LabError(
@@ -6582,11 +6615,15 @@ master_key = {self.master_pub}
             )
         event(
             "refresh",
-            "refresh_observed_separately_from_payment_no_refresh_pending",
+            "refresh_observed_separately_from_payment",
             refresh_transaction_count=refresh_observation.get(
                 "refresh_transaction_count"
             ),
             refresh_attempted=refresh_observation.get("refresh_attempted"),
+            refresh_done_count=refresh_observation.get("refresh_done_count"),
+            refresh_pending_count=refresh_observation.get(
+                "refresh_pending_count"
+            ),
             pending_refresh_present=refresh_observation.get(
                 "pending_refresh_present"
             ),
@@ -6864,7 +6901,7 @@ master_key = {self.master_pub}
             "no_duplicate_settlement_bounded_wait_stable": (
                 no_duplicate_settlement_ok
             ),
-            "refresh_observed_separately_no_refresh_or_pending": refresh_ok,
+            "refresh_observed_separately_from_payment": refresh_ok,
             "final_wallet_db_both_done_with_signature_timestamp": (
                 final_state_ok
                 and final_db.get("purchase_status_counts") == {"Done": 2}

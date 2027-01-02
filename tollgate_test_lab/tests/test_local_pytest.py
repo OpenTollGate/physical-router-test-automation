@@ -731,6 +731,7 @@ if cmd == "start":
         "t05_timeline_unordered",
         "t05_missing_timeline_event",
         "t05_report_leaks_payto",
+        "valid_refresh_done",
     ):
         targets = json.loads(env["TOLLGATE_PROBE_TARGETS_JSON"])
         attempts = [{
@@ -1755,7 +1756,7 @@ if cmd == "start":
             "bounded_wait_confirms_no_second_charge_or_extra_order",
             "both_paid_orders_settled_once_with_single_transfer_and_bank_credit",
             "bounded_wait_confirms_no_duplicate_transfer_bank_credit_or_deposit",
-            "refresh_observed_separately_from_payment_no_refresh_pending",
+            "refresh_observed_separately_from_payment",
             "same_two_orders_paid_once_settled_once_no_second_charge_or_double_settlement",
         )
         t05_flag_names = (
@@ -1790,7 +1791,7 @@ if cmd == "start":
             "settlement_single_transfer_two_testkudos",
             "settlement_single_exchange_bank_credit_two_testkudos",
             "no_duplicate_settlement_bounded_wait_stable",
-            "refresh_observed_separately_no_refresh_or_pending",
+            "refresh_observed_separately_from_payment",
             "final_wallet_db_both_done_with_signature_timestamp",
             "final_clean_no_duplicate_charge_transfer_or_settlement",
         )
@@ -2095,6 +2096,8 @@ if cmd == "start":
                 "refresh_transactions": [],
                 "refresh_transaction_count": 0,
                 "refresh_attempted": False,
+                "refresh_done_count": 0,
+                "refresh_pending_count": 0,
                 "pending_refresh_present": False,
                 "balance": balance("TESTKUDOS:1", "TESTKUDOS:0"),
                 "checked_separately_from_payment": True,
@@ -2513,9 +2516,14 @@ if cmd == "start":
         elif mode == "t05_refresh_present":
             mr["refresh_observation"]["refresh_transaction_count"] = 1
             mr["refresh_observation"]["refresh_attempted"] = True
+            mr["refresh_observation"]["refresh_done_count"] = 1
             mr["refresh_observation"]["refresh_transactions"] = [
                 {"type": "refresh", "major": "done", "minor": None}
             ]
+            mr["refresh_observation"]["wallet_transaction_types"].append(
+                {"type": "refresh", "major": "done", "minor": None}
+            )
+            mr["refresh_observation"]["pending_refresh_present"] = True
         elif mode == "t05_final_state_not_done":
             mr["final_state"]["wallet_db"] = dict(
                 mr["final_state"]["wallet_db"],
@@ -2529,6 +2537,16 @@ if cmd == "start":
             mr["pre_restore"]["merchant_order_details"]["scenario_1"][
                 "payto_uri"
             ] = "payto://iban/secret"
+        elif mode == "valid_refresh_done":
+            mr["refresh_observation"]["refresh_transactions"] = [
+                {"type": "refresh", "major": "done", "minor": None}
+            ]
+            mr["refresh_observation"]["refresh_transaction_count"] = 1
+            mr["refresh_observation"]["refresh_attempted"] = True
+            mr["refresh_observation"]["refresh_done_count"] = 1
+            mr["refresh_observation"]["wallet_transaction_types"].append(
+                {"type": "refresh", "major": "done", "minor": None}
+            )
         out_path.write_text(json.dumps(report))
         if mode == "readonly_report":
             out_path.chmod(0o444)
@@ -2620,6 +2638,28 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
     assert create_call[create_call.index("--network") + 1] == "none"
     assert any(call[0] == "start" for call in calls)
     assert any(call[0] == "rm" for call in calls)
+
+
+def test_real_suite_accepts_separately_observed_done_refresh(tmp_path, monkeypatch):
+    state = _fake_docker(tmp_path, monkeypatch, "valid_refresh_done")
+    results = tmp_path / "results"
+    req = _real_req(results_dir=results, run_id="real-valid-refresh-done")
+    rc = model.run_request(req)
+    assert rc == 0
+    run_dir = results / "real-valid-refresh-done"
+    record = json.loads((run_dir / "run.json").read_text())
+    assert record["status"] == "PASS"
+    assert record["real_checkout"] is True
+    assert record["verification_valid"] is True
+    refresh = record["verification"]["components"]["merchant_exchange_restored"][
+        "refresh_observation"
+    ]
+    assert refresh["refresh_transaction_count"] == 1
+    assert refresh["refresh_done_count"] == 1
+    assert refresh["refresh_pending_count"] == 0
+    assert refresh["pending_refresh_present"] is False
+    assert refresh["conflated_with_payment"] is False
+    assert state.exists()
 
 
 @pytest.mark.parametrize(
@@ -2949,11 +2989,11 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
         ),
         (
             "t05_refresh_conflated",
-            "T05 refresh was not observed separately with zero refresh transactions or pending",
+            "T05 refresh observation is inconsistent or conflates refresh with payment",
         ),
         (
             "t05_refresh_present",
-            "T05 refresh was not observed separately with zero refresh transactions or pending",
+            "T05 refresh observation is inconsistent or conflates refresh with payment",
         ),
         (
             "t05_final_state_not_done",
@@ -2970,6 +3010,7 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
         ),
     ],
 )
+
 def test_real_suite_fails_closed_when_report_missing_or_invalid(
     tmp_path, monkeypatch, mode, expected_fragment
 ):

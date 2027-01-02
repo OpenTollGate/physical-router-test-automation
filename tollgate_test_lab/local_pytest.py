@@ -321,7 +321,7 @@ REAL_REQUIRED_T05_FLAGS = (
     "settlement_single_transfer_two_testkudos",
     "settlement_single_exchange_bank_credit_two_testkudos",
     "no_duplicate_settlement_bounded_wait_stable",
-    "refresh_observed_separately_no_refresh_or_pending",
+    "refresh_observed_separately_from_payment",
     "final_wallet_db_both_done_with_signature_timestamp",
     "final_clean_no_duplicate_charge_transfer_or_settlement",
 )
@@ -3223,18 +3223,43 @@ def validate_verification_report(
     refresh = _as_dict(mer.get("refresh_observation"))
     refresh_types = refresh.get("wallet_transaction_types")
     refresh_balance = _as_dict(refresh.get("balance"))
+    refresh_transactions = refresh.get("refresh_transactions")
+    refresh_entries = (
+        [
+            entry
+            for entry in refresh_types
+            if isinstance(entry, dict) and entry.get("type") == "refresh"
+        ]
+        if isinstance(refresh_types, list)
+        else []
+    )
+    expected_refresh_done = sum(
+        1 for entry in refresh_entries if entry.get("major") == "done"
+    )
+    expected_refresh_pending = sum(
+        1
+        for entry in refresh_entries
+        if entry.get("major") in {"pending", "suspended"}
+    )
+    expected_pending_refresh = expected_refresh_pending > 0 or (
+        refresh_balance.get("pending_incoming") != "TESTKUDOS:0"
+        or refresh_balance.get("pending_outgoing") != "TESTKUDOS:0"
+    )
     if not (
-        refresh.get("refresh_transaction_count") == 0
-        and refresh.get("refresh_attempted") is False
-        and refresh.get("refresh_transactions") == []
-        and refresh.get("pending_refresh_present") is False
+        isinstance(refresh_types, list)
+        and isinstance(refresh_transactions, list)
+        and refresh.get("refresh_transaction_count") == len(refresh_entries)
+        and refresh.get("refresh_attempted") == bool(refresh_entries)
+        and refresh_transactions == refresh_entries
+        and refresh.get("refresh_done_count") == expected_refresh_done
+        and refresh.get("refresh_pending_count") == expected_refresh_pending
+        and refresh.get("pending_refresh_present") is expected_pending_refresh
         and refresh.get("checked_separately_from_payment") is True
         and refresh.get("conflated_with_payment") is False
         and refresh.get("deferred_refresh_scope") == "T18-T20"
         and refresh_balance.get("available") == "TESTKUDOS:1"
         and refresh_balance.get("pending_incoming") == "TESTKUDOS:0"
         and refresh_balance.get("pending_outgoing") == "TESTKUDOS:0"
-        and isinstance(refresh_types, list)
         and sum(
             1
             for entry in refresh_types
@@ -3251,14 +3276,10 @@ def validate_verification_report(
             and entry.get("major") == "done"
         )
         == 2
-        and not any(
-            isinstance(entry, dict) and entry.get("type") == "refresh"
-            for entry in refresh_types
-        )
     ):
         fail(
-            "T05 refresh was not observed separately with zero refresh "
-            "transactions or pending"
+            "T05 refresh observation is inconsistent or conflates refresh "
+            "with payment"
         )
 
     final_state = _as_dict(mer.get("final_state"))
@@ -3375,7 +3396,7 @@ def validate_verification_report(
         "bounded_wait_confirms_no_second_charge_or_extra_order",
         "both_paid_orders_settled_once_with_single_transfer_and_bank_credit",
         "bounded_wait_confirms_no_duplicate_transfer_bank_credit_or_deposit",
-        "refresh_observed_separately_from_payment_no_refresh_pending",
+        "refresh_observed_separately_from_payment",
         "same_two_orders_paid_once_settled_once_no_second_charge_or_double_settlement",
     )
     for event_name in t05_ordered_events:

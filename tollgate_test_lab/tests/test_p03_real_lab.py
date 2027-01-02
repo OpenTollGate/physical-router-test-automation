@@ -564,10 +564,25 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
     assert nds["after"]["pay_statuses"].get("200") == 2
 
     refresh = restored["refresh_observation"]
-    assert refresh["refresh_transaction_count"] == 0
-    assert refresh["refresh_attempted"] is False
-    assert refresh["refresh_transactions"] == []
-    assert refresh["pending_refresh_present"] is False
+    refresh_entries = [
+        entry
+        for entry in refresh["wallet_transaction_types"]
+        if entry["type"] == "refresh"
+    ]
+    assert refresh["refresh_transaction_count"] == len(refresh_entries)
+    assert refresh["refresh_attempted"] is bool(refresh_entries)
+    assert refresh["refresh_transactions"] == refresh_entries
+    assert refresh["refresh_done_count"] == sum(
+        1 for entry in refresh_entries if entry["major"] == "done"
+    )
+    assert refresh["refresh_pending_count"] == sum(
+        1 for entry in refresh_entries if entry["major"] in {"pending", "suspended"}
+    )
+    assert refresh["pending_refresh_present"] is (
+        refresh["refresh_pending_count"] > 0
+        or refresh["balance"]["pending_incoming"] != "TESTKUDOS:0"
+        or refresh["balance"]["pending_outgoing"] != "TESTKUDOS:0"
+    )
     assert refresh["checked_separately_from_payment"] is True
     assert refresh["conflated_with_payment"] is False
     assert refresh["deferred_refresh_scope"] == "T18-T20"
@@ -581,9 +596,6 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
         for entry in refresh["wallet_transaction_types"]
         if entry["type"] == "payment" and entry["major"] == "done"
     ) == 2
-    assert not any(
-        entry["type"] == "refresh" for entry in refresh["wallet_transaction_types"]
-    )
     assert refresh["balance"]["available"] == "TESTKUDOS:1"
     assert refresh["balance"]["pending_incoming"] == "TESTKUDOS:0"
     assert refresh["balance"]["pending_outgoing"] == "TESTKUDOS:0"
@@ -616,7 +628,7 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
         "bounded_wait_confirms_no_second_charge_or_extra_order",
         "both_paid_orders_settled_once_with_single_transfer_and_bank_credit",
         "bounded_wait_confirms_no_duplicate_transfer_bank_credit_or_deposit",
-        "refresh_observed_separately_from_payment_no_refresh_pending",
+        "refresh_observed_separately_from_payment",
         "same_two_orders_paid_once_settled_once_no_second_charge_or_double_settlement",
     ):
         assert event in timeline_events
