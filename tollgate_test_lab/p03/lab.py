@@ -3199,7 +3199,7 @@ master_key = {self.master_pub}
         s1_claim_before = self._nginx_merchant_claim_stats()
         prepare_s1 = self._wallet_prepare_claim(order_s1_pay_uri, "t04-s1")
         tx_s1 = str(prepare_s1["transaction_id"])
-        s1_claim_after = self._nginx_merchant_claim_stats()
+        s1_claim_after = self._wait_merchant_claim_increase(s1_claim_before)
         s1_detail_after_prepare = self._merchant_order_final_evidence(order_s1_id)
         s1_claim_ok = (
             tx_s1.startswith("txn:payment:")
@@ -3604,7 +3604,7 @@ master_key = {self.master_pub}
         s2_claim_before = self._nginx_merchant_claim_stats()
         prepare_s2 = self._wallet_prepare_claim(order_s2_pay_uri, "t04-s2")
         tx_s2 = str(prepare_s2["transaction_id"])
-        s2_claim_after = self._nginx_merchant_claim_stats()
+        s2_claim_after = self._wait_merchant_claim_increase(s2_claim_before)
         s2_detail_after_prepare = self._merchant_order_final_evidence(order_s2_id)
         s2_claim_ok = (
             tx_s2.startswith("txn:payment:")
@@ -5739,6 +5739,20 @@ master_key = {self.master_pub}
             "claim_statuses": statuses,
             "log_lines": len(lines),
         }
+
+    def _wait_merchant_claim_increase(
+        self, before: dict[str, object], timeout: float = 5.0
+    ) -> dict[str, object]:
+        before_count = int(before.get("claim_requests") or 0)
+        deadline = time.monotonic() + timeout
+        latest = self._nginx_merchant_claim_stats()
+        while (
+            int(latest.get("claim_requests") or 0) <= before_count
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.1)
+            latest = self._nginx_merchant_claim_stats()
+        return latest
 
     def _merchant_pay_log_stats(self) -> dict[str, object]:
         path = self.root / "merchant-httpd.log"
