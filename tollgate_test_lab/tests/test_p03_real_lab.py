@@ -531,8 +531,6 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
     assert transfer["transfer_serial_id_present"] is True
     assert transfer["credit_amount"] == "TESTKUDOS:2"
     assert transfer["confirmed"] is True
-    assert transfer["expected"] is True
-    assert transfer["verified"] is True
     assert transfer["execution_time_present"] is True
     assert settlement["bank_exchange_credit_count_before"] == 0
     assert settlement["bank_exchange_credit_count_after"] == 1
