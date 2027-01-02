@@ -1306,6 +1306,29 @@ def test_container_pytest_command_maps_repo_paths_and_disables_cache():
     assert "/lab/repo/tollgate_test_lab/tests" in args
 
 
+def test_t06_nft_route_text_normalizes_live_counter_values():
+    from tollgate_test_lab.p03 import lab
+
+    before = (
+        "chain output {\n"
+        "  meta skuid 2001 ip daddr 127.0.0.13 tcp dport 8443 "
+        "counter packets 0 bytes 0 accept\n"
+        "  meta skuid 2001 counter packets 0 bytes 0 drop\n"
+        "}"
+    )
+    after = (
+        "chain output {\n"
+        "  meta skuid 2001 ip daddr 127.0.0.13 tcp dport 8443 "
+        "counter packets 13 bytes 780 accept\n"
+        "  meta skuid 2001 counter packets 27 bytes 1620 drop\n"
+        "}"
+    )
+    normalized = lab.TalerLab._nft_route_text_without_counter_values(before)
+    assert normalized == lab.TalerLab._nft_route_text_without_counter_values(after)
+    assert "packets" not in normalized and "bytes" not in normalized
+    assert "skuid 2001" in normalized and "ip daddr 127.0.0.13" in normalized
+
+
 def test_t02_actor_helpers_use_setpriv_and_scrub_proxy_environment():
     from tollgate_test_lab.p03 import lab
 

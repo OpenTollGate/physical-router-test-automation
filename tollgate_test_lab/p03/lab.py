@@ -8349,6 +8349,12 @@ master_key = {self.master_pub}
         }
 
     @staticmethod
+    def _nft_route_text_without_counter_values(text: str) -> str:
+        """Return nft chain text with live counter values normalized away."""
+        normalized = re.sub(r"\bcounter packets \d+ bytes \d+", "counter", text)
+        return normalized.strip()
+
+    @staticmethod
     def _nft_rule_key(fields: dict[str, object]) -> str:
         skuid = fields.get("skuid")
         daddr = fields.get("daddr")
@@ -10493,8 +10499,12 @@ master_key = {self.master_pub}
             str(item.get("name")): item for item in probes if isinstance(item, dict)
         }
         merchant_probe = probe_by_name.get("merchant_https_ipv4") or {}
-        before_text = str(nft_before.get("text") or "")
-        after_text = str(nft_after.get("text") or "")
+        before_text = self._nft_route_text_without_counter_values(
+            str(nft_before.get("text") or "")
+        )
+        after_text = self._nft_route_text_without_counter_values(
+            str(nft_after.get("text") or "")
+        )
         exchange_unchanged = nginx_after.get(EXCHANGE_HOST, 0) == nginx_before.get(
             EXCHANGE_HOST, 0
         )
@@ -10544,7 +10554,14 @@ master_key = {self.master_pub}
         if not ok:
             raise LabError(
                 f"T06 {label} restricted probe batch did not prove the "
-                "merchant-only restricted route under valid TLS"
+                "merchant-only restricted route under valid TLS: "
+                f"nft_present={nft_before.get('present')!r}/"
+                f"{nft_after.get('present')!r} "
+                f"before_text={before_text!r} after_text={after_text!r} "
+                f"rule_delta={rule_delta!r} counter_delta={counter_delta!r} "
+                f"nginx_before={nginx_before!r} nginx_after={nginx_after!r} "
+                f"merchant_probe={merchant_probe!r} "
+                f"probe_count={len(probes)}/{len(specs)}"
             )
         return {
             "label": label,
@@ -11466,7 +11483,9 @@ master_key = {self.master_pub}
             )
 
         initial_nft = self._nft_chain_snapshot()
-        initial_nft_text = str(initial_nft.get("text") or "")
+        initial_nft_text = self._nft_route_text_without_counter_values(
+            str(initial_nft.get("text") or "")
+        )
         initial_balance = self._wallet_balance()
         initial_orders = self._merchant_private_orders_summary()
         claim_initial = self._nginx_merchant_claim_stats()
