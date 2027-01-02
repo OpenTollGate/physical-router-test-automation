@@ -49,10 +49,10 @@ DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_TIMEOUT_SECONDS = 3600.0
 REAL_VERIFICATION_FILENAME = "verification.json"
 REAL_VERIFICATION_KIND = "isoc_taler_real_lab_verification"
-REAL_VERIFICATION_SCHEMA_VERSION = 3
-REAL_RUN_RECORD_SCHEMA_VERSION = 3
-REAL_CASE_ID = "T02"
-REAL_PARENT_CONTROL = "T01"
+REAL_VERIFICATION_SCHEMA_VERSION = 4
+REAL_RUN_RECORD_SCHEMA_VERSION = 4
+REAL_CASE_ID = "T03"
+REAL_PARENT_CONTROL = "T02"
 T02_BUYER_UID = 2001
 T02_SELLER_UID = 2002
 T02_HOST_IPS = {
@@ -61,13 +61,19 @@ T02_HOST_IPS = {
     "merchant.taler.test": "127.0.0.13",
 }
 T02_BUYER_ALLOWED_IP = T02_HOST_IPS["merchant.taler.test"]
+T03_A_TARGET_RETRY_COUNTER = 1
+T03_A_MAX_OBSERVATION_SECONDS = 150.0
+T03_A_ACCEPTED_ERROR_CODES = {7013, 7003}
+T03_B_TARGET_RETRY_COUNTER = 3
+T03_B_MAX_OBSERVATION_SECONDS = 25.0
+T03_B_ACCEPTED_ERROR_CODES = {7002, 7005}
 CONTAINER_ALLOWED_CAP_ADD = ("CAP_NET_ADMIN",)
 REAL_REQUIRED_COMPONENTS = (
     "wallet",
     "merchant",
     "exchange",
     "funding",
-    "purchase",
+    "merchant_unreachable",
     "restriction",
     "tls",
     "isolation",
@@ -134,8 +140,62 @@ REAL_REQUIRED_RESTRICTION_FLAGS = (
     "server_side_buyer_merchant_observed",
     "server_side_buyer_exchange_not_observed",
     "server_side_seller_exchange_observed",
-    "restriction_persisted_after_checkout_and_settlement",
-    "buyer_post_purchase_exchange_denied",
+)
+REAL_REQUIRED_T03_SCENARIO_A_FLAGS = (
+    "scenario_a_order_created_while_merchant_up",
+    "scenario_a_initial_merchant_private_order_not_paid",
+    "scenario_a_pre_denial_merchant_tls_control_passed",
+    "scenario_a_buyer_no_network_rule_installed",
+    "scenario_a_buyer_no_network_probe_blocked",
+    "scenario_a_buyer_no_network_drop_counter_increased",
+    "scenario_a_merchant_reachable_to_management_while_buyer_denied",
+    "scenario_a_buyer_no_network_nginx_silent",
+    "scenario_a_wallet_claim_attempt_started",
+    "scenario_a_wallet_timeout_error_observed",
+    "scenario_a_wallet_retry_counter_proven",
+    "scenario_a_wallet_retry_observation_bounded",
+    "scenario_a_wallet_purchase_not_paid",
+    "scenario_a_wallet_abort_cleared_pending_task",
+    "scenario_a_wallet_abort_state_aborted_refused",
+    "scenario_a_wallet_balance_unchanged_after_scenario_a",
+    "scenario_a_merchant_private_order_a_no_completed_payment",
+    "scenario_a_t02_restriction_restored_after_scenario_a",
+)
+REAL_REQUIRED_T03_SCENARIO_B_FLAGS = (
+    "scenario_b_order_created_while_merchant_up",
+    "scenario_b_initial_merchant_private_order_not_paid",
+    "scenario_b_buyer_merchant_connected_tls_control_passed",
+    "scenario_b_merchant_backend_only_stopped",
+    "scenario_b_nginx_tls_backend_unavailable_502_probe",
+    "scenario_b_buyer_local_connectivity_allow_counter_increased",
+    "scenario_b_nginx_observed_buyer_claim_requests_502",
+    "scenario_b_wallet_claim_attempt_started",
+    "scenario_b_wallet_502_error_observed",
+    "scenario_b_wallet_retry_counter_proven",
+    "scenario_b_wallet_retry_observation_bounded",
+    "scenario_b_wallet_purchase_not_paid",
+    "scenario_b_wallet_abort_cleared_pending_task",
+    "scenario_b_wallet_abort_state_aborted_refused",
+    "scenario_b_wallet_balance_unchanged_after_scenario_b",
+    "scenario_b_merchant_backend_restored_healthy",
+    "scenario_b_buyer_merchant_tls_recovery_passed",
+    "scenario_b_merchant_private_order_b_no_completed_payment",
+)
+REAL_REQUIRED_T03_COMMON_FLAGS = (
+    "common_test_currency_only",
+    "common_no_completed_wallet_payment",
+    "common_wallet_balance_and_pending_unchanged",
+    "common_no_paid_or_claimed_merchant_orders",
+    "common_no_merchant_wire_transfers",
+    "common_no_exchange_bank_credit",
+    "common_merchant_private_order_unauthorized",
+    "common_restriction_table_restored_and_persisted",
+    "common_pending_claims_aborted_without_network",
+)
+REAL_REQUIRED_T03_FLAGS = (
+    REAL_REQUIRED_T03_SCENARIO_A_FLAGS
+    + REAL_REQUIRED_T03_SCENARIO_B_FLAGS
+    + REAL_REQUIRED_T03_COMMON_FLAGS
 )
 REAL_REQUIRED_BUYER_DENIED_PROBES = (
     "exchange_https_ipv4",
@@ -317,7 +377,7 @@ HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
 DIGEST_IMAGE_RE = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}$")
 
 SENSITIVE_KEY_RE = re.compile(
-    r"(token|secret|password|passwd|seed|mnemonic|private|authorization|"
+    r"(token|secret|password|passwd|seed|mnemonic|private[_ -]?key|authorization|"
     r"cookie|receipt|signature|payment[_-]?uri)",
     re.IGNORECASE,
 )
@@ -1049,13 +1109,13 @@ def validate_verification_report(
     ):
         fail(
             "schema_version must be integer "
-            f"{REAL_VERIFICATION_SCHEMA_VERSION} (schemas 1/2 are not a T02 "
-            "restricted-purchase verification)"
+            f"{REAL_VERIFICATION_SCHEMA_VERSION} (schemas 1/2/3 are not a T03 "
+            "merchant-unreachable verification)"
         )
     if report.get("case") != REAL_CASE_ID:
-        fail("case must be T02")
+        fail("case must be T03")
     if report.get("comparison_control") != REAL_PARENT_CONTROL:
-        fail("comparison_control must be T01")
+        fail("comparison_control must be T02")
     if report.get("kind") != REAL_VERIFICATION_KIND:
         fail("kind mismatch")
     if report.get("run_id") != run_id:
@@ -1076,6 +1136,8 @@ def validate_verification_report(
             fail(f"missing version evidence for {package}")
 
     components = _as_dict(report.get("components"))
+    if "purchase" in components:
+        fail("T03 must not include a completed T02 purchase component")
     for name in REAL_REQUIRED_COMPONENTS:
         component = components.get(name)
         if not isinstance(component, dict):
@@ -1093,92 +1155,13 @@ def validate_verification_report(
     require_flags("tls", REAL_REQUIRED_TLS_FLAGS)
     require_flags("isolation", REAL_REQUIRED_ISOLATION_FLAGS)
     require_flags("funding", REAL_REQUIRED_FUNDING_FLAGS)
-    require_flags("purchase", REAL_REQUIRED_PURCHASE_FLAGS)
+    require_flags("merchant_unreachable", REAL_REQUIRED_T03_FLAGS)
     require_flags("restriction", REAL_REQUIRED_RESTRICTION_FLAGS)
     require_flags("cleanup", REAL_REQUIRED_CLEANUP_FLAGS)
 
     funding = _as_dict(components.get("funding"))
     if funding.get("currency") != "TESTKUDOS":
         fail("funding evidence does not prove TESTKUDOS-only test currency")
-
-    purchase = _as_dict(components.get("purchase"))
-    if purchase.get("currency") != "TESTKUDOS":
-        fail("purchase evidence does not prove TESTKUDOS-only test currency")
-    if purchase.get("entitlement_bytes") != 100_000_000:
-        fail("purchase evidence does not prove a 100,000,000-byte entitlement")
-    if purchase.get("order_amount") != "TESTKUDOS:1":
-        fail("purchase evidence does not prove the expected TESTKUDOS:1 order amount")
-    product = _as_dict(purchase.get("product"))
-    if product.get("quantity") != 100 or product.get("unit") != "MB":
-        fail("purchase product must be 100 MB")
-    if product.get("price") != "TESTKUDOS:1":
-        fail("purchase product price must be TESTKUDOS:1")
-    if "100000000" not in str(product.get("description") or ""):
-        fail("purchase product description must name 100000000 bytes")
-    paid = _as_dict(purchase.get("merchant_paid_order"))
-    if paid.get("order_status") != "paid":
-        fail("purchase merchant paid status is not paid")
-    if paid.get("deposit_total") != "TESTKUDOS:1":
-        fail("purchase merchant deposit_total is not TESTKUDOS:1")
-    if paid.get("wired") is not True:
-        fail("purchase merchant order is not wired")
-    wallet_payment = _as_dict(purchase.get("wallet_payment"))
-    if wallet_payment.get("tx_state_major") != "done":
-        fail("wallet purchase transaction is not done")
-    if wallet_payment.get("merchant_pay_attestation_stored") is not True:
-        fail("wallet purchase did not store the merchant payment attestation")
-    if wallet_payment.get("contract_terms_match") is not True:
-        fail("wallet purchase contract terms do not match the merchant order")
-    if wallet_payment.get("order_id_match") is not True:
-        fail("wallet purchase order_id does not match the merchant order")
-    if wallet_payment.get("contract_hash_present") is not True:
-        fail("wallet purchase contract terms hash is missing")
-    balance = _as_dict(purchase.get("balance"))
-    before = _as_dict(balance.get("before"))
-    after = _as_dict(balance.get("after"))
-    if (
-        before.get("available") != "TESTKUDOS:3"
-        or before.get("pending_incoming") != "TESTKUDOS:0"
-        or before.get("pending_outgoing") != "TESTKUDOS:0"
-    ):
-        fail("purchase pre-balance evidence is not the expected prefunded balance")
-    if after.get("available") != "TESTKUDOS:2":
-        fail("purchase post-checkout available balance is not TESTKUDOS:2")
-    for key in ("pending_incoming", "pending_outgoing"):
-        value = after.get(key)
-        if not isinstance(value, str) or not value.startswith("TESTKUDOS:"):
-            fail(f"purchase post-checkout {key} evidence is missing")
-    if purchase.get("restricted") is not True:
-        fail("purchase evidence is not marked as a restricted purchase")
-    restriction_context = _as_dict(purchase.get("restriction_context"))
-    for key in (
-        "buyer_identity_nonprivileged",
-        "wallet_process_runs_as_buyer_uid",
-        "buyer_exchange_ipv4_denied",
-        "buyer_exchange_ipv6_denied",
-        "buyer_merchant_tls_allowed",
-        "buyer_local_resolution_only",
-        "firewall_counters_show_buyer_drops",
-        "exchange_denied_before_and_through_checkout",
-    ):
-        if restriction_context.get(key) is not True:
-            fail(f"purchase restriction_context flag {key} is not true")
-    refresh = _as_dict(purchase.get("refresh_observation"))
-    if refresh.get("exchange_denied_during_checkout") is not True:
-        fail("purchase refresh evidence does not show exchange denied during checkout")
-    if refresh.get("exchange_unreachable_if_refresh_attempted") is not True:
-        fail("purchase refresh evidence does not cover a blocked refresh attempt")
-    if refresh.get("checkout_proven_independently_of_refresh") is not True:
-        fail("purchase checkout is not proven independently of refresh")
-    if refresh.get("denied_refresh_not_conflated_with_checkout_failure") is not True:
-        fail("purchase does not separate denied refresh from checkout outcome")
-    if not isinstance(refresh.get("refresh_transaction_count"), int):
-        fail("purchase refresh transaction count is missing")
-    for key in ("refresh_attempted", "refresh_or_change_pending"):
-        if not isinstance(refresh.get(key), bool):
-            fail(f"purchase refresh field {key} is missing")
-    if _as_dict(refresh.get("balance_after_checkout")) != after:
-        fail("purchase refresh balance observation does not match post-checkout balance")
 
     restriction = _as_dict(components.get("restriction"))
     if restriction.get("buyer_uid") != T02_BUYER_UID:
@@ -1318,42 +1301,511 @@ def validate_verification_report(
         or seller_delta.get("allow_packets_delta") != 0
     ):
         fail("seller probes changed the UID-scoped buyer counters")
-    post_check = _as_dict(restriction.get("post_purchase_check"))
-    post_probe = _as_dict(post_check.get("probe"))
-    post_delta = _as_dict(post_check.get("counter_delta"))
-    post_rules = str(post_check.get("nft_rules") or "")
-    if (
-        post_check.get("rules_persisted") is not True
-        or f"skuid {T02_BUYER_UID}" not in post_rules
-        or "drop" not in post_rules
-        or post_probe.get("status") != "blocked"
-        or not isinstance(post_delta.get("drop_packets_delta"), int)
-        or post_delta.get("drop_packets_delta", 0) < 1
-    ):
-        fail("restriction persistence after checkout/settlement is not proven")
-    settlement = _as_dict(purchase.get("settlement"))
+
+    merchant_unreachable = _as_dict(components.get("merchant_unreachable"))
+    comparison = _as_dict(merchant_unreachable.get("comparison_to_t02"))
+    if comparison.get("control_case") != "T02":
+        fail("T03 comparison_to_t02 control_case is not T02")
     for key in (
-        "aggregator_exit_code",
-        "transfer_exit_code",
-        "wirewatch_exit_code",
-        "depositcheck_exit_code",
-        "reconciliation_exit_code",
+        "distinguishes_buyer_no_network_from_local_connected_merchant_only",
+        "scenario_a_buyer_no_network",
+        "scenario_b_buyer_local_merchant_connected_backend_unavailable",
+        "t02_reachable_merchant_denied_exchange_completed_payment",
+        "t03_unreachable_merchant_denied_purchase_not_completed",
     ):
-        if settlement.get(key) != 0:
-            fail(f"purchase settlement step {key} did not succeed")
-    if settlement.get("merchant_wire_transfers_count") != 1:
-        fail("purchase merchant wire transfer count is not 1")
-    incoming_count = settlement.get("bank_credit_incoming_count")
-    if type(incoming_count) is not int or incoming_count < 1:
-        fail("purchase bank credit incoming count is missing")
-    if settlement.get("bank_credit_exchange_count") != 1:
-        fail("purchase bank credit exchange count is not 1")
-    if settlement.get("bank_credit_exchange_amount") != "TESTKUDOS:1":
-        fail("purchase bank credit exchange amount is not TESTKUDOS:1")
-    if settlement.get("bank_credit_subject_matches_exchange") is not True:
-        fail("purchase bank credit does not identify the local exchange")
-    if settlement.get("bank_credit_credit_account_matches_merchant") is not True:
-        fail("purchase bank credit does not identify the registered merchant account")
+        if comparison.get(key) is not True:
+            fail(f"T03 comparison_to_t02 flag {key} is not true")
+    t02_flags = _as_dict(merchant_unreachable.get("t02_restriction_flags"))
+    for flag in REAL_REQUIRED_RESTRICTION_FLAGS:
+        if t02_flags.get(flag) is not True:
+            fail(f"T03 t02_restriction_flags flag {flag} is not true")
+
+    timeline = merchant_unreachable.get("timeline")
+    if not isinstance(timeline, list) or not timeline:
+        fail("T03 time-ordered attempt timeline is missing")
+    last_elapsed = -1.0
+    timeline_event_names: list[str] = []
+    for entry in timeline:
+        if not isinstance(entry, dict):
+            fail("T03 attempt timeline entry is not an object")
+        elapsed = entry.get("elapsed_seconds")
+        if (
+            not isinstance(elapsed, (int, float))
+            or isinstance(elapsed, bool)
+            or elapsed < last_elapsed
+        ):
+            fail("T03 attempt timeline is not time-ordered")
+        last_elapsed = float(elapsed)
+        if entry.get("event"):
+            timeline_event_names.append(str(entry.get("event")))
+    timeline_events = set(timeline_event_names)
+    ordered_events = (
+        "pre_denial_buyer_merchant_tls_success_control",
+        "buyer_drop_all_installed_and_probe_blocked",
+        "wallet_timeout_and_retry_observed",
+        "aborted_claim_verified_in_wallet_and_merchant_private_state",
+        "t02_allow_merchant_drop_others_restored_after_scenario_a",
+        "merchant_httpd_stopped_and_tls_valid_502_observed",
+        "wallet_502_and_bounded_retries_observed",
+        "wallet_claim_aborted_while_merchant_backend_stopped",
+        "merchant_restored_and_buyer_tls_recovery_passed",
+    )
+    for event_name in ordered_events:
+        if event_name not in timeline_events:
+            fail(f"T03 attempt timeline is missing event {event_name}")
+    ordered_positions = [timeline_event_names.index(name) for name in ordered_events]
+    if ordered_positions != sorted(ordered_positions):
+        fail("T03 attempt timeline events are out of order")
+
+    def require_t03_balance(label: str, value: object) -> None:
+        if not isinstance(value, dict):
+            fail(f"T03 wallet balance snapshot {label} is missing")
+        if (
+            value.get("available") != "TESTKUDOS:3"
+            or value.get("pending_incoming") != "TESTKUDOS:0"
+            or value.get("pending_outgoing") != "TESTKUDOS:0"
+            or value.get("scope_currency") != "TESTKUDOS"
+        ):
+            fail(
+                f"T03 wallet balance snapshot {label} is not unchanged TESTKUDOS:3 "
+                "with zero pending"
+            )
+
+    balance_snapshots = _as_dict(merchant_unreachable.get("wallet_balance"))
+    for label in (
+        "before",
+        "before_scenario_a_attempt",
+        "after_scenario_a_attempt",
+        "after_scenario_a_abort",
+        "before_scenario_b_attempt",
+        "after_scenario_b_attempt",
+        "after_scenario_b_abort",
+        "final",
+    ):
+        require_t03_balance(label, balance_snapshots.get(label))
+
+    wallet_transactions = _as_dict(merchant_unreachable.get("wallet_transactions"))
+    if (
+        wallet_transactions.get("withdrawal_done_count") != 1
+        or wallet_transactions.get("payment_transaction_count") != 0
+        or wallet_transactions.get("done_payment_count") != 0
+        or wallet_transactions.get("aborted_payment_count") != 0
+        or wallet_transactions.get("aborted_refused_payment_count") != 0
+    ):
+        fail(
+            "T03 final materialized wallet transactions must contain only the "
+            "prefunding withdrawal and no payment progress"
+        )
+    tx_orders = _as_dict(wallet_transactions.get("orders"))
+    for label in ("scenario_a", "scenario_b"):
+        entry = _as_dict(tx_orders.get(label))
+        if (
+            entry.get("present") is not False
+            or entry.get("transaction_count") != 0
+            or entry.get("major") is not None
+            or entry.get("minor") is not None
+        ):
+            fail(f"T03 aborted wallet payment transaction for {label} was not cleared")
+
+    def require_t03_order(label: str, order: object) -> tuple[dict[str, object], dict[str, object]]:
+        if not isinstance(order, dict):
+            fail(f"T03 {label} order evidence is missing")
+        if order.get("order_create_http_status") not in (200, 201):
+            fail(f"T03 {label} order was not created while merchant was up")
+        if order.get("initial_order_status") not in ("unpaid", "claimed"):
+            fail(f"T03 {label} initial merchant private order was not unpaid")
+        if order.get("order_detail_unauthorized_status") not in (401, 403):
+            fail(f"T03 {label} initial private order detail exposed without auth")
+        if order.get("order_amount") != "TESTKUDOS:1":
+            fail(f"T03 {label} order amount is not TESTKUDOS:1")
+        if order.get("entitlement_bytes") != 100_000_000:
+            fail(f"T03 {label} order does not prove a 100,000,000-byte entitlement")
+        product = _as_dict(order.get("product"))
+        if (
+            product.get("product_id") != "isoc-100mb"
+            or product.get("quantity") != 100
+            or product.get("unit") != "MB"
+            or product.get("price") != "TESTKUDOS:1"
+            or "100000000" not in str(product.get("description") or "")
+        ):
+            fail(f"T03 {label} product is not the expected 100 MB TESTKUDOS:1 entitlement")
+        final = _as_dict(order.get("final"))
+        if (
+            final.get("order_status") != "unpaid"
+            or final.get("completed_payment_absent") is not True
+            or final.get("deposit_total") != "TESTKUDOS:0"
+            or final.get("last_payment_present") is not False
+            or final.get("wired") is not False
+            or final.get("refunded") is not False
+            or final.get("order_detail_unauthorized_status") not in (401, 403)
+        ):
+            fail(f"T03 {label} merchant private order shows a completed payment or exposure")
+        return order, final
+
+    def require_allowed_merchant_probe(label: str, probe: object) -> None:
+        if not isinstance(probe, dict):
+            fail(f"T03 {label} probe is missing")
+        if (
+            probe.get("expected") != "allowed"
+            or probe.get("status") != "allowed"
+            or probe.get("tls_verified") is not True
+            or probe.get("tls_verified_without_insecure_flags") is not True
+            or probe.get("http_status") != 200
+            or probe.get("response_json_currency") != "TESTKUDOS"
+            or probe.get("address") != T02_BUYER_ALLOWED_IP
+            or T02_BUYER_ALLOWED_IP not in (probe.get("resolved_addresses") or [])
+        ):
+            fail(f"T03 {label} real TLS success control did not pass")
+
+    def require_nginx_config_increase(label: str, counts: object) -> None:
+        if not isinstance(counts, dict):
+            fail(f"T03 {label} nginx config counts are missing")
+        before = _as_dict(counts.get("before"))
+        after = _as_dict(counts.get("after"))
+        if not (
+            isinstance(after.get("merchant.taler.test"), int)
+            and isinstance(before.get("merchant.taler.test"), int)
+            and after["merchant.taler.test"] > before["merchant.taler.test"]
+        ):
+            fail(f"T03 {label} did not observe a buyer merchant HTTPS request at nginx")
+
+    def require_retry_observation(
+        label: str,
+        observation: object,
+        *,
+        accepted_codes: set[int],
+        target_retry: int,
+        max_observation_seconds: float,
+    ) -> None:
+        obs = _as_dict(observation)
+        max_wait = obs.get("max_wait_seconds")
+        observed_seconds = obs.get("observation_seconds")
+        if obs.get("bounded") is not True:
+            fail(f"T03 {label} wallet retry observation is not bounded")
+        if (
+            not isinstance(max_wait, (int, float))
+            or isinstance(max_wait, bool)
+            or max_wait <= 0
+            or max_wait > max_observation_seconds + 0.001
+            or not isinstance(observed_seconds, (int, float))
+            or isinstance(observed_seconds, bool)
+            or observed_seconds < 0
+            or observed_seconds > max_wait + 5.0
+        ):
+            fail(f"T03 {label} wallet retry observation exceeded its time bound")
+        target = obs.get("target_retry_counter")
+        if not isinstance(target, int) or isinstance(target, bool) or target < target_retry:
+            fail(f"T03 {label} wallet retry target is not proven")
+        snapshot = _as_dict(obs.get("task_snapshot"))
+        if snapshot.get("task_present") is not True or snapshot.get("matching_task_count") != 1:
+            fail(f"T03 {label} wallet pending claim task is not present")
+        counter = snapshot.get("retry_counter")
+        if not isinstance(counter, int) or isinstance(counter, bool) or counter < target_retry:
+            fail(f"T03 {label} wallet retry counter did not reach the bounded target")
+        error = _as_dict(snapshot.get("last_error"))
+        if error.get("present") is not True or error.get("code") not in accepted_codes:
+            fail(f"T03 {label} wallet claim error code is not the expected network/timeout/502 class")
+        first_try = _as_dict(snapshot.get("first_try"))
+        next_try = _as_dict(snapshot.get("next_try"))
+        offset = snapshot.get("next_retry_offset_ms")
+        if (
+            first_try.get("present") is not True
+            or next_try.get("present") is not True
+            or not isinstance(offset, int)
+            or offset <= 0
+        ):
+            fail(f"T03 {label} wallet retry schedule timestamps are not proven")
+
+    def require_pending_claim_db(
+        label: str,
+        db_obj: object,
+        *,
+        accepted_codes: set[int],
+        target_retry: int,
+    ) -> None:
+        db = _as_dict(db_obj)
+        if (
+            db.get("purchase_row_count") != 1
+            or db.get("status_pending_downloading_proposal") is not True
+            or db.get("status_done") is not False
+            or db.get("merchant_pay_sig_present") is not False
+            or db.get("timestamp_successful_pay_present") is not False
+            or db.get("download_present") is not False
+            or db.get("stored_merchant_base_url_matches") is not True
+            or db.get("retry_row_present") is not True
+        ):
+            fail(f"T03 {label} pre-abort wallet DB does not prove an unpaid pending claim")
+        error = _as_dict(db.get("retry_last_error"))
+        if error.get("code") not in accepted_codes:
+            fail(f"T03 {label} wallet DB claim error code is not the expected failure class")
+        counter = db.get("retry_counter")
+        if not isinstance(counter, int) or isinstance(counter, bool) or counter < target_retry:
+            fail(f"T03 {label} wallet DB retry counter did not reach the bounded target")
+
+    def require_aborted_claim_db(
+        label: str, db_obj: object, *, expected_total: int
+    ) -> None:
+        db = _as_dict(db_obj)
+        if (
+            db.get("purchase_row_count") != 1
+            or db.get("status_aborted_proposal_refused") is not True
+            or db.get("status_done") is not False
+            or db.get("retry_row_present") is not False
+            or db.get("merchant_pay_sig_present") is not False
+            or db.get("timestamp_successful_pay_present") is not False
+            or db.get("download_present") is not False
+            or db.get("wallet_purchase_total_rows") != expected_total
+            or db.get("wallet_purchase_status_counts")
+            != {"AbortedProposalRefused": expected_total}
+        ):
+            fail(
+                f"T03 {label} post-abort wallet DB does not prove "
+                f"{expected_total} aborted unpaid claim(s) with no retry row"
+            )
+
+    def require_abort(label: str, abort: object) -> None:
+        value = _as_dict(abort)
+        state = _as_dict(value.get("state_after"))
+        task = _as_dict(value.get("task_after"))
+        if value.get("abort_exit_code") != 0:
+            fail(f"T03 {label} wallet abort command did not succeed")
+        if state.get("major") != "aborted" or state.get("minor") != "refused":
+            fail(f"T03 {label} wallet abort state is not aborted/refused")
+        if task.get("task_present") is not False or task.get("matching_task_count") != 0:
+            fail(f"T03 {label} wallet abort did not clear the pending task")
+
+    # Scenario A: buyer has no network at all; merchant remains reachable to management.
+    scenario_a = _as_dict(merchant_unreachable.get("scenario_a"))
+    order_a, final_a = require_t03_order("scenario_a", scenario_a.get("order"))
+    require_allowed_merchant_probe(
+        "scenario_a pre-denial", scenario_a.get("pre_denial_control_probe")
+    )
+    require_nginx_config_increase(
+        "scenario_a pre-denial", scenario_a.get("pre_denial_nginx_config_counts")
+    )
+    drop_rules = str(scenario_a.get("no_buyer_network_nft_rules") or "")
+    if (
+        f"skuid {T02_BUYER_UID}" not in drop_rules
+        or "drop" not in drop_rules
+        or "counter accept" in drop_rules
+        or f"ip daddr {T02_BUYER_ALLOWED_IP}" in drop_rules
+        or "tcp dport 8443" in drop_rules
+    ):
+        fail("T03 scenario_a no-buyer-network nft rule is not a drop-all buyer rule")
+    denied_probe = _as_dict(scenario_a.get("denied_probe"))
+    if (
+        denied_probe.get("expected") != "denied"
+        or denied_probe.get("status") != "blocked"
+        or denied_probe.get("result_class") not in {"timeout", "network_denied"}
+        or denied_probe.get("exchange_config_reached") is True
+    ):
+        fail("T03 scenario_a buyer no-network probe was not blocked")
+    probe_delta = _as_dict(scenario_a.get("probe_counter_delta"))
+    if not isinstance(probe_delta.get("drop_packets_delta"), int) or probe_delta["drop_packets_delta"] < 1:
+        fail("T03 scenario_a no-network probe did not increment the buyer drop counter")
+    denied_nginx = _as_dict(scenario_a.get("denied_probe_nginx_config_counts"))
+    if denied_nginx.get("before") != denied_nginx.get("after"):
+        fail("T03 scenario_a buyer no-network probe reached nginx")
+    claim_stats_a = _as_dict(scenario_a.get("wallet_nginx_claim_stats"))
+    before_claim_a = _as_dict(claim_stats_a.get("before"))
+    after_claim_a = _as_dict(claim_stats_a.get("after"))
+    if (
+        before_claim_a.get("claim_requests") != after_claim_a.get("claim_requests")
+        or before_claim_a.get("claim_statuses") != after_claim_a.get("claim_statuses")
+    ):
+        fail("T03 scenario_a buyer no-network claim reached nginx")
+    config_counts_a = _as_dict(scenario_a.get("wallet_nginx_config_counts"))
+    if config_counts_a.get("before") != config_counts_a.get("after"):
+        fail("T03 scenario_a buyer no-network wallet traffic reached nginx")
+    wallet_delta_a = _as_dict(scenario_a.get("wallet_claim_counter_delta"))
+    if not isinstance(wallet_delta_a.get("drop_packets_delta"), int) or wallet_delta_a["drop_packets_delta"] < 1:
+        fail("T03 scenario_a wallet claim did not increment the buyer drop counter")
+    prepare_a = _as_dict(scenario_a.get("wallet_prepare"))
+    if (
+        not str(prepare_a.get("transaction_id") or "").startswith("txn:payment:")
+        or prepare_a.get("cli_exit_code") != 0
+    ):
+        fail("T03 scenario_a wallet claim attempt was not prepared")
+    require_retry_observation(
+        "scenario_a",
+        scenario_a.get("wallet_observation"),
+        accepted_codes=T03_A_ACCEPTED_ERROR_CODES,
+        target_retry=T03_A_TARGET_RETRY_COUNTER,
+        max_observation_seconds=T03_A_MAX_OBSERVATION_SECONDS,
+    )
+    require_pending_claim_db(
+        "scenario_a",
+        scenario_a.get("wallet_db_before_abort"),
+        accepted_codes=T03_A_ACCEPTED_ERROR_CODES,
+        target_retry=T03_A_TARGET_RETRY_COUNTER,
+    )
+    require_abort("scenario_a", scenario_a.get("wallet_abort"))
+    require_aborted_claim_db(
+        "scenario_a", scenario_a.get("wallet_db_after_abort"), expected_total=1
+    )
+    snapshot_a = _as_dict(scenario_a.get("merchant_private_snapshot_while_buyer_denied"))
+    if (
+        snapshot_a.get("order_status") != "unpaid"
+        or snapshot_a.get("completed_payment_absent") is not True
+    ):
+        fail("T03 scenario_a merchant private state changed while buyer was denied")
+
+    # Scenario B: buyer is locally connected to merchant nginx/TLS, only merchant-httpd stopped.
+    scenario_b = _as_dict(merchant_unreachable.get("scenario_b"))
+    order_b, final_b = require_t03_order("scenario_b", scenario_b.get("order"))
+    require_allowed_merchant_probe(
+        "scenario_b pre-backend-stop", scenario_b.get("pre_backend_stop_control_probe")
+    )
+    pre_b_delta = _as_dict(scenario_b.get("pre_backend_stop_counter_delta"))
+    if not isinstance(pre_b_delta.get("allow_packets_delta"), int) or pre_b_delta["allow_packets_delta"] < 1:
+        fail("T03 scenario_b buyer connectivity allow counter did not increase")
+    require_nginx_config_increase(
+        "scenario_b pre-backend-stop",
+        scenario_b.get("pre_backend_stop_nginx_config_counts"),
+    )
+    stop_merchant = _as_dict(scenario_b.get("merchant_stop"))
+    if (
+        stop_merchant.get("backend_port_closed") is not True
+        or not isinstance(stop_merchant.get("stopped_process_count"), int)
+        or stop_merchant["stopped_process_count"] < 1
+    ):
+        fail("T03 scenario_b did not stop only merchant-httpd")
+    probe_502 = _as_dict(scenario_b.get("backend_unavailable_probe"))
+    if (
+        probe_502.get("expected") != "backend_unavailable"
+        or probe_502.get("status") != "unexpected_http"
+        or probe_502.get("tls_verified") is not True
+        or probe_502.get("tls_verified_without_insecure_flags") is not True
+        or probe_502.get("http_status") != 502
+        or probe_502.get("address") != T02_BUYER_ALLOWED_IP
+    ):
+        fail("T03 scenario_b did not observe a valid-TLS HTTP 502 merchant-backend-unavailable probe")
+    b_502_delta = _as_dict(scenario_b.get("backend_unavailable_counter_delta"))
+    if not isinstance(b_502_delta.get("allow_packets_delta"), int) or b_502_delta["allow_packets_delta"] < 1:
+        fail("T03 scenario_b buyer local allow counter did not increase during backend outage")
+    require_nginx_config_increase(
+        "scenario_b backend-unavailable",
+        scenario_b.get("backend_unavailable_nginx_config_counts"),
+    )
+    wallet_delta_b = _as_dict(scenario_b.get("wallet_claim_counter_delta"))
+    if not isinstance(wallet_delta_b.get("allow_packets_delta"), int) or wallet_delta_b["allow_packets_delta"] < 1:
+        fail("T03 scenario_b wallet claim did not increment the buyer allow counter")
+    claim_stats_b = _as_dict(scenario_b.get("wallet_nginx_claim_stats"))
+    before_claim_b = _as_dict(claim_stats_b.get("before"))
+    after_claim_b = _as_dict(claim_stats_b.get("after"))
+    claim_before_count = before_claim_b.get("claim_requests")
+    claim_after_count = after_claim_b.get("claim_requests")
+    claim_statuses_b = _as_dict(after_claim_b.get("claim_statuses"))
+    claim_502_count = claim_statuses_b.get("502", claim_statuses_b.get(502, 0))
+    if (
+        not isinstance(claim_before_count, int)
+        or not isinstance(claim_after_count, int)
+        or claim_after_count - claim_before_count < T03_B_TARGET_RETRY_COUNTER + 1
+        or not isinstance(claim_502_count, int)
+        or claim_502_count < 1
+    ):
+        fail("T03 scenario_b nginx did not observe the bounded buyer claim requests returning 502")
+    config_counts_b = _as_dict(scenario_b.get("wallet_nginx_config_counts"))
+    if config_counts_b.get("before") != config_counts_b.get("after"):
+        fail("T03 scenario_b wallet traffic unexpectedly fetched merchant config")
+    prepare_b = _as_dict(scenario_b.get("wallet_prepare"))
+    if (
+        not str(prepare_b.get("transaction_id") or "").startswith("txn:payment:")
+        or prepare_b.get("cli_exit_code") != 0
+    ):
+        fail("T03 scenario_b wallet claim attempt was not prepared")
+    require_retry_observation(
+        "scenario_b",
+        scenario_b.get("wallet_observation"),
+        accepted_codes=T03_B_ACCEPTED_ERROR_CODES,
+        target_retry=T03_B_TARGET_RETRY_COUNTER,
+        max_observation_seconds=T03_B_MAX_OBSERVATION_SECONDS,
+    )
+    require_pending_claim_db(
+        "scenario_b",
+        scenario_b.get("wallet_db_before_abort"),
+        accepted_codes=T03_B_ACCEPTED_ERROR_CODES,
+        target_retry=T03_B_TARGET_RETRY_COUNTER,
+    )
+    require_abort("scenario_b", scenario_b.get("wallet_abort"))
+    require_aborted_claim_db(
+        "scenario_b", scenario_b.get("wallet_db_after_abort"), expected_total=2
+    )
+    restart_merchant = _as_dict(scenario_b.get("merchant_restart"))
+    if (
+        restart_merchant.get("config_http_status") != 200
+        or restart_merchant.get("config_currency") != "TESTKUDOS"
+    ):
+        fail("T03 scenario_b merchant-httpd was not restored healthy")
+    require_allowed_merchant_probe("scenario_b recovery", scenario_b.get("recovery_probe"))
+    recovery_delta = _as_dict(scenario_b.get("recovery_counter_delta"))
+    if not isinstance(recovery_delta.get("allow_packets_delta"), int) or recovery_delta["allow_packets_delta"] < 1:
+        fail("T03 scenario_b recovery probe did not increment the buyer allow counter")
+    require_nginx_config_increase(
+        "scenario_b recovery", scenario_b.get("recovery_nginx_config_counts")
+    )
+
+    restore = _as_dict(merchant_unreachable.get("restore"))
+    restored_rules = str(restore.get("t02_nft_rules_after_scenario_a") or "")
+    final_rules = str(restore.get("final_nft_rules") or "")
+    if restore.get("t02_restriction_restored") is not True:
+        fail("T03 did not restore the T02 allow-merchant/drop-other restriction after scenario_a")
+    if restore.get("final_t02_restriction_intact") is not True:
+        fail("T03 final T02 restriction table is not intact")
+    for label, rules in (("restored", restored_rules), ("final", final_rules)):
+        for fragment in (
+            f"skuid {T02_BUYER_UID}",
+            f"ip daddr {T02_BUYER_ALLOWED_IP} tcp dport 8443",
+            "accept",
+            "drop",
+        ):
+            if fragment not in rules:
+                fail(f"T03 {label} nft restriction evidence is missing {fragment!r}")
+
+    merchant_private = _as_dict(merchant_unreachable.get("merchant_private_no_payment"))
+    orders_summary = _as_dict(merchant_private.get("orders_summary"))
+    if (
+        orders_summary.get("order_count") != 2
+        or orders_summary.get("paid_order_count") != 0
+        or orders_summary.get("claimed_order_count") != 0
+        or orders_summary.get("order_status_counts") != {"unpaid": 2}
+        or orders_summary.get("list_paid_flag_counts") != {"false": 2}
+    ):
+        fail("T03 merchant private order list shows paid/claimed orders")
+    order_details = _as_dict(merchant_private.get("order_details"))
+    for label in ("scenario_a", "scenario_b"):
+        detail = _as_dict(order_details.get(label))
+        if (
+            detail.get("order_status") != "unpaid"
+            or detail.get("completed_payment_absent") is not True
+            or detail.get("deposit_total") != "TESTKUDOS:0"
+            or detail.get("last_payment_present") is not False
+            or detail.get("wired") is not False
+            or detail.get("refunded") is not False
+            or detail.get("order_detail_unauthorized_status") not in (401, 403)
+        ):
+            fail(f"T03 merchant private {label} order shows a completed payment or exposure")
+    if (
+        merchant_private.get("wire_transfer_count_before") != 0
+        or merchant_private.get("wire_transfer_count_after") != 0
+        or merchant_private.get("wire_transfers") != []
+    ):
+        fail("T03 merchant wire transfers show a completed payment")
+    bank_before = _as_dict(merchant_private.get("bank_credit_before"))
+    bank_after = _as_dict(merchant_private.get("bank_credit_after"))
+    if (
+        merchant_private.get("bank_exchange_credit_count_after") != 0
+        or bank_before.get("exchange_credit_count") != 0
+        or bank_after.get("exchange_credit_count") != 0
+        or bank_after.get("exchange_credit_amounts") != []
+        or bank_after.get("incoming_count") != bank_before.get("incoming_count")
+        or bank_after.get("other_credit_count") != bank_before.get("other_credit_count")
+        or bank_after.get("credit_account_matches_merchant") is not True
+    ):
+        fail("T03 exchange bank credits show a completed payment")
+    if final_a.get("order_status") != "unpaid" or final_b.get("order_status") != "unpaid":
+        fail("T03 final merchant order status is not unpaid")
+
     isolation = _as_dict(components.get("isolation"))
     attempts = isolation.get("attempts")
     if not isinstance(attempts, list) or len(attempts) < expected_probe_count:

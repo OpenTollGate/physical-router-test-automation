@@ -27,42 +27,67 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
         assert components[name]["ok"] is True, name
     assert components["funding"]["currency"] == "TESTKUDOS"
     assert components["wallet"]["balance_available"] == "TESTKUDOS:3"
-    purchase = components["purchase"]
-    assert purchase["currency"] == "TESTKUDOS"
-    assert purchase["order_amount"] == "TESTKUDOS:1"
-    assert purchase["entitlement_bytes"] == 100_000_000
-    assert purchase["product"]["quantity"] == 100
-    assert purchase["product"]["unit"] == "MB"
-    assert purchase["product"]["price"] == "TESTKUDOS:1"
-    assert "100000000" in purchase["product"]["description"]
-    assert purchase["merchant_paid_order"]["order_status"] == "paid"
-    assert purchase["merchant_paid_order"]["deposit_total"] == "TESTKUDOS:1"
-    assert purchase["merchant_paid_order"]["wired"] is True
-    assert purchase["wallet_payment"]["tx_state_major"] == "done"
-    assert purchase["wallet_payment"]["merchant_pay_attestation_stored"] is True
-    assert purchase["wallet_payment"]["contract_terms_match"] is True
-    assert purchase["balance"]["before"]["available"] == "TESTKUDOS:3"
-    assert purchase["restricted"] is True
-    assert purchase["restriction_context"]["exchange_denied_before_and_through_checkout"] is True
-    assert purchase["refresh_observation"]["exchange_denied_during_checkout"] is True
-    assert purchase["refresh_observation"]["exchange_unreachable_if_refresh_attempted"] is True
-    assert purchase["refresh_observation"]["checkout_proven_independently_of_refresh"] is True
-    assert purchase["refresh_observation"]["denied_refresh_not_conflated_with_checkout_failure"] is True
-    assert purchase["balance"]["after"]["available"] == "TESTKUDOS:2"
-    assert purchase["settlement"]["merchant_wire_transfers_count"] == 1
-    assert purchase["settlement"]["merchant_wire_transfers_amount"] == "TESTKUDOS:1"
-    assert purchase["settlement"]["bank_credit_exchange_count"] == 1
-    assert purchase["settlement"]["bank_credit_exchange_amount"] == "TESTKUDOS:1"
-    assert purchase["settlement"]["bank_credit_subject_matches_exchange"] is True
-    assert purchase["settlement"]["bank_credit_credit_account_matches_merchant"] is True
-    assert purchase["settlement"]["bank_credit_incoming_count"] >= 1
-    for flag in runner.REAL_REQUIRED_PURCHASE_FLAGS:
-        assert purchase["flags"][flag] is True, flag
+    assert "purchase" not in components
+    assert report["case"] == "T03"
+    assert report["comparison_control"] == "T02"
+    unreachable = components["merchant_unreachable"]
+    for flag in runner.REAL_REQUIRED_T03_FLAGS:
+        assert unreachable["flags"][flag] is True, flag
+    assert unreachable["comparison_to_t02"]["control_case"] == "T02"
+    assert unreachable["wallet_transactions"]["withdrawal_done_count"] == 1
+    assert unreachable["wallet_transactions"]["payment_transaction_count"] == 0
+    assert unreachable["wallet_transactions"]["done_payment_count"] == 0
+    assert unreachable["wallet_transactions"]["aborted_refused_payment_count"] == 0
+    for label in ("scenario_a", "scenario_b"):
+        assert unreachable["wallet_transactions"]["orders"][label]["present"] is False
+    for snapshot in unreachable["wallet_balance"].values():
+        assert snapshot["available"] == "TESTKUDOS:3"
+        assert snapshot["pending_incoming"] == "TESTKUDOS:0"
+        assert snapshot["pending_outgoing"] == "TESTKUDOS:0"
+    scenario_a = unreachable["scenario_a"]
+    scenario_b = unreachable["scenario_b"]
+    assert scenario_a["order"]["order_amount"] == "TESTKUDOS:1"
+    assert scenario_a["order"]["entitlement_bytes"] == 100_000_000
+    assert scenario_a["order"]["final"]["order_status"] == "unpaid"
+    assert scenario_a["order"]["final"]["completed_payment_absent"] is True
+    assert scenario_a["pre_denial_control_probe"]["http_status"] == 200
+    assert scenario_a["pre_denial_control_probe"]["tls_verified_without_insecure_flags"] is True
+    assert scenario_a["denied_probe"]["status"] == "blocked"
+    assert scenario_a["wallet_observation"]["task_snapshot"]["retry_counter"] >= 1
+    assert scenario_a["wallet_observation"]["bounded"] is True
+    assert scenario_a["wallet_db_before_abort"]["status_pending_downloading_proposal"] is True
+    assert scenario_a["wallet_db_before_abort"]["merchant_pay_sig_present"] is False
+    assert scenario_a["wallet_db_after_abort"]["status_aborted_proposal_refused"] is True
+    assert scenario_a["wallet_db_after_abort"]["retry_row_present"] is False
+    assert scenario_a["wallet_db_after_abort"]["wallet_purchase_total_rows"] == 1
+    assert scenario_a["wallet_db_after_abort"]["wallet_purchase_status_counts"] == {
+        "AbortedProposalRefused": 1
+    }
+    assert scenario_b["order"]["final"]["order_status"] == "unpaid"
+    assert scenario_b["order"]["final"]["completed_payment_absent"] is True
+    assert scenario_b["pre_backend_stop_control_probe"]["http_status"] == 200
+    assert scenario_b["backend_unavailable_probe"]["http_status"] == 502
+    assert scenario_b["backend_unavailable_probe"]["tls_verified_without_insecure_flags"] is True
+    assert scenario_b["wallet_observation"]["task_snapshot"]["retry_counter"] >= 3
+    assert scenario_b["wallet_observation"]["bounded"] is True
+    assert scenario_b["wallet_db_before_abort"]["status_pending_downloading_proposal"] is True
+    assert scenario_b["wallet_db_after_abort"]["status_aborted_proposal_refused"] is True
+    assert scenario_b["wallet_db_after_abort"]["wallet_purchase_total_rows"] == 2
+    assert scenario_b["wallet_db_after_abort"]["wallet_purchase_status_counts"] == {
+        "AbortedProposalRefused": 2
+    }
+    assert scenario_b["merchant_restart"]["config_http_status"] == 200
+    assert scenario_b["recovery_probe"]["status"] == "allowed"
+    no_payment = unreachable["merchant_private_no_payment"]
+    assert no_payment["orders_summary"]["order_count"] == 2
+    assert no_payment["orders_summary"]["paid_order_count"] == 0
+    assert no_payment["orders_summary"]["order_status_counts"] == {"unpaid": 2}
+    assert no_payment["wire_transfer_count_after"] == 0
+    assert no_payment["bank_exchange_credit_count_after"] == 0
+    assert unreachable["restore"]["final_t02_restriction_intact"] is True
     restriction = components["restriction"]
     for flag in runner.REAL_REQUIRED_RESTRICTION_FLAGS:
         assert restriction["flags"][flag] is True, flag
-    assert restriction["post_purchase_check"]["rules_persisted"] is True
-    assert restriction["post_purchase_check"]["probe"]["status"] == "blocked"
     assert restriction["buyer_identity_status"]["cap_eff"] == "0000000000000000"
     assert restriction["wallet_process_identity"]["effective_uid"] == runner.T02_BUYER_UID
     assert components["exchange"]["keys"]["denomination_count"] > 0
