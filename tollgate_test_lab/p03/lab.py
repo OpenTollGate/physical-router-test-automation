@@ -5357,7 +5357,19 @@ master_key = {self.master_pub}
             == pre_states[label].get("minor")
             for label in order_ids
         )
-        t04_nft_match = bool(t04_nft_rules) and pre_nft_text == t04_nft_rules
+        # nft list prints live packet/byte counter values inside the rules.
+        # The prerequisite is the same rule structure; counters may have
+        # advanced while T04's bounded retries were still draining before T05
+        # captured its pre-restore baseline.
+        t05_nft_structure = re.sub(
+            r"packets \d+ bytes \d+", "packets _ bytes _", pre_nft_text
+        )
+        t04_nft_structure = re.sub(
+            r"packets \d+ bytes \d+", "packets _ bytes _", t04_nft_rules
+        )
+        t04_nft_match = bool(t04_nft_rules) and (
+            t05_nft_structure == t04_nft_structure
+        )
         same_pending_identity_ok = (
             all(pre_tx_order_matches.values())
             and pre_private_identity_match
