@@ -1709,7 +1709,7 @@ master_key = {self.master_pub}
         )
 
     @staticmethod
-    def _product_evidence(contract: dict[str, Any]) -> tuple[dict[str, object], bool]:
+    def _product_evidence(contract: dict[str, Any], amount: str = ORDER_AMOUNT) -> tuple[dict[str, object], bool]:
         products = contract.get("products")
         if not isinstance(products, list):
             raise LabError("contract terms have no products list")
@@ -1728,7 +1728,7 @@ master_key = {self.master_pub}
         quantity = product.get("quantity")
         if quantity != PRODUCT_QUANTITY:
             raise LabError(f"contract product quantity is {quantity!r}, expected {PRODUCT_QUANTITY}")
-        if product.get("price") != ORDER_AMOUNT:
+        if product.get("price") != amount:
             raise LabError(
                 f"contract product price is {product.get('price')!r}, expected {ORDER_AMOUNT}"
             )
@@ -1748,19 +1748,19 @@ master_key = {self.master_pub}
         return evidence, True
 
     def _validate_merchant_contract(
-        self, contract: Any, order_id: str
+        self, contract: Any, order_id: str, amount: str = ORDER_AMOUNT
     ) -> tuple[dict[str, object], dict[str, Any]]:
         if not isinstance(contract, dict):
             raise LabError("merchant contract terms are not an object")
         if str(contract.get("order_id") or "") != order_id:
             raise LabError("merchant contract terms order_id mismatch")
-        if self._amount_str(contract.get("amount")) != ORDER_AMOUNT:
+        if self._amount_str(contract.get("amount")) != amount:
             raise LabError(
                 f"merchant contract amount is {contract.get('amount')!r}, expected {ORDER_AMOUNT}"
             )
         if str(contract.get("summary") or "") != ORDER_SUMMARY:
             raise LabError("merchant contract summary mismatch")
-        product_evidence, products_ok = self._product_evidence(contract)
+        product_evidence, products_ok = self._product_evidence(contract, amount)
         if not products_ok:
             raise LabError("merchant contract product validation failed")
         return product_evidence, contract
@@ -2378,20 +2378,20 @@ master_key = {self.master_pub}
                 with contextlib.suppress(OSError):
                     target.unlink()
 
-    def _create_t03_order(self) -> dict[str, Any]:
+    def _create_t03_order(self, *, amount: str = ORDER_AMOUNT) -> dict[str, Any]:
         product_request = {
             "product_id": PRODUCT_ID,
             "product_name": PRODUCT_NAME,
             "description": PRODUCT_DESCRIPTION,
             "quantity": PRODUCT_QUANTITY,
             "unit": PRODUCT_UNIT,
-            "price": ORDER_AMOUNT,
+            "price": amount,
             "prices_are_net": True,
         }
         order_body = {
             "refund_delay": {"d_us": REFUND_DELAY_US},
             "order": {
-                "amount": ORDER_AMOUNT,
+                "amount": amount,
                 "summary": ORDER_SUMMARY,
                 "fulfillment_url": "taler://fulfillment-success/isoc-100mb",
                 "products": [product_request],
@@ -2424,7 +2424,7 @@ master_key = {self.master_pub}
             initial_detail.get("proto_contract_terms")
             or initial_detail.get("contract_terms")
         )
-        product_evidence, _ = self._validate_merchant_contract(initial_contract, order_id)
+        product_evidence, _ = self._validate_merchant_contract(initial_contract, order_id, amount)
         unauth_initial_status, _ = self._private_order_detail(
             order_id, expected=(401, 403), authenticated=False
         )
@@ -2435,7 +2435,7 @@ master_key = {self.master_pub}
             "initial_order_status": initial_state,
             "order_detail_unauthorized_status": unauth_initial_status,
             "product": product_evidence,
-            "order_amount": ORDER_AMOUNT,
+            "order_amount": amount,
             "entitlement_bytes": PRODUCT_BYTES,
         }
 
@@ -4729,7 +4729,7 @@ master_key = {self.master_pub}
         }
 
     def _t05_payment_receipt(
-        self, transaction_id: str, order_id: str
+        self, transaction_id: str, order_id: str, amount: str = ORDER_AMOUNT
     ) -> dict[str, object]:
         wallet_tx = self._wallet_payment_transaction(transaction_id, order_id)
         tx_state = wallet_tx.get("txState")
@@ -4744,7 +4744,7 @@ master_key = {self.master_pub}
             raise LabError("T05 merchant paid order detail is not a JSON object")
         paid_contract = paid_detail.get("contract_terms")
         product_evidence, merchant_contract = self._validate_merchant_contract(
-            paid_contract, order_id
+            paid_contract, order_id, amount
         )
         tx_contract = wallet_tx.get("contractTerms")
         tx_contract_match = isinstance(tx_contract, dict) and all(
@@ -4765,7 +4765,7 @@ master_key = {self.master_pub}
         tx_order_match = (
             str(tx_info.get("orderId") or "") == order_id
             and tx_merchant_match
-            and self._amount_str(wallet_tx.get("amountRaw")) == ORDER_AMOUNT
+            and self._amount_str(wallet_tx.get("amountRaw")) == amount
         )
         db_evidence = self._wallet_db_purchase_evidence(
             order_id, contract_hash, merchant_contract
@@ -15057,6 +15057,9 @@ master_key = {self.master_pub}
                 raise LabError(message)
 
             validate_tls_checkout(tls_checkout, fail_tls)
+            from tollgate_test_lab.p03.refresh_checkout import run as run_refresh
+
+            refresh_checkout = run_refresh(self)
             tls = self.verify_tls()
             isolation = self.run_isolation_probe()
             baseline = dns_tls_comparison["baseline_payment"]
@@ -15075,7 +15078,7 @@ master_key = {self.master_pub}
                     "withdrawal_state": "done",
                     "balance_available": wallet["balance_available"],
                     "dns_baseline_balance_available": settled["wallet_balance"]["available"],
-                    "final_balance_available": tls_checkout["final_balance"]["available"],
+                    "final_balance_available": refresh_checkout["final_balance"]["available"],
                     "withdrawal_transaction": wallet["withdrawal_tx"],
                 },
                 "merchant": {
@@ -15197,16 +15200,16 @@ master_key = {self.master_pub}
                 "cleanup": {},
             }
             report = {
-                "schema_version": 9,
+                "schema_version": 10,
                 "kind": runner.REAL_VERIFICATION_KIND,
                 "run_id": metadata["run_id"],
                 "container_hostname": hostname,
                 "image_ref": metadata["image_ref"],
                 "image_id": metadata["image_id"],
                 "status": "complete",
-                "case": "T16-T17",
-                "covered_ids": ["T16", "T17"],
-                "comparison_control": "T12-T15",
+                "case": "T18-T20",
+                "covered_ids": ["T18", "T19", "T20"],
+                "comparison_control": "T16-T17",
                 "test_currency_only": True,
                 "real_services_executed": True,
                 "real_checkout": True,
@@ -15222,6 +15225,7 @@ master_key = {self.master_pub}
                 "binary_versions": binaries,
                 "tls_setup": tls_setup,
                 "tls_wallet_checkout": tls_checkout,
+                "refresh_checkout": refresh_checkout,
                 "components": components,
             }
         except Exception:

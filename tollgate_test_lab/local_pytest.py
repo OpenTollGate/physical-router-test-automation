@@ -63,6 +63,7 @@ REAL_CASE_EXPECTED_REAL_CHECKOUT = {
     "T06": True,
     "T12-T15": True,
     "T16-T17": True,
+    "T18-T20": True,
 }
 REAL_CASE_PARENT_CONTROL = {
     "T01": None,
@@ -73,6 +74,7 @@ REAL_CASE_PARENT_CONTROL = {
     "T06": "T05",
     "T12-T15": "T06",
     "T16-T17": "T12-T15",
+    "T18-T20": "T16-T17",
 }
 T02_BUYER_UID = 2001
 T02_SELLER_UID = 2002
@@ -3491,7 +3493,28 @@ def validate_verification_report(
     image_id: str,
     expected_probe_count: int,
 ) -> None:
-    """Validate the wallet TLS extension using the unchanged DNS baseline validator."""
+    """Validate small case extensions against their unchanged control evidence."""
+    if isinstance(report, dict) and report.get("case") == "T18-T20":
+        from tollgate_test_lab.refresh_validation import validate
+
+        def fail_refresh(message):
+            raise RefusalError(message)
+
+        if (report.get("schema_version") != 10
+                or report.get("covered_ids") != ["T18", "T19", "T20"]
+                or report.get("comparison_control") != "T16-T17"):
+            fail_refresh("T18-T20 envelope mismatch")
+        validate(report.get("refresh_checkout"), fail_refresh)
+        components = _as_dict(report.get("components"))
+        wallet = _as_dict(components.get("wallet"))
+        if wallet.get("final_balance_available") != report["refresh_checkout"]["final_balance"]["available"]:
+            fail_refresh("T18-T20 final balance mismatch")
+        control = {**report, "schema_version": 9, "case": "T16-T17",
+                   "covered_ids": ["T16", "T17"], "comparison_control": "T12-T15",
+                   "components": {**components, "wallet": {**wallet, "final_balance_available": "TESTKUDOS:2"}}}
+        validate_verification_report(control, run_id=run_id, container_hostname=container_hostname,
+                                     image_ref=image_ref, image_id=image_id, expected_probe_count=expected_probe_count)
+        return
     if isinstance(report, dict) and report.get("case") == "T16-T17":
         from tollgate_test_lab.tls_validation import validate
 

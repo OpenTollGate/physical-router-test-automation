@@ -9,7 +9,8 @@ import pytest
 from tollgate_test_lab import local_pytest as runner
 from tollgate_test_lab.p03 import lab
 from tollgate_test_lab.tests import t12_fixture, tls_fixture
-from tollgate_test_lab.p03 import tls_checkout
+from tollgate_test_lab.p03 import tls_checkout, refresh_checkout
+from tollgate_test_lab.tests import refresh_fixture
 
 pytestmark = pytest.mark.isoc_unit
 
@@ -79,10 +80,11 @@ def test_run_acceptance_assembles_and_validates_report(tmp_path, monkeypatch):
     for name, output in outputs.items():
         monkeypatch.setattr(stack, name, Mock(return_value=output))
     monkeypatch.setattr(tls_checkout, "run", Mock(return_value=tls_fixture.build()))
+    monkeypatch.setattr(refresh_checkout, "run", Mock(return_value=refresh_fixture.build()))
     report = stack.run_acceptance()
     stack.cleanup.assert_called_once_with()
     assert report == json.loads(Path(env[runner.REAL_REPORT_ENV]).read_text())
-    assert report["covered_ids"] == ["T16", "T17"]
+    assert report["covered_ids"] == ["T18", "T19", "T20"]
     runner.validate_verification_report(
         report, run_id=env["TOLLGATE_RUN_ID"], container_hostname="c" * 12,
         image_ref=env["TOLLGATE_ISOLATION_IMAGE"],
