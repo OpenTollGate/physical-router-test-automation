@@ -74,6 +74,15 @@ Updated 2026-10-13. Statuses are facts about trackers, not aspirations.
 | 17 | Fail-closed outcomes for required tests (skip ≠ PASS, venue rule) | PRTA [#227](https://github.com/OpenTollGate/physical-router-test-automation/pull/227) | PRTA | **merged**; required-set curation is incremental |
 | 18 | Alpha-rig quick-test entry point (one-command cycle: feed artifact → setup → e2e suite, timed) + pytest rail | PRTA [#274](https://github.com/OpenTollGate/physical-router-test-automation/pull/274) + [#275](https://github.com/OpenTollGate/physical-router-test-automation/pull/275) | PRTA | **merged**; A/B cycles PASS (≈130 s full / 64 s steady), review-hardened, payment E2E over flat L2 proven |
 
+## Isolated protocol lab (development only)
+
+The opt-in [GNU Taler protocol lane](../tollgate_test_lab/README.md) runs
+local disposable services through PRTA's fail-closed entry point, without
+hardware/cloud deployment fixtures. It does not implement a product adapter
+or prove router/Android behavior. Dependency-lock reproducibility and later
+accounting/integration acceptance remain separate gates; a cached image is
+not a clean-build result.
+
 ## Milestones ahead (smallest effective first)
 
 1. **Enforce behavior at publication** — implemented as module
