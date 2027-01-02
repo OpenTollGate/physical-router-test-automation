@@ -1798,56 +1798,95 @@ master_key = {self.master_pub}
     ) -> dict[str, object]:
         import sqlite3
 
-        last_error = ""
-        for _ in range(10):
+        # wallet-serve's background retry/refresh loop can hold SQLite locks
+        # while T05 keeps pending tasks alive.  Freeze the wallet process
+        # group only long enough to copy DB/WAL/SHM, resume it, then read the
+        # consistent snapshot (same approach as the claim-evidence reader).
+        source_db = self.wallet_db
+        snapshot_path = self.root / "wallet-evidence-purchase.sqlite3"
+        wallet_proc: subprocess.Popen[str] | None = None
+        for name, proc, _ in reversed(self.procs):
+            if name == "wallet-serve" and proc.poll() is None:
+                wallet_proc = proc
+                break
+        paths: list[tuple[Path, Path]] = [
+            (self.wallet_db, snapshot_path),
+            (Path(f"{self.wallet_db}-wal"), Path(f"{snapshot_path}-wal")),
+            (Path(f"{self.wallet_db}-shm"), Path(f"{snapshot_path}-shm")),
+        ]
+        stopped = False
+        if wallet_proc is not None:
             try:
-                conn = sqlite3.connect(str(self.wallet_db), timeout=5)
+                os.killpg(wallet_proc.pid, signal.SIGSTOP)
+                stopped = True
+                for source, target in paths:
+                    with contextlib.suppress(OSError):
+                        target.unlink()
+                    if source.exists():
+                        shutil.copyfile(source, target)
+                os.killpg(wallet_proc.pid, signal.SIGCONT)
+                stopped = False
+                source_db = snapshot_path
+            finally:
+                if stopped:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(wallet_proc.pid, signal.SIGCONT)
+        try:
+            last_error = ""
+            for _ in range(10):
                 try:
-                    rows = conn.execute(
-                        "SELECT purchase_status, length(merchant_pay_sig), "
-                        "timestamp_first_successful_pay, download, merchant_base_url "
-                        "FROM purchases WHERE order_id = ?",
-                        (order_id,),
-                    ).fetchall()
-                    if len(rows) != 1:
-                        raise LabError(
-                            f"wallet DB has {len(rows)} purchase rows for the order, expected 1"
+                    conn = sqlite3.connect(str(source_db), timeout=5)
+                    try:
+                        rows = conn.execute(
+                            "SELECT purchase_status, length(merchant_pay_sig), "
+                            "timestamp_first_successful_pay, download, merchant_base_url "
+                            "FROM purchases WHERE order_id = ?",
+                            (order_id,),
+                        ).fetchall()
+                        if len(rows) != 1:
+                            raise LabError(
+                                f"wallet DB has {len(rows)} purchase rows for the order, expected 1"
+                            )
+                        status, sig_len, first_pay_ts, download_raw, stored_merchant = rows[0]
+                        download = json.loads(download_raw) if download_raw else {}
+                        download_hash = (
+                            str(download.get("contractTermsHash") or "")
+                            if isinstance(download, dict)
+                            else ""
                         )
-                    status, sig_len, first_pay_ts, download_raw, stored_merchant = rows[0]
-                    download = json.loads(download_raw) if download_raw else {}
-                    download_hash = (
-                        str(download.get("contractTermsHash") or "")
-                        if isinstance(download, dict)
-                        else ""
-                    )
-                    contract_row = conn.execute(
-                        "SELECT contract_terms_raw FROM contract_terms WHERE h = ?",
-                        (contract_hash,),
-                    ).fetchone()
-                    wallet_contract: Any = None
-                    if contract_row is not None:
-                        wallet_contract = json.loads(contract_row[0])
-                    return {
-                        "stored_merchant_base_url_matches": (
-                            str(stored_merchant or "") == MERCHANT_INSTANCE_URL
-                        ),
-                        "purchase_status_done": status == 0x05000000,
-                        "merchant_pay_attestation_stored": isinstance(sig_len, int) and sig_len > 0,
-                        "timestamp_successful_pay_present": isinstance(first_pay_ts, int)
-                        and first_pay_ts > 0,
-                        "download_hash_matches_transaction": bool(download_hash)
-                        and download_hash == contract_hash,
-                        "contract_terms_row_present": wallet_contract is not None,
-                        "contract_terms_row_matches_merchant": (
-                            wallet_contract == merchant_contract
-                        ),
-                    }
-                finally:
-                    conn.close()
-            except (sqlite3.Error, LabError) as exc:
-                last_error = _sanitize(str(exc))[:300]
-                time.sleep(0.5)
-        raise LabError(f"could not read wallet purchase evidence: {last_error}")
+                        contract_row = conn.execute(
+                            "SELECT contract_terms_raw FROM contract_terms WHERE h = ?",
+                            (contract_hash,),
+                        ).fetchone()
+                        wallet_contract: Any = None
+                        if contract_row is not None:
+                            wallet_contract = json.loads(contract_row[0])
+                        return {
+                            "stored_merchant_base_url_matches": (
+                                str(stored_merchant or "") == MERCHANT_INSTANCE_URL
+                            ),
+                            "purchase_status_done": status == 0x05000000,
+                            "merchant_pay_attestation_stored": isinstance(sig_len, int) and sig_len > 0,
+                            "timestamp_successful_pay_present": isinstance(first_pay_ts, int)
+                            and first_pay_ts > 0,
+                            "download_hash_matches_transaction": bool(download_hash)
+                            and download_hash == contract_hash,
+                            "contract_terms_row_present": wallet_contract is not None,
+                            "contract_terms_row_matches_merchant": (
+                                wallet_contract == merchant_contract
+                            ),
+                        }
+                    finally:
+                        conn.close()
+                except (sqlite3.Error, LabError) as exc:
+                    last_error = _sanitize(str(exc))[:300]
+                    time.sleep(0.5)
+            raise LabError(f"could not read wallet purchase evidence: {last_error}")
+        finally:
+            if wallet_proc is not None:
+                for _, target in paths:
+                    with contextlib.suppress(OSError):
+                        target.unlink()
 
     @staticmethod
     def _timestamp_summary(value: Any) -> dict[str, object]:
