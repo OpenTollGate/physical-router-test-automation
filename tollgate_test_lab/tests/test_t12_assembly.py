@@ -8,7 +8,8 @@ import pytest
 
 from tollgate_test_lab import local_pytest as runner
 from tollgate_test_lab.p03 import lab
-from tollgate_test_lab.tests import t12_fixture
+from tollgate_test_lab.tests import t12_fixture, tls_fixture
+from tollgate_test_lab.p03 import tls_checkout
 
 pytestmark = pytest.mark.isoc_unit
 
@@ -77,17 +78,25 @@ def test_run_acceptance_assembles_and_validates_report(tmp_path, monkeypatch):
     }
     for name, output in outputs.items():
         monkeypatch.setattr(stack, name, Mock(return_value=output))
+    monkeypatch.setattr(tls_checkout, "run", Mock(return_value=tls_fixture.build()))
     report = stack.run_acceptance()
     stack.cleanup.assert_called_once_with()
     assert report == json.loads(Path(env[runner.REAL_REPORT_ENV]).read_text())
-    assert report["covered_ids"] == ["T12", "T13", "T14", "T15"]
+    assert report["covered_ids"] == ["T16", "T17"]
     runner.validate_verification_report(
         report, run_id=env["TOLLGATE_RUN_ID"], container_hostname="c" * 12,
         image_ref=env["TOLLGATE_ISOLATION_IMAGE"],
         image_id=env["TOLLGATE_ISOLATION_IMAGE_ID"], expected_probe_count=2,
     )
+    # The actual assembly must fail closed and still clean up when wallet TLS
+    # evidence is missing, rather than producing a successful report envelope.
+    stack.cleanup.reset_mock()
+    monkeypatch.setattr(tls_checkout, "run", Mock(return_value={}))
+    with pytest.raises(lab.LabError, match="T16-T17"):
+        stack.run_acceptance()
+    stack.cleanup.assert_called_once_with()
     report["covered_ids"] = ["T12"]
-    with pytest.raises(runner.RefusalError, match="covered_ids"):
+    with pytest.raises(runner.RefusalError, match="envelope"):
         runner.validate_verification_report(
             report, run_id=env["TOLLGATE_RUN_ID"], container_hostname="c" * 12,
             image_ref=env["TOLLGATE_ISOLATION_IMAGE"],

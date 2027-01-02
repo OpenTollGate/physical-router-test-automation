@@ -62,6 +62,7 @@ REAL_CASE_EXPECTED_REAL_CHECKOUT = {
     "T05": True,
     "T06": True,
     "T12-T15": True,
+    "T16-T17": True,
 }
 REAL_CASE_PARENT_CONTROL = {
     "T01": None,
@@ -71,6 +72,7 @@ REAL_CASE_PARENT_CONTROL = {
     "T05": "T04",
     "T06": "T05",
     "T12-T15": "T06",
+    "T16-T17": "T12-T15",
 }
 T02_BUYER_UID = 2001
 T02_SELLER_UID = 2002
@@ -3489,7 +3491,35 @@ def validate_verification_report(
     image_id: str,
     expected_probe_count: int,
 ) -> None:
-    """Dispatch schema-8 T12-T15 and historical schema-7 T06 validation."""
+    """Validate the wallet TLS extension using the unchanged DNS baseline validator."""
+    if isinstance(report, dict) and report.get("case") == "T16-T17":
+        from tollgate_test_lab.tls_validation import validate
+
+        def fail_tls(message):
+            raise RefusalError(message)
+
+        if (report.get("schema_version") != 9
+                or report.get("covered_ids") != ["T16", "T17"]
+                or report.get("comparison_control") != "T12-T15"):
+            fail_tls("T16-T17 envelope mismatch")
+        validate(report.get("tls_wallet_checkout"), fail_tls)
+        # Only the envelope differs; baseline components retain their historical
+        # meaning (one settled DNS control), not the final TLS campaign totals.
+        components = _as_dict(report.get("components"))
+        wallet = _as_dict(components.get("wallet"))
+        if (wallet.get("final_balance_available") != "TESTKUDOS:2"
+                or wallet.get("dns_baseline_balance_available") != "TESTKUDOS:3"):
+            fail_tls("T16-T17 final wallet component balance mismatch")
+        baseline = {**report, "schema_version": 8, "case": "T12-T15",
+                    "covered_ids": list(T12_COVERED_IDS), "comparison_control": "T06",
+                    "components": {**components, "wallet": {
+                        **wallet, "final_balance_available": wallet["dns_baseline_balance_available"],
+                    }}}
+        _validate_t12_verification_report(
+            baseline, run_id=run_id, container_hostname=container_hostname,
+            image_ref=image_ref, image_id=image_id, expected_probe_count=expected_probe_count,
+        )
+        return
     if isinstance(report, dict) and report.get("case") != "T12-T15":
         _validate_t06_verification_report(
             report,

@@ -67,15 +67,21 @@ def test_real_pinned_taler_lab_stack_dns_tls_comparison_and_cleanup():
         if stack.failure_text:
             print(stack.failure_text)
         raise
-    assert report["schema_version"] == runner.REAL_VERIFICATION_SCHEMA_VERSION == 8
+    from tollgate_test_lab.tls_validation import validate
+
+    def fail_tls(message):
+        pytest.fail(message)
+
+    validate(report["tls_wallet_checkout"], fail_tls)
+    assert report["schema_version"] == 9
     assert report["kind"] == runner.REAL_VERIFICATION_KIND
     assert report["status"] == "complete"
     assert report["test_currency_only"] is True
     assert report["real_services_executed"] is True
     assert report["real_checkout"] is True
-    assert report["case"] == runner.REAL_CASE_ID == "T12-T15"
-    assert report["covered_ids"] == ["T12", "T13", "T14", "T15"]
-    assert report["comparison_control"] == runner.REAL_PARENT_CONTROL == "T06"
+    assert report["case"] == "T16-T17"
+    assert report["covered_ids"] == ["T16", "T17"]
+    assert report["comparison_control"] == "T12-T15"
     assert report["not_android_evidence"] is True
     assert report["evidence_scope"] == runner.T12_EVIDENCE_SCOPE
     assert report["evidence_scope"] == "local_disposable_taler_stack_not_android"
@@ -108,7 +114,8 @@ def test_real_pinned_taler_lab_stack_dns_tls_comparison_and_cleanup():
     wallet_component = components["wallet"]
     assert wallet_component["withdrawal_state"] == "done"
     assert wallet_component["balance_available"] == "TESTKUDOS:4"
-    assert wallet_component["final_balance_available"] == "TESTKUDOS:3"
+    assert wallet_component["dns_baseline_balance_available"] == "TESTKUDOS:3"
+    assert wallet_component["final_balance_available"] == "TESTKUDOS:2"
     for flag in runner.REAL_REQUIRED_TLS_FLAGS:
         assert components["tls"]["flags"][flag] is True, flag
     assert components["tls"]["distinct_sni_leaf_certificates"] is True

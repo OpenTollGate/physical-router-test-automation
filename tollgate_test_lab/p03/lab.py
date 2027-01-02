@@ -15048,6 +15048,15 @@ master_key = {self.master_pub}
                 value is True for value in dns_flags.values()
             ):
                 raise LabError("T12-T15 DNS/TLS comparison flags did not all pass")
+            from tollgate_test_lab.p03.tls_checkout import run as run_tls_checkout
+
+            tls_checkout = run_tls_checkout(self)
+            from tollgate_test_lab.tls_validation import validate as validate_tls_checkout
+
+            def fail_tls(message):
+                raise LabError(message)
+
+            validate_tls_checkout(tls_checkout, fail_tls)
             tls = self.verify_tls()
             isolation = self.run_isolation_probe()
             baseline = dns_tls_comparison["baseline_payment"]
@@ -15065,7 +15074,8 @@ master_key = {self.master_pub}
                     "exchange_update_status": wallet["exchange_update_status"],
                     "withdrawal_state": "done",
                     "balance_available": wallet["balance_available"],
-                    "final_balance_available": settled["wallet_balance"]["available"],
+                    "dns_baseline_balance_available": settled["wallet_balance"]["available"],
+                    "final_balance_available": tls_checkout["final_balance"]["available"],
                     "withdrawal_transaction": wallet["withdrawal_tx"],
                 },
                 "merchant": {
@@ -15187,16 +15197,16 @@ master_key = {self.master_pub}
                 "cleanup": {},
             }
             report = {
-                "schema_version": runner.REAL_VERIFICATION_SCHEMA_VERSION,
+                "schema_version": 9,
                 "kind": runner.REAL_VERIFICATION_KIND,
                 "run_id": metadata["run_id"],
                 "container_hostname": hostname,
                 "image_ref": metadata["image_ref"],
                 "image_id": metadata["image_id"],
                 "status": "complete",
-                "case": runner.REAL_CASE_ID,
-                "covered_ids": list(runner.T12_COVERED_IDS),
-                "comparison_control": runner.REAL_PARENT_CONTROL,
+                "case": "T16-T17",
+                "covered_ids": ["T16", "T17"],
+                "comparison_control": "T12-T15",
                 "test_currency_only": True,
                 "real_services_executed": True,
                 "real_checkout": True,
@@ -15211,6 +15221,7 @@ master_key = {self.master_pub}
                 "versions": packages,
                 "binary_versions": binaries,
                 "tls_setup": tls_setup,
+                "tls_wallet_checkout": tls_checkout,
                 "components": components,
             }
         except Exception:

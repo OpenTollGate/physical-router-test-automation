@@ -689,6 +689,7 @@ def test_real_case_semantics_distinguish_service_execution_from_checkout():
         "T05": True,
         "T06": True,
         "T12-T15": True,
+        "T16-T17": True,
     }
     assert model.REAL_CASE_PARENT_CONTROL == {
         "T01": None,
@@ -698,6 +699,7 @@ def test_real_case_semantics_distinguish_service_execution_from_checkout():
         "T05": "T04",
         "T06": "T05",
         "T12-T15": "T06",
+        "T16-T17": "T12-T15",
     }
 
 
