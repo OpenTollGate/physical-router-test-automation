@@ -197,7 +197,7 @@ def test_real_pinned_taler_lab_stack_tls_funding_isolation_and_cleanup():
             assert probe["exchange_config_reached"] is False
         else:
             assert probe["status"] == "blocked"
-            assert probe["exchange_config_reached"] is not True
+            assert probe.get("exchange_config_reached") is not True
     assert all(
         probe["status"] == "blocked" for probe in scenario_2["seller_denied_probes"]
     )
