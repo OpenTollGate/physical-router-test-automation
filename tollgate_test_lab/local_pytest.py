@@ -4163,6 +4163,10 @@ def run_request(request: LabRequest) -> int:
     artifact = _write_artifact(results_dir, record, stdout_text, stderr_text)
     print(f"[tollgate-test-lab] {status} suite={request.suite} evidence={record['evidence_class']}")
     print(f"[tollgate-test-lab] artifacts: {artifact.parent}")
+    # Console output has the same publication boundary as saved artifacts.
+    # Never echo raw subprocess diagnostics after sanitizing only the files.
+    stdout_text = sanitize_text(stdout_text)
+    stderr_text = sanitize_text(stderr_text)
     if stdout_text.strip():
         sys.stdout.write(stdout_text)
         if not stdout_text.endswith("\n"):

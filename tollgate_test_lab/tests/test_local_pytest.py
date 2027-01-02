@@ -374,6 +374,8 @@ def test_intentional_failure():
         ]
     )
     assert result.returncode == 1
+    assert "FAKE_FAILURE_TOKEN" not in result.stdout + result.stderr
+    assert "FakeReceipt" not in result.stdout + result.stderr
     run_dir = results / "fail-case"
     record = json.loads((run_dir / "run.json").read_text())
     assert record["status"] == "FAIL"
