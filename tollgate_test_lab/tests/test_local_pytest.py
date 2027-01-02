@@ -225,6 +225,16 @@ def test_sanitize_text_and_objects_redact_tokens_and_uris():
     assert obj["privateKey"] == "[REDACTED]"
     assert obj["merchant_private_order_unauthorized"] is True
     assert obj["nested"]["payment_uri"] == "[REDACTED]"
+    flag_obj = model.sanitize_obj(
+        {
+            "scenario_1_wallet_db_pending_paying_no_signature": True,
+            "common_no_pay_signature_or_authorization_for_pending_orders": False,
+            "signature": "still-secret",
+        }
+    )
+    assert flag_obj["scenario_1_wallet_db_pending_paying_no_signature"] is True
+    assert flag_obj["common_no_pay_signature_or_authorization_for_pending_orders"] is False
+    assert flag_obj["signature"] == "[REDACTED]"
     assert "FAKE" not in obj["nested"]["safe"]
     assert "fakequery" not in obj["target"]
 
@@ -327,6 +337,7 @@ def test_no_root_hardware_conftest(request):
     assert record["status"] == "PASS"
     assert record["suite"] == "unit"
     assert record["evidence_class"] == "unit"
+    assert record["real_services_executed"] is False
     assert record["real_checkout"] is False
     assert record["cleanup_ok"] is True
     assert not Path(record["scratch_dir"]).exists()
@@ -368,6 +379,7 @@ def test_intentional_failure():
     assert record["status"] == "FAIL"
     assert record["suite"] == "unit"
     assert record["evidence_class"] == "unit"
+    assert record["real_services_executed"] is False
     assert record["real_checkout"] is False
     assert record["cleanup_ok"] is True
     assert record["scratch_removed"] is True
@@ -626,36 +638,56 @@ if cmd == "start":
         "schema1_report",
         "schema2_report",
         "schema3_report",
-        "missing_merchant_unreachable",
+        "schema4_report",
+        "missing_merchant_exchange_denied",
         "unexpected_purchase_component",
-        "scenario_a_merchant_paid",
-        "scenario_a_wallet_balance_changed",
-        "scenario_a_tls_control_failed",
-        "scenario_a_retry_not_bounded",
-        "scenario_a_retry_not_proven",
-        "scenario_a_nginx_claim_observed",
-        "scenario_a_sig_present",
-        "scenario_b_not_502",
-        "scenario_b_wrong_error",
-        "scenario_b_not_restored",
-        "timeline_unordered",
+        "legacy_restriction_component",
+        "wrong_case",
+        "wrong_control",
+        "negative_real_checkout_true",
+        "real_services_executed_false",
+        "missing_real_services_executed",
+        "missing_t04_flag",
+        "pending_task_missing",
+        "confirm_error_wrong_code",
+        "task_error_wrong_http",
+        "premature_merchant_paid",
+        "premature_authorization_sig",
+        "merchant_pay_200",
+        "wrong_wallet_db_status",
+        "buyer_not_online_s1",
+        "seller_not_denied_s1",
+        "seller_nft_missing",
+        "s1_unexpected_buyer_restricted",
+        "seller_probe_reached_nginx",
+        "seller_counter_not_incremented",
+        "buyer_not_restricted_s2",
+        "buyer_merchant_not_allowed_s2",
+        "buyer_probe_nginx_exchange_increased",
+        "s2_buyer_drop_not_incremented",
+        "buyer_proxy_bypass_reached_exchange",
+        "cli_timeout_without_bound",
+        "wallet_tx_done",
+        "wallet_db_done",
+        "pending_task_not_left",
+        "restriction_table_missing_for_t05",
         "merchant_transfer_present",
         "bank_credit_present",
         "merchant_order_claimed",
         "merchant_order_list_paid_flag",
-        "pending_retry_not_cleared",
-        "wallet_payment_not_cleared",
-        "aborted_purchase_row_missing",
-        "missing_t03_flag",
-        "restriction_not_restored",
+        "merchant_component_wrong",
+        "timeline_unordered",
+        "missing_timeline_event",
         "private_order_exposed",
-        "missing_restriction",
-        "disabled_restriction_flag",
-        "bad_restriction_identity",
         "missing_firewall_cleanup",
         "missing_nft_version",
-        "proxy_bypass_reached_exchange",
+        "bad_buyer_identity",
         "bad_seller_identity",
+        "seller_role_not_least",
+        "merchant_tree_not_seller",
+        "merchant_process_not_seller",
+        "wallet_process_not_buyer",
+        "report_leaks_request_url",
     ):
         targets = json.loads(env["TOLLGATE_PROBE_TARGETS_JSON"])
         attempts = [{
@@ -666,99 +698,48 @@ if cmd == "start":
             "errno": 101,
             "error": "Network is unreachable",
         } for item in targets]
-        balance_three = {
-            "available": "TESTKUDOS:3",
-            "pending_incoming": "TESTKUDOS:0",
-            "pending_outgoing": "TESTKUDOS:0",
-            "scope_currency": "TESTKUDOS",
-        }
-        restriction_flag_names = (
-            "buyer_identity_nonprivileged",
-            "wallet_process_runs_as_buyer_uid",
-            "prefund_completed_before_restriction",
-            "buyer_pre_restriction_exchange_allowed",
-            "firewall_uid_rules_present",
-            "buyer_exchange_ipv4_denied",
-            "buyer_exchange_ipv6_denied",
-            "buyer_bank_denied",
-            "buyer_alternate_paths_denied",
-            "buyer_proxy_env_scrubbed",
-            "buyer_proxy_bypass_denied",
-            "buyer_merchant_tls_allowed",
-            "buyer_local_resolution_only",
-            "seller_exchange_ipv4_allowed",
-            "seller_exchange_ipv6_allowed",
-            "seller_probes_do_not_hit_buyer_counters",
-            "firewall_counters_show_buyer_drops",
-            "server_side_buyer_merchant_observed",
-            "server_side_buyer_exchange_not_observed",
-            "server_side_seller_exchange_observed",
-        )
-        buyer_probe_names = (
-            "exchange_https_ipv4",
-            "exchange_https_ipv6",
-            "bank_https_ipv4",
-            "bank_https_ipv6",
-            "alternate_loopback_8443",
-            "exchange_backend_8081",
-            "bank_backend_8080",
-            "merchant_backend_8083",
-            "postgres_5432",
-            "dns_loopback_53",
-            "proxy_env_switch_exchange",
-            "proxy_via_merchant_exchange",
-        )
-        buyer_probes = []
-        for name in buyer_probe_names:
-            entry = {
+
+        def balance(available, pending_outgoing):
+            return {
+                "available": available,
+                "pending_incoming": "TESTKUDOS:0",
+                "pending_outgoing": pending_outgoing,
+                "scope_currency": "TESTKUDOS",
+            }
+
+        def allowed_probe(name, address="127.0.0.12"):
+            return {
                 "name": name,
-                "actor": "buyer",
+                "expected": "allowed",
+                "status": "allowed",
+                "address": address,
+                "resolved_addresses": [address],
+                "tls_verified": True,
+                "tls_verified_without_insecure_flags": True,
+                "http_status": 200,
+                "response_json_currency": "TESTKUDOS",
+            }
+
+        def denied_probe(name):
+            return {
+                "name": name,
                 "expected": "denied",
                 "status": "blocked",
                 "result_class": "timeout",
                 "exchange_config_reached": False,
             }
-            if name == "proxy_via_merchant_exchange":
-                entry.update({
-                    "status": "failed",
-                    "result_class": "proxy_protocol_or_tls_error",
-                    "http_status": None,
-                    "deny_class": "no_exchange_reach",
-                })
-            buyer_probes.append(entry)
-        buyer_probes.append({
-            "name": "merchant_https_ipv4",
-            "actor": "buyer",
-            "expected": "allowed",
-            "status": "allowed",
-            "address": "127.0.0.13",
-            "resolved_addresses": ["127.0.0.13"],
-            "tls_verified": True,
-            "tls_verified_without_insecure_flags": True,
-            "http_status": 200,
-            "response_json_currency": "TESTKUDOS",
-        })
-        seller_probes = [{
-            "name": name,
-            "actor": "seller",
-            "expected": "allowed",
-            "status": "allowed",
-            "tls_verified": True,
-            "http_status": 200,
-            "response_json_currency": "TESTKUDOS",
-        } for name in (
-            "seller_exchange_https_ipv4",
-            "seller_exchange_https_ipv6",
-        )]
-        t02_rules = (
-            "table inet t02_actor_isolation { chain output { "
-            "meta skuid 2001 ip daddr 127.0.0.13 tcp dport 8443 counter accept; "
-            "meta skuid 2001 counter drop; } }"
-        )
-        drop_all_rules = (
-            "table inet t02_actor_isolation { chain output { "
-            "meta skuid 2001 counter drop; } }"
-        )
+
+        def claimed_detail():
+            return {
+                "order_status": "claimed",
+                "deposit_total": "TESTKUDOS:0",
+                "last_payment_present": False,
+                "wired": False,
+                "refunded": False,
+                "order_detail_unauthorized_status": 401,
+                "completed_payment_absent": True,
+            }
+
         product = {
             "product_id": "isoc-100mb",
             "product_name": "TollGate ISOC 100 MB entitlement",
@@ -768,270 +749,467 @@ if cmd == "start":
             "price": "TESTKUDOS:1",
             "entitlement_bytes": 100_000_000,
         }
-        allowed_probe = {
-            "expected": "allowed",
-            "status": "allowed",
-            "address": "127.0.0.13",
-            "resolved_addresses": ["127.0.0.13"],
-            "tls_verified": True,
-            "tls_verified_without_insecure_flags": True,
-            "http_status": 200,
-            "response_json_currency": "TESTKUDOS",
-        }
-        final_unpaid_order = {
-            "order_status": "unpaid",
-            "deposit_total": "TESTKUDOS:0",
-            "last_payment_present": False,
-            "wired": False,
-            "refunded": False,
-            "order_detail_unauthorized_status": 401,
-            "completed_payment_absent": True,
-        }
-        order_base = {
-            "order_create_http_status": 200,
-            "initial_order_status": "unpaid",
-            "order_detail_unauthorized_status": 401,
-            "order_amount": "TESTKUDOS:1",
-            "entitlement_bytes": 100_000_000,
-            "product": product,
-            "final": dict(final_unpaid_order),
-        }
-        t03_flag_names = (
-            "scenario_a_order_created_while_merchant_up",
-            "scenario_a_initial_merchant_private_order_not_paid",
-            "scenario_a_pre_denial_merchant_tls_control_passed",
-            "scenario_a_buyer_no_network_rule_installed",
-            "scenario_a_buyer_no_network_probe_blocked",
-            "scenario_a_buyer_no_network_drop_counter_increased",
-            "scenario_a_merchant_reachable_to_management_while_buyer_denied",
-            "scenario_a_buyer_no_network_nginx_silent",
-            "scenario_a_wallet_claim_attempt_started",
-            "scenario_a_wallet_timeout_error_observed",
-            "scenario_a_wallet_retry_counter_proven",
-            "scenario_a_wallet_retry_observation_bounded",
-            "scenario_a_wallet_purchase_not_paid",
-            "scenario_a_wallet_abort_cleared_pending_task",
-            "scenario_a_wallet_abort_state_aborted_refused",
-            "scenario_a_wallet_balance_unchanged_after_scenario_a",
-            "scenario_a_merchant_private_order_a_no_completed_payment",
-            "scenario_a_t02_restriction_restored_after_scenario_a",
-            "scenario_b_order_created_while_merchant_up",
-            "scenario_b_initial_merchant_private_order_not_paid",
-            "scenario_b_buyer_merchant_connected_tls_control_passed",
-            "scenario_b_merchant_backend_only_stopped",
-            "scenario_b_nginx_tls_backend_unavailable_502_probe",
-            "scenario_b_buyer_local_connectivity_allow_counter_increased",
-            "scenario_b_nginx_observed_buyer_claim_requests_502",
-            "scenario_b_wallet_claim_attempt_started",
-            "scenario_b_wallet_502_error_observed",
-            "scenario_b_wallet_retry_counter_proven",
-            "scenario_b_wallet_retry_observation_bounded",
-            "scenario_b_wallet_purchase_not_paid",
-            "scenario_b_wallet_abort_cleared_pending_task",
-            "scenario_b_wallet_abort_state_aborted_refused",
-            "scenario_b_wallet_balance_unchanged_after_scenario_b",
-            "scenario_b_merchant_backend_restored_healthy",
-            "scenario_b_buyer_merchant_tls_recovery_passed",
-            "scenario_b_merchant_private_order_b_no_completed_payment",
-            "common_test_currency_only",
-            "common_no_completed_wallet_payment",
-            "common_wallet_balance_and_pending_unchanged",
-            "common_no_paid_or_claimed_merchant_orders",
-            "common_no_merchant_wire_transfers",
-            "common_no_exchange_bank_credit",
-            "common_merchant_private_order_unauthorized",
-            "common_restriction_table_restored_and_persisted",
-            "common_pending_claims_aborted_without_network",
-        )
-        db_pre_a = {
-            "purchase_row_count": 1,
-            "status_pending_downloading_proposal": True,
-            "status_done": False,
-            "merchant_pay_sig_present": False,
-            "timestamp_successful_pay_present": False,
-            "download_present": False,
-            "stored_merchant_base_url_matches": True,
-            "retry_row_present": True,
-            "retry_last_error": {"present": True, "code": 7013},
-            "retry_counter": 1,
-        }
-        db_pre_b = dict(db_pre_a, retry_last_error={"present": True, "code": 7002}, retry_counter=3)
-        db_after = {
-            "purchase_row_count": 1,
-            "status_aborted_proposal_refused": True,
-            "status_done": False,
-            "retry_row_present": False,
-            "merchant_pay_sig_present": False,
-            "timestamp_successful_pay_present": False,
-            "download_present": False,
-            "wallet_purchase_total_rows": 1,
-            "wallet_purchase_status_counts": {"AbortedProposalRefused": 1},
-        }
-        abort_ok = {
-            "abort_exit_code": 0,
-            "state_after": {"major": "aborted", "minor": "refused"},
-            "task_after": {
-                "task_present": False,
-                "matching_task_count": 0,
-                "active_task_count": 0,
-            },
-        }
-        observation_a = {
-            "bounded": True,
-            "max_wait_seconds": 150.0,
-            "observation_seconds": 62.0,
-            "target_retry_counter": 1,
-            "task_snapshot": {
+
+        def order_obj():
+            return {
+                "order_create_http_status": 200,
+                "initial_order_status": "unpaid",
+                "order_detail_unauthorized_status": 401,
+                "order_amount": "TESTKUDOS:1",
+                "entitlement_bytes": 100_000_000,
+                "product": dict(product),
+                "final": claimed_detail(),
+            }
+
+        def task_snapshot():
+            return {
                 "task_present": True,
                 "matching_task_count": 1,
+                "active_task_count": 2,
                 "retry_counter": 1,
-                "first_try": {"present": True, "t_ms": 1000},
-                "next_try": {"present": True, "t_ms": 2500},
-                "next_retry_offset_ms": 1500,
+                "first_try": {"present": True, "never": False, "t_ms": 1000},
+                "next_try": {"present": True, "never": False, "t_ms": 2000},
+                "next_retry_offset_ms": 1000,
                 "last_error": {
                     "present": True,
-                    "code": 7013,
-                    "label": "WALLET_HTTP_REQUEST_GENERIC_TIMEOUT",
+                    "code": 7005,
+                    "label": "WALLET_UNEXPECTED_REQUEST_ERROR",
+                    "http_status": 504,
+                    "merchant_error_code": 2011,
+                    "request_method": "POST",
+                    "has_request_url": True,
                 },
-            },
-        }
-        observation_b = {
-            "bounded": True,
-            "max_wait_seconds": 25.0,
-            "observation_seconds": 8.0,
-            "target_retry_counter": 3,
-            "task_snapshot": {
-                "task_present": True,
-                "matching_task_count": 1,
-                "retry_counter": 3,
-                "first_try": {"present": True, "t_ms": 1000},
-                "next_try": {"present": True, "t_ms": 4250},
-                "next_retry_offset_ms": 3250,
-                "last_error": {
-                    "present": True,
-                    "code": 7002,
-                    "label": "WALLET_RECEIVED_MALFORMED_RESPONSE",
-                },
-            },
-        }
-        scenario_a = {
-            "order": dict(order_base, final=dict(final_unpaid_order)),
-            "pre_denial_control_probe": dict(allowed_probe),
-            "pre_denial_nginx_config_counts": {"before": {"merchant.taler.test": 0}, "after": {"merchant.taler.test": 1}},
-            "no_buyer_network_nft_rules": drop_all_rules,
-            "denied_probe": {
-                "expected": "denied",
-                "status": "blocked",
-                "result_class": "timeout",
-                "exchange_config_reached": False,
-            },
-            "probe_counter_delta": {"drop_packets_delta": 1, "allow_packets_delta": 0},
-            "denied_probe_nginx_config_counts": {"before": {"merchant.taler.test": 1}, "after": {"merchant.taler.test": 1}},
-            "wallet_prepare": {"transaction_id": "txn:payment:proposal-a", "cli_exit_code": 0},
-            "wallet_observation": observation_a,
-            "wallet_claim_counter_delta": {"drop_packets_delta": 2, "allow_packets_delta": 0},
-            "wallet_nginx_claim_stats": {
-                "before": {"claim_requests": 0, "claim_statuses": {}, "log_lines": 1},
-                "after": {"claim_requests": 0, "claim_statuses": {}, "log_lines": 1},
-            },
-            "wallet_nginx_config_counts": {"before": {"merchant.taler.test": 1}, "after": {"merchant.taler.test": 1}},
-            "wallet_db_before_abort": db_pre_a,
-            "wallet_db_after_abort": dict(db_after),
-            "wallet_abort": dict(abort_ok),
-            "merchant_private_snapshot_while_buyer_denied": dict(final_unpaid_order),
-        }
-        backend_unavailable_probe = {
-            "expected": "backend_unavailable",
-            "status": "unexpected_http",
-            "address": "127.0.0.13",
-            "tls_verified": True,
-            "tls_verified_without_insecure_flags": True,
-            "http_status": 502,
-        }
-        scenario_b = {
-            "order": dict(order_base, final=dict(final_unpaid_order)),
-            "pre_backend_stop_control_probe": dict(allowed_probe),
-            "pre_backend_stop_counter_delta": {"allow_packets_delta": 1, "drop_packets_delta": 0},
-            "pre_backend_stop_nginx_config_counts": {"before": {"merchant.taler.test": 1}, "after": {"merchant.taler.test": 2}},
-            "merchant_stop": {"backend_port_closed": True, "stopped_process_count": 1},
-            "backend_unavailable_probe": backend_unavailable_probe,
-            "backend_unavailable_counter_delta": {"allow_packets_delta": 1, "drop_packets_delta": 0},
-            "backend_unavailable_nginx_config_counts": {"before": {"merchant.taler.test": 2}, "after": {"merchant.taler.test": 3}},
-            "wallet_prepare": {"transaction_id": "txn:payment:proposal-b", "cli_exit_code": 0},
-            "wallet_observation": observation_b,
-            "wallet_claim_counter_delta": {"allow_packets_delta": 2, "drop_packets_delta": 0},
-            "wallet_nginx_claim_stats": {
-                "before": {"claim_requests": 0, "claim_statuses": {}, "log_lines": 3},
-                "after": {"claim_requests": 4, "claim_statuses": {"502": 4}, "log_lines": 7},
-            },
-            "wallet_nginx_config_counts": {"before": {"merchant.taler.test": 3}, "after": {"merchant.taler.test": 3}},
-            "wallet_db_before_abort": db_pre_b,
-            "wallet_db_after_abort": dict(
-                db_after,
-                wallet_purchase_total_rows=2,
-                wallet_purchase_status_counts={"AbortedProposalRefused": 2},
-            ),
-            "wallet_abort": dict(abort_ok),
-            "merchant_restart": {"config_http_status": 200, "config_currency": "TESTKUDOS"},
-            "recovery_probe": dict(allowed_probe),
-            "recovery_counter_delta": {"allow_packets_delta": 1, "drop_packets_delta": 0},
-            "recovery_nginx_config_counts": {"before": {"merchant.taler.test": 3}, "after": {"merchant.taler.test": 4}},
-        }
-        timeline_events = (
-            "pre_denial_buyer_merchant_tls_success_control",
-            "buyer_drop_all_installed_and_probe_blocked",
-            "wallet_timeout_and_retry_observed",
-            "aborted_claim_verified_in_wallet_and_merchant_private_state",
-            "t02_allow_merchant_drop_others_restored_after_scenario_a",
-            "merchant_httpd_stopped_and_tls_valid_502_observed",
-            "wallet_502_and_bounded_retries_observed",
-            "wallet_claim_aborted_while_merchant_backend_stopped",
-            "merchant_restored_and_buyer_tls_recovery_passed",
+            }
+
+        def db_pending():
+            return {
+                "purchase_row_count": 1,
+                "purchase_status": 0x01000001,
+                "status_name": "PendingPaying",
+                "status_pending_paying": True,
+                "status_done": False,
+                "status_pending_downloading_proposal": False,
+                "status_aborted_proposal_refused": False,
+                "status_failed_claim": False,
+                "merchant_pay_sig_present": False,
+                "timestamp_successful_pay_present": False,
+                "download_present": True,
+                "stored_merchant_base_url_matches": True,
+                "retry_row_present": True,
+                "retry_first_try_present": True,
+                "retry_next_retry_present": True,
+                "retry_last_error": {"present": True, "code": 7005},
+            }
+
+        def nft_delta(keys):
+            return {
+                key: {"packets_delta": 1, "bytes_delta": 100}
+                for key in keys
+            }
+
+        seller_rule_text = (
+            "table inet t02_actor_isolation { chain output { "
+            "meta skuid 2002 ip daddr 127.0.0.12 tcp dport 8443 counter drop; "
+            "meta skuid 2002 ip6 daddr ::1 tcp dport 8443 counter drop; "
+            "meta skuid 2002 ip daddr 127.0.0.1 tcp dport 8081 counter drop; "
+            "} }"
         )
-        merchant_unreachable = {
+        both_rule_text = (
+            "table inet t02_actor_isolation { chain output { "
+            "meta skuid 2001 ip daddr 127.0.0.13 tcp dport 8443 counter accept; "
+            "meta skuid 2001 counter drop; "
+            "meta skuid 2002 ip daddr 127.0.0.12 tcp dport 8443 counter drop; "
+            "meta skuid 2002 ip6 daddr ::1 tcp dport 8443 counter drop; "
+            "meta skuid 2002 ip daddr 127.0.0.1 tcp dport 8081 counter drop; "
+            "} }"
+        )
+        seller_rule_counters = {
+            key: {"packets": 0, "bytes": 0, "verdict": "drop"}
+            for key in ('seller_exchange_drop_ipv4', 'seller_exchange_drop_ipv6', 'seller_exchange_drop_loopback_backend')
+        }
+        both_rule_counters = dict(seller_rule_counters)
+        both_rule_counters.update({
+            key: {"packets": 0, "bytes": 0, "verdict": "allow" if key == "buyer_allow_merchant_tls" else "drop"}
+            for key in ('buyer_allow_merchant_tls', 'buyer_drop_all')
+        })
+
+        def seller_identity():
+            return {
+                "real_uid": 2002,
+                "effective_uid": 2002,
+                "real_gid": 2002,
+                "effective_gid": 2002,
+                "groups": [],
+                "cap_eff": "0000000000000000",
+                "cap_prm": "0000000000000000",
+                "cap_inh": "0000000000000000",
+                "no_new_privs": 1,
+            }
+
+        def buyer_identity():
+            return {
+                "real_uid": 2001,
+                "effective_uid": 2001,
+                "real_gid": 2001,
+                "effective_gid": 2001,
+                "groups": [],
+                "cap_eff": "0000000000000000",
+                "cap_prm": "0000000000000000",
+                "cap_inh": "0000000000000000",
+                "no_new_privs": 1,
+            }
+
+        def seller_process():
+            return {
+                "running": True,
+                "real_uid": 2002,
+                "effective_uid": 2002,
+                "real_gid": 2002,
+                "effective_gid": 2002,
+                "cap_eff": "0000000000000000",
+                "cap_prm": "0000000000000000",
+                "cap_inh": "0000000000000000",
+                "no_new_privs": 1,
+            }
+
+        buyer_probe_names = ('exchange_https_ipv4', 'exchange_https_ipv6', 'bank_https_ipv4', 'bank_https_ipv6', 'alternate_loopback_8443', 'exchange_backend_8081', 'bank_backend_8080', 'merchant_backend_8083', 'postgres_5432', 'dns_loopback_53', 'proxy_env_switch_exchange', 'proxy_via_merchant_exchange')
+        s2_buyer_probes = [denied_probe(name) for name in buyer_probe_names]
+        for entry in s2_buyer_probes:
+            if entry["name"] == "proxy_via_merchant_exchange":
+                entry.update({
+                    "status": "failed",
+                    "result_class": "proxy_protocol_or_tls_error",
+                    "http_status": None,
+                })
+        s2_buyer_probes.append(
+            allowed_probe("merchant_https_ipv4", address="127.0.0.13")
+        )
+
+        confirm_response = {
+            "response_present": True,
+            "result_type": "pending",
+            "last_error_code": 7005,
+            "last_error_http": 504,
+            "merchant_error_code": 2011,
+            "request_method": "POST",
+            "has_request_url": True,
+            "cli_exit_observed": True,
+            "cli_terminated_after_bound": False,
+        }
+        confirm_timeout = {
+            "response_present": False,
+            "result_type": None,
+            "last_error_code": None,
+            "last_error_http": None,
+            "merchant_error_code": None,
+            "request_method": None,
+            "has_request_url": False,
+            "cli_exit_observed": False,
+            "cli_terminated_after_bound": True,
+        }
+
+        observation_1 = {
+            "label": "t04-s1",
+            "bounded": True,
+            "max_wait_seconds": 90.0,
+            "observation_seconds": 35.0,
+            "deadline_hit": False,
+            "wallet_balance_before_attempt": balance("TESTKUDOS:3", "TESTKUDOS:0"),
+            "wallet_balance_after_attempt": balance("TESTKUDOS:2", "TESTKUDOS:1"),
+            "confirm_pay": dict(confirm_response),
+            "task_snapshot": task_snapshot(),
+            "transaction_state": {
+                "type": "payment",
+                "major": "pending",
+                "minor": "submit-payment",
+                "has_order_info": True,
+            },
+            "merchant_private_while_pending": claimed_detail(),
+            "wallet_db_pending": db_pending(),
+            "merchant_pay_log": {
+                "before": {},
+                "after": {},
+                "delta": {
+                    "pay_requests_delta": 1,
+                    "status_504_delta": 1,
+                    "status_200_delta": 0,
+                    "phase14_delta": 1,
+                },
+            },
+            "nft_rule_counter_delta": nft_delta(('seller_exchange_drop_ipv4', 'seller_exchange_drop_ipv6', 'seller_exchange_drop_loopback_backend')),
+        }
+        observation_2 = {
+            "label": "t04-s2",
+            "bounded": True,
+            "max_wait_seconds": 90.0,
+            "observation_seconds": 90.0,
+            "deadline_hit": True,
+            "wallet_balance_before_attempt": balance("TESTKUDOS:2", "TESTKUDOS:1"),
+            "wallet_balance_after_attempt": balance("TESTKUDOS:1", "TESTKUDOS:2"),
+            "confirm_pay": dict(confirm_timeout),
+            "task_snapshot": dict(task_snapshot(), retry_counter=0),
+            "transaction_state": {
+                "type": "payment",
+                "major": "pending",
+                "minor": "submit-payment",
+                "has_order_info": True,
+            },
+            "merchant_private_while_pending": claimed_detail(),
+            "wallet_db_pending": db_pending(),
+            "merchant_pay_log": {
+                "before": {},
+                "after": {},
+                "delta": {
+                    "pay_requests_delta": 1,
+                    "status_504_delta": 1,
+                    "status_200_delta": 0,
+                    "phase14_delta": 1,
+                },
+            },
+            "nft_rule_counter_delta": nft_delta(
+                ('seller_exchange_drop_ipv4', 'seller_exchange_drop_ipv6', 'seller_exchange_drop_loopback_backend') + ('buyer_allow_merchant_tls', 'buyer_drop_all')
+            ),
+        }
+
+        timeline_events = (
+            "pre_denial_seller_exchange_and_buyer_online_controls_passed",
+            "seller_exchange_denial_installed_and_merchant_restarted_as_seller",
+            "seller_denied_probes_blocked_and_buyer_online_verified",
+            "scenario_1_order_created_while_merchant_reachable",
+            "scenario_1_wallet_claim_prepared",
+            "scenario_1_wallet_pending_error_observed",
+            "both_actor_exchange_denial_installed_and_buyer_merchant_reachable",
+            "both_actors_exchange_denied_and_buyer_merchant_tls_reachable",
+            "scenario_2_order_created_while_merchant_reachable",
+            "scenario_2_wallet_claim_prepared",
+            "scenario_2_wallet_pending_error_observed",
+            "final_pending_state_confirmed_no_authorization_deposit_or_transfer",
+        )
+        pre_seller_probes = [
+            allowed_probe("seller_exchange_https_ipv4", address="127.0.0.12"),
+            allowed_probe("seller_exchange_https_ipv6", address="::1"),
+        ]
+        pre_buyer_probes = [
+            allowed_probe("buyer_exchange_https_ipv4", address="127.0.0.12"),
+            allowed_probe("buyer_exchange_https_ipv6", address="::1"),
+            allowed_probe("buyer_bank_https_ipv4", address="127.0.0.11"),
+            allowed_probe("buyer_merchant_https_ipv4", address="127.0.0.13"),
+        ]
+        s1_seller_denied = [
+            denied_probe("seller_exchange_https_ipv4"),
+            denied_probe("seller_exchange_https_ipv6"),
+            denied_probe("seller_exchange_backend_8081"),
+        ]
+        s1_buyer_online = [
+            allowed_probe("buyer_exchange_https_ipv4", address="127.0.0.12"),
+            allowed_probe("buyer_exchange_https_ipv6", address="::1"),
+            allowed_probe("buyer_bank_https_ipv4", address="127.0.0.11"),
+            allowed_probe("buyer_merchant_https_ipv4", address="127.0.0.13"),
+        ]
+
+        actor_evidence = {
+            "os_users": [
+                {"name": "buyer", "uid": 2001, "gid": 2001},
+                {"name": "seller", "uid": 2002, "gid": 2002},
+            ],
+            "seller_database_role": {
+                "role_present": True,
+                "role_name": "seller",
+                "role_superuser": False,
+                "role_createdb": False,
+                "role_createrole": False,
+                "role_can_login": True,
+                "merchant_database_owner": "seller",
+                "merchant_database_owner_matches_seller": True,
+                "least_privilege": True,
+            },
+            "merchant_tree": {"tree_owned_by_seller": True},
+            "merchant_httpd_process_identity": seller_process(),
+            "merchant_keyupdate_process_identity": seller_process(),
+            "wallet_process_identity": {
+                "real_uid": 2001,
+                "effective_uid": 2001,
+                "cap_eff": "0000000000000000",
+                "no_new_privs": 1,
+                "wallet_db_owner_uid": 2001,
+                "wallet_socket_owner_uid": 2001,
+            },
+        }
+
+        denied = {
             "ok": True,
-            "flags": {name: True for name in t03_flag_names},
-            "timeline": [{"elapsed_seconds": float(index), "phase": "fixture", "event": name} for index, name in enumerate(timeline_events)],
+            "flags": {name: True for name in ('pre_denial_seller_exchange_and_buyer_online_controls_passed', 'scenario_1_order_created_while_merchant_reachable', 'scenario_1_initial_merchant_private_order_not_paid', 'scenario_1_seller_exchange_drop_rules_installed', 'scenario_1_merchant_restarted_under_seller_uid', 'scenario_1_seller_exchange_ipv4_ipv6_backend_denied', 'scenario_1_seller_drop_counters_incremented', 'scenario_1_seller_denied_probes_did_not_reach_exchange_nginx', 'scenario_1_buyer_otherwise_online_tls_controls_passed', 'scenario_1_wallet_claim_prepared_and_merchant_claimed', 'scenario_1_wallet_pending_task_error_observed', 'scenario_1_confirm_error_response_or_bounded_cli_timeout_recorded', 'scenario_1_merchant_pay_exchange_timeout_504_observed', 'scenario_1_wallet_db_pending_paying_no_signature', 'scenario_1_merchant_order_claimed_no_deposit_no_authorization', 'scenario_1_wallet_balance_pending_outgoing', 'scenario_1_seller_drop_counter_increased_during_pay', 'scenario_2_order_created_while_merchant_reachable', 'scenario_2_initial_merchant_private_order_not_paid', 'scenario_2_seller_and_buyer_exchange_drop_rules_installed', 'scenario_2_buyer_exchange_bank_alternate_paths_denied', 'scenario_2_buyer_merchant_tls_allowed', 'scenario_2_seller_exchange_denied', 'scenario_2_seller_denied_probes_did_not_reach_exchange_nginx', 'scenario_2_wallet_claim_prepared_and_merchant_claimed', 'scenario_2_wallet_pending_task_error_observed', 'scenario_2_confirm_error_response_or_bounded_cli_timeout_recorded', 'scenario_2_merchant_pay_exchange_timeout_504_observed', 'scenario_2_wallet_db_pending_paying_no_signature', 'scenario_2_merchant_order_claimed_no_deposit_no_authorization', 'scenario_2_wallet_balance_pending_outgoing', 'scenario_2_both_drop_counters_increased_during_pay', 'common_test_currency_only', 'common_no_completed_wallet_payment', 'common_wallet_balance_pending_matches_two_unpaid_payments', 'common_two_orders_claimed_none_paid', 'common_no_merchant_wire_transfers', 'common_no_exchange_bank_credit', 'common_no_pay_signature_or_authorization_for_pending_orders', 'common_pending_tasks_left_active_for_t05', 'common_restriction_table_present_for_t05', 'common_merchant_private_order_unauthorized', 'common_seller_uid_nonprivileged', 'common_buyer_uid_nonprivileged', 'common_seller_database_role_least_privilege', 'common_merchant_database_owned_by_seller', 'common_merchant_tree_owned_by_seller', 'common_merchant_processes_run_as_seller_uid', 'common_wallet_process_runs_as_buyer_uid')},
+            "actor_evidence": actor_evidence,
+            "actor_identities": {
+                "buyer_identity_status": buyer_identity(),
+                "seller_identity_status": seller_identity(),
+            },
+            "pre_denial": {
+                "seller_probes": pre_seller_probes,
+                "buyer_probes": pre_buyer_probes,
+                "nginx_config_counts": {
+                    "before": {
+                        "bank.taler.test": 0,
+                        "exchange.taler.test": 0,
+                        "merchant.taler.test": 0,
+                    },
+                    "after": {
+                        "bank.taler.test": 1,
+                        "exchange.taler.test": 6,
+                        "merchant.taler.test": 1,
+                    },
+                },
+            },
             "wallet_balance": {
-                "before": dict(balance_three),
-                "before_scenario_a_attempt": dict(balance_three),
-                "after_scenario_a_attempt": dict(balance_three),
-                "after_scenario_a_abort": dict(balance_three),
-                "before_scenario_b_attempt": dict(balance_three),
-                "after_scenario_b_attempt": dict(balance_three),
-                "after_scenario_b_abort": dict(balance_three),
-                "final": dict(balance_three),
+                "before": balance("TESTKUDOS:3", "TESTKUDOS:0"),
+                "before_scenario_1_attempt": balance("TESTKUDOS:3", "TESTKUDOS:0"),
+                "after_scenario_1_attempt": balance("TESTKUDOS:2", "TESTKUDOS:1"),
+                "before_scenario_2_attempt": balance("TESTKUDOS:2", "TESTKUDOS:1"),
+                "after_scenario_2_attempt": balance("TESTKUDOS:1", "TESTKUDOS:2"),
+                "final": balance("TESTKUDOS:1", "TESTKUDOS:2"),
             },
             "wallet_transactions": {
                 "withdrawal_done_count": 1,
-                "payment_transaction_count": 0,
+                "payment_transaction_count": 2,
+                "pending_payment_count": 2,
                 "done_payment_count": 0,
                 "aborted_payment_count": 0,
                 "aborted_refused_payment_count": 0,
                 "orders": {
-                    "scenario_a": {"present": False, "transaction_count": 0, "major": None, "minor": None},
-                    "scenario_b": {"present": False, "transaction_count": 0, "major": None, "minor": None},
+                    "scenario_1": {
+                        "present": True,
+                        "transaction_count": 1,
+                        "major": "pending",
+                        "minor": "submit-payment",
+                    },
+                    "scenario_2": {
+                        "present": True,
+                        "transaction_count": 1,
+                        "major": "pending",
+                        "minor": "submit-payment",
+                    },
                 },
             },
-            "scenario_a": scenario_a,
-            "scenario_b": scenario_b,
-            "restore": {
-                "t02_nft_rules_after_scenario_a": t02_rules,
-                "t02_restriction_restored": True,
-                "final_nft_rules": t02_rules,
-                "final_t02_restriction_intact": True,
+            "wallet_db_final": {
+                "purchase_total_rows": 2,
+                "purchase_status_counts": {"PendingPaying": 2},
+                "done_purchase_count": 0,
+                "aborted_proposal_refused_count": 0,
+                "pending_downloading_count": 0,
+                "failed_claim_count": 0,
+                "orders": {
+                    "scenario_1": dict(db_pending()),
+                    "scenario_2": dict(db_pending()),
+                },
+            },
+            "scenario_1": {
+                "order": order_obj(),
+                "restriction_nft_rules": seller_rule_text,
+                "restriction_rule_counters_before": dict(seller_rule_counters),
+                "merchant_restart": {
+                    "config_http_status": 200,
+                    "config_currency": "TESTKUDOS",
+                    "merchant_httpd_process_identity": seller_process(),
+                    "merchant_keyupdate_process_identity": seller_process(),
+                },
+                "seller_denied_probes": s1_seller_denied,
+                "seller_probe_rule_counter_delta": nft_delta(('seller_exchange_drop_ipv4', 'seller_exchange_drop_ipv6', 'seller_exchange_drop_loopback_backend')),
+                "seller_denied_probe_nginx_config_counts": {
+                    "before": {"merchant.taler.test": 1},
+                    "after": {"merchant.taler.test": 1},
+                },
+                "buyer_online_probes": s1_buyer_online,
+                "buyer_online_probe_nginx_config_counts": {
+                    "before": {
+                        "bank.taler.test": 1,
+                        "exchange.taler.test": 6,
+                        "merchant.taler.test": 1,
+                    },
+                    "after": {
+                        "bank.taler.test": 2,
+                        "exchange.taler.test": 8,
+                        "merchant.taler.test": 2,
+                    },
+                },
+                "wallet_prepare": {
+                    "transaction_id": "txn:payment:scenario1",
+                    "cli_exit_code": 0,
+                },
+                "claim_nginx_stats": {
+                    "before": {"claim_requests": 0, "claim_statuses": {}},
+                    "after": {"claim_requests": 1, "claim_statuses": {"200": 1}},
+                },
+                "merchant_private_after_prepare": claimed_detail(),
+                "wallet_observation": observation_1,
+            },
+            "scenario_2": {
+                "order": order_obj(),
+                "restriction_nft_rules": both_rule_text,
+                "restriction_rule_counters_before": dict(both_rule_counters),
+                "buyer_denied_probes": s2_buyer_probes,
+                "buyer_probe_rule_counter_delta": nft_delta(
+                    ('seller_exchange_drop_ipv4', 'seller_exchange_drop_ipv6', 'seller_exchange_drop_loopback_backend') + ('buyer_allow_merchant_tls', 'buyer_drop_all')
+                ),
+                "buyer_probe_nginx_config_counts": {
+                    "before": {
+                        "bank.taler.test": 2,
+                        "exchange.taler.test": 8,
+                        "merchant.taler.test": 2,
+                    },
+                    "after": {
+                        "bank.taler.test": 2,
+                        "exchange.taler.test": 8,
+                        "merchant.taler.test": 3,
+                    },
+                },
+                "buyer_merchant_tls_probe": allowed_probe(
+                    "merchant_https_ipv4", address="127.0.0.13"
+                ),
+                "seller_denied_probes": s1_seller_denied,
+                "seller_denied_probe_nginx_config_counts": {
+                    "before": {"merchant.taler.test": 3},
+                    "after": {"merchant.taler.test": 3},
+                },
+                "wallet_prepare": {
+                    "transaction_id": "txn:payment:scenario2",
+                    "cli_exit_code": 0,
+                },
+                "claim_nginx_stats": {
+                    "before": {"claim_requests": 1, "claim_statuses": {"200": 1}},
+                    "after": {"claim_requests": 2, "claim_statuses": {"200": 2}},
+                },
+                "merchant_private_after_prepare": claimed_detail(),
+                "wallet_observation": observation_2,
+            },
+            "final_pending_state": {
+                "wallet_tasks": {
+                    "scenario_1": task_snapshot(),
+                    "scenario_2": task_snapshot(),
+                },
+                "wallet_transaction_states": {
+                    "scenario_1": {
+                        "major": "pending",
+                        "minor": "submit-payment",
+                    },
+                    "scenario_2": {
+                        "major": "pending",
+                        "minor": "submit-payment",
+                    },
+                },
+                "nft_rules": both_rule_text,
+                "restriction_table_present_for_t05": True,
             },
             "merchant_private_no_payment": {
                 "orders_summary": {
                     "order_count": 2,
-                    "order_status_counts": {"unpaid": 2},
                     "paid_order_count": 0,
-                    "claimed_order_count": 0,
+                    "claimed_order_count": 2,
+                    "order_status_counts": {"claimed": 2},
                     "list_paid_flag_counts": {"false": 2},
                 },
                 "order_details": {
-                    "scenario_a": dict(final_unpaid_order),
-                    "scenario_b": dict(final_unpaid_order),
+                    "scenario_1": claimed_detail(),
+                    "scenario_2": claimed_detail(),
                 },
                 "wire_transfer_count_before": 0,
                 "wire_transfers": [],
@@ -1052,26 +1230,36 @@ if cmd == "start":
                 },
                 "bank_exchange_credit_count_after": 0,
             },
-            "comparison_to_t02": {
-                "control_case": "T02",
-                "distinguishes_buyer_no_network_from_local_connected_merchant_only": True,
-                "scenario_a_buyer_no_network": True,
-                "scenario_b_buyer_local_merchant_connected_backend_unavailable": True,
-                "t02_reachable_merchant_denied_exchange_completed_payment": True,
-                "t03_unreachable_merchant_denied_purchase_not_completed": True,
+            "comparison_to_t03": {
+                "control_case": "T03",
+                "distinguishes_seller_exchange_denial_from_buyer_network_denial": True,
+                "scenario_1_seller_exchange_denied_buyer_online_pending_no_payment": True,
+                "scenario_2_both_exchange_denied_merchant_reachable_pending_no_payment": True,
+                "t03_buyer_no_network_or_merchant_unreachable_no_payment": True,
+                "t04_pending_claimed_orders_leave_restoration_for_t05": True,
             },
-            "t02_restriction_flags": {name: True for name in restriction_flag_names},
+            "timeline": [
+                {
+                    "elapsed_seconds": float(index),
+                    "phase": "fixture",
+                    "event": name,
+                }
+                for index, name in enumerate(timeline_events)
+            ],
         }
+
         report = {
-            "schema_version": 4,
-            "case": "T03",
-            "comparison_control": "T02",
+            "schema_version": 5,
+            "case": "T04",
+            "comparison_control": "T03",
             "kind": "isoc_taler_real_lab_verification",
             "run_id": env["TOLLGATE_RUN_ID"],
             "container_hostname": data["id"][:12],
             "image_ref": env["TOLLGATE_ISOLATION_IMAGE"],
             "image_id": env["TOLLGATE_ISOLATION_IMAGE_ID"],
             "status": "complete",
+            "real_services_executed": True,
+            "real_checkout": False,
             "versions": {
                 "taler-exchange": "1.6.16-0+trixie",
                 "taler-merchant": "1.6.24-0+trixie",
@@ -1081,7 +1269,13 @@ if cmd == "start":
             },
             "components": {
                 "wallet": {"ok": True},
-                "merchant": {"ok": True},
+                "merchant": {
+                    "ok": True,
+                    "t04_order_count": 2,
+                    "t04_paid_order_count": 0,
+                    "t04_claimed_order_count": 2,
+                    "t04_order_status_counts": {"claimed": 2},
+                },
                 "exchange": {"ok": True},
                 "funding": {
                     "ok": True,
@@ -1092,75 +1286,7 @@ if cmd == "start":
                         "positive_balance": True,
                     },
                 },
-                "merchant_unreachable": merchant_unreachable,
-                "restriction": {
-                    "ok": True,
-                    "flags": {name: True for name in restriction_flag_names},
-                    "buyer_uid": 2001,
-                    "seller_uid": 2002,
-                    "wallet_process_identity": {
-                        "real_uid": 2001,
-                        "effective_uid": 2001,
-                        "cap_eff": "0000000000000000",
-                        "no_new_privs": 1,
-                        "wallet_db_owner_uid": 2001,
-                        "wallet_socket_owner_uid": 2001,
-                    },
-                    "buyer_identity_status": {
-                        "real_uid": 2001,
-                        "effective_uid": 2001,
-                        "real_gid": 2001,
-                        "effective_gid": 2001,
-                        "groups": [],
-                        "cap_eff": "0000000000000000",
-                        "cap_prm": "0000000000000000",
-                        "cap_inh": "0000000000000000",
-                        "no_new_privs": 1,
-                    },
-                    "seller_identity_status": {
-                        "real_uid": 2002,
-                        "effective_uid": 2002,
-                        "real_gid": 2002,
-                        "effective_gid": 2002,
-                        "groups": [],
-                        "cap_eff": "0000000000000000",
-                        "cap_prm": "0000000000000000",
-                        "cap_inh": "0000000000000000",
-                        "no_new_privs": 1,
-                    },
-                    "proxy_env_keys": [],
-                    "hosts_write_denied": True,
-                    "hosts_mapping": {
-                        "bank.taler.test": "127.0.0.11",
-                        "exchange.taler.test": "127.0.0.12",
-                        "merchant.taler.test": "127.0.0.13",
-                    },
-                    "resolv_conf_nameservers": [],
-                    "buyer_getaddrinfo": {
-                        "bank.taler.test": ["127.0.0.11"],
-                        "exchange.taler.test": ["127.0.0.12"],
-                        "merchant.taler.test": ["127.0.0.13"],
-                    },
-                    "pre_restriction_exchange_allowed": True,
-                    "pre_restriction_probe": {
-                        "status": "allowed",
-                        "tls_verified": True,
-                        "http_status": 200,
-                    },
-                    "buyer_probes": buyer_probes,
-                    "seller_probes": seller_probes,
-                    "nft_rules": t02_rules,
-                    "counters": {
-                        "buyer_phase": {
-                            "allow_packets_delta": 1,
-                            "drop_packets_delta": 1,
-                        },
-                        "seller_phase": {
-                            "allow_packets_delta": 0,
-                            "drop_packets_delta": 0,
-                        },
-                    },
-                },
+                "merchant_exchange_denied": denied,
                 "tls": {
                     "ok": True,
                     "flags": {
@@ -1199,7 +1325,7 @@ if cmd == "start":
                 },
             },
         }
-        mu = report["components"]["merchant_unreachable"]
+        mu = report["components"]["merchant_exchange_denied"]
         if mode == "invalid_report":
             report["components"]["tls"]["flags"]["untrusted_rejected"] = False
         elif mode == "schema1_report":
@@ -1208,90 +1334,163 @@ if cmd == "start":
             report["schema_version"] = 2
         elif mode == "schema3_report":
             report["schema_version"] = 3
-        elif mode == "missing_merchant_unreachable":
-            del report["components"]["merchant_unreachable"]
+        elif mode == "schema4_report":
+            report["schema_version"] = 4
+        elif mode == "missing_merchant_exchange_denied":
+            del report["components"]["merchant_exchange_denied"]
         elif mode == "unexpected_purchase_component":
             report["components"]["purchase"] = {"ok": True}
-        elif mode == "scenario_a_merchant_paid":
-            mu["scenario_a"]["order"]["final"]["order_status"] = "paid"
-            mu["scenario_a"]["order"]["final"]["deposit_total"] = "TESTKUDOS:1"
-        elif mode == "scenario_a_wallet_balance_changed":
-            mu["wallet_balance"]["after_scenario_a_abort"]["available"] = "TESTKUDOS:2"
-        elif mode == "scenario_a_tls_control_failed":
-            mu["scenario_a"]["pre_denial_control_probe"]["tls_verified_without_insecure_flags"] = False
-        elif mode == "scenario_a_retry_not_bounded":
-            mu["scenario_a"]["wallet_observation"]["bounded"] = False
-        elif mode == "scenario_a_retry_not_proven":
-            mu["scenario_a"]["wallet_observation"]["task_snapshot"]["retry_counter"] = 0
-        elif mode == "scenario_a_nginx_claim_observed":
-            mu["scenario_a"]["wallet_nginx_claim_stats"]["after"]["claim_requests"] = 1
-        elif mode == "scenario_a_sig_present":
-            mu["scenario_a"]["wallet_db_before_abort"]["merchant_pay_sig_present"] = True
-        elif mode == "scenario_b_not_502":
-            mu["scenario_b"]["backend_unavailable_probe"]["http_status"] = 200
-        elif mode == "scenario_b_wrong_error":
-            mu["scenario_b"]["wallet_observation"]["task_snapshot"]["last_error"]["code"] = 7013
-        elif mode == "scenario_b_not_restored":
-            mu["scenario_b"]["recovery_probe"]["status"] = "blocked"
-        elif mode == "merchant_transfer_present":
-            mu["merchant_private_no_payment"]["wire_transfer_count_after"] = 1
-            mu["merchant_private_no_payment"]["wire_transfers"] = [{"amount": "TESTKUDOS:1"}]
-        elif mode == "bank_credit_present":
-            mu["merchant_private_no_payment"]["bank_credit_after"]["exchange_credit_count"] = 1
-            mu["merchant_private_no_payment"]["bank_credit_after"]["exchange_credit_amounts"] = ["TESTKUDOS:1"]
-        elif mode == "merchant_order_claimed":
-            mu["merchant_private_no_payment"]["orders_summary"]["claimed_order_count"] = 1
-            mu["merchant_private_no_payment"]["orders_summary"]["order_status_counts"] = {"unpaid": 1, "claimed": 1}
-            mu["merchant_private_no_payment"]["orders_summary"]["list_paid_flag_counts"] = {"false": 2}
-        elif mode == "timeline_unordered":
-            mu["timeline"][-1]["elapsed_seconds"] = 0.0
-        elif mode == "merchant_order_list_paid_flag":
-            mu["merchant_private_no_payment"]["orders_summary"]["list_paid_flag_counts"] = {
-                "false": 1,
-                "true": 1,
-            }
-        elif mode == "pending_retry_not_cleared":
-            mu["scenario_a"]["wallet_db_after_abort"]["retry_row_present"] = True
-        elif mode == "wallet_payment_not_cleared":
-            mu["wallet_transactions"]["payment_transaction_count"] = 1
-            mu["wallet_transactions"]["orders"]["scenario_a"] = {
-                "present": True,
-                "transaction_count": 1,
-                "major": "aborted",
-                "minor": "refused",
-            }
-        elif mode == "aborted_purchase_row_missing":
-            mu["scenario_b"]["wallet_db_after_abort"]["wallet_purchase_status_counts"] = {
-                "AbortedProposalRefused": 1
-            }
-        elif mode == "missing_t03_flag":
-            mu["flags"]["scenario_a_pre_denial_merchant_tls_control_passed"] = False
-        elif mode == "restriction_not_restored":
-            mu["restore"]["final_t02_restriction_intact"] = False
-        elif mode == "private_order_exposed":
-            mu["scenario_a"]["order"]["final"]["order_detail_unauthorized_status"] = 200
-        elif mode == "missing_restriction":
-            del report["components"]["restriction"]
-        elif mode == "disabled_restriction_flag":
-            report["components"]["restriction"]["flags"]["buyer_exchange_ipv6_denied"] = False
-        elif mode == "bad_restriction_identity":
-            report["components"]["restriction"]["buyer_identity_status"]["cap_eff"] = (
-                "00000000a80425fb"
-            )
-        elif mode == "missing_firewall_cleanup":
-            report["components"]["cleanup"]["firewall_table_removed"] = False
-        elif mode == "missing_nft_version":
-            del report["versions"]["nftables"]
-        elif mode == "proxy_bypass_reached_exchange":
-            for entry in report["components"]["restriction"]["buyer_probes"]:
+        elif mode == "legacy_restriction_component":
+            report["components"]["restriction"] = {"ok": True}
+        elif mode == "wrong_case":
+            report["case"] = "T03"
+        elif mode == "wrong_control":
+            report["comparison_control"] = "T02"
+        elif mode == "negative_real_checkout_true":
+            report["real_checkout"] = True
+        elif mode == "real_services_executed_false":
+            report["real_services_executed"] = False
+        elif mode == "missing_real_services_executed":
+            del report["real_services_executed"]
+        elif mode == "missing_t04_flag":
+            mu["flags"]["scenario_1_wallet_pending_task_error_observed"] = False
+        elif mode == "pending_task_missing":
+            mu["scenario_1"]["wallet_observation"]["task_snapshot"]["task_present"] = False
+        elif mode == "confirm_error_wrong_code":
+            mu["scenario_1"]["wallet_observation"]["confirm_pay"]["last_error_code"] = 7013
+        elif mode == "task_error_wrong_http":
+            mu["scenario_1"]["wallet_observation"]["task_snapshot"]["last_error"]["http_status"] = 500
+        elif mode == "premature_merchant_paid":
+            mu["scenario_1"]["order"]["final"]["order_status"] = "paid"
+            mu["scenario_1"]["order"]["final"]["deposit_total"] = "TESTKUDOS:1"
+            mu["scenario_1"]["order"]["final"]["completed_payment_absent"] = False
+        elif mode == "premature_authorization_sig":
+            mu["scenario_1"]["wallet_observation"]["wallet_db_pending"][
+                "merchant_pay_sig_present"
+            ] = True
+        elif mode == "merchant_pay_200":
+            mu["scenario_1"]["wallet_observation"]["merchant_pay_log"]["delta"][
+                "status_200_delta"
+            ] = 1
+        elif mode == "wrong_wallet_db_status":
+            mu["scenario_1"]["wallet_observation"]["wallet_db_pending"][
+                "status_name"
+            ] = "Done"
+            mu["scenario_1"]["wallet_observation"]["wallet_db_pending"][
+                "status_pending_paying"
+            ] = False
+        elif mode == "buyer_not_online_s1":
+            mu["scenario_1"]["buyer_online_probes"][0]["status"] = "blocked"
+        elif mode == "seller_not_denied_s1":
+            mu["scenario_1"]["seller_denied_probes"][0]["status"] = "allowed"
+        elif mode == "seller_nft_missing":
+            mu["scenario_1"]["restriction_nft_rules"] = "table inet x { chain output { drop; } }"
+        elif mode == "s1_unexpected_buyer_restricted":
+            mu["scenario_1"]["restriction_nft_rules"] += " meta skuid 2001 counter drop;"
+        elif mode == "seller_probe_reached_nginx":
+            mu["scenario_1"]["seller_denied_probe_nginx_config_counts"]["after"][
+                "exchange.taler.test"
+            ] = 99
+        elif mode == "seller_counter_not_incremented":
+            mu["scenario_1"]["seller_probe_rule_counter_delta"][
+                "seller_exchange_drop_ipv4"
+            ]["packets_delta"] = 0
+        elif mode == "buyer_not_restricted_s2":
+            for entry in mu["scenario_2"]["buyer_denied_probes"]:
+                if entry["name"] == "exchange_https_ipv4":
+                    entry["status"] = "allowed"
+        elif mode == "buyer_merchant_not_allowed_s2":
+            mu["scenario_2"]["buyer_merchant_tls_probe"]["status"] = "blocked"
+        elif mode == "buyer_probe_nginx_exchange_increased":
+            mu["scenario_2"]["buyer_probe_nginx_config_counts"]["after"][
+                "exchange.taler.test"
+            ] += 1
+        elif mode == "s2_buyer_drop_not_incremented":
+            mu["scenario_2"]["buyer_probe_rule_counter_delta"]["buyer_drop_all"][
+                "packets_delta"
+            ] = 0
+        elif mode == "buyer_proxy_bypass_reached_exchange":
+            for entry in mu["scenario_2"]["buyer_denied_probes"]:
                 if entry["name"] == "proxy_via_merchant_exchange":
                     entry["status"] = "allowed"
                     entry["http_status"] = 200
                     entry["exchange_config_reached"] = True
-        elif mode == "bad_seller_identity":
-            report["components"]["restriction"]["seller_identity_status"][
+        elif mode == "cli_timeout_without_bound":
+            mu["scenario_2"]["wallet_observation"]["confirm_pay"][
+                "cli_terminated_after_bound"
+            ] = False
+        elif mode == "wallet_tx_done":
+            mu["wallet_transactions"]["done_payment_count"] = 1
+        elif mode == "wallet_db_done":
+            mu["wallet_db_final"]["purchase_status_counts"] = {
+                "PendingPaying": 1,
+                "Done": 1,
+            }
+        elif mode == "pending_task_not_left":
+            mu["final_pending_state"]["wallet_tasks"]["scenario_1"][
+                "task_present"
+            ] = False
+        elif mode == "restriction_table_missing_for_t05":
+            mu["final_pending_state"]["restriction_table_present_for_t05"] = False
+        elif mode == "merchant_transfer_present":
+            mu["merchant_private_no_payment"]["wire_transfer_count_after"] = 1
+            mu["merchant_private_no_payment"]["wire_transfers"] = [
+                {"amount": "TESTKUDOS:1"}
+            ]
+        elif mode == "bank_credit_present":
+            mu["merchant_private_no_payment"]["bank_credit_after"][
+                "exchange_credit_count"
+            ] = 1
+            mu["merchant_private_no_payment"]["bank_credit_after"][
+                "exchange_credit_amounts"
+            ] = ["TESTKUDOS:1"]
+        elif mode == "merchant_order_claimed":
+            mu["merchant_private_no_payment"]["orders_summary"][
+                "claimed_order_count"
+            ] = 1
+            mu["merchant_private_no_payment"]["orders_summary"][
+                "order_status_counts"
+            ] = {"claimed": 1, "unpaid": 1}
+        elif mode == "merchant_order_list_paid_flag":
+            mu["merchant_private_no_payment"]["orders_summary"][
+                "list_paid_flag_counts"
+            ] = {"false": 1, "true": 1}
+        elif mode == "merchant_component_wrong":
+            report["components"]["merchant"]["t04_order_count"] = 1
+        elif mode == "timeline_unordered":
+            mu["timeline"][-1]["elapsed_seconds"] = 0.0
+        elif mode == "missing_timeline_event":
+            mu["timeline"] = mu["timeline"][:-1]
+        elif mode == "private_order_exposed":
+            mu["scenario_1"]["order"]["final"][
+                "order_detail_unauthorized_status"
+            ] = 200
+        elif mode == "missing_firewall_cleanup":
+            report["components"]["cleanup"]["firewall_table_removed"] = False
+        elif mode == "missing_nft_version":
+            del report["versions"]["nftables"]
+        elif mode == "bad_buyer_identity":
+            mu["actor_identities"]["buyer_identity_status"][
                 "cap_eff"
             ] = "00000000a80425fb"
+        elif mode == "bad_seller_identity":
+            mu["actor_identities"]["seller_identity_status"][
+                "cap_eff"
+            ] = "00000000a80425fb"
+        elif mode == "seller_role_not_least":
+            mu["actor_evidence"]["seller_database_role"]["role_superuser"] = True
+        elif mode == "merchant_tree_not_seller":
+            mu["actor_evidence"]["merchant_tree"]["tree_owned_by_seller"] = False
+        elif mode == "merchant_process_not_seller":
+            mu["actor_evidence"]["merchant_httpd_process_identity"][
+                "effective_uid"
+            ] = 0
+        elif mode == "wallet_process_not_buyer":
+            mu["actor_evidence"]["wallet_process_identity"]["real_uid"] = 0
+        elif mode == "report_leaks_request_url":
+            mu["scenario_1"]["wallet_observation"]["task_snapshot"]["last_error"][
+                "requestUrl"
+            ] = "https://merchant.taler.test/secret"
         out_path.write_text(json.dumps(report))
         if mode == "readonly_report":
             out_path.chmod(0o444)
@@ -1326,6 +1525,25 @@ def _docker_calls(state: Path) -> list[list[str]]:
     ]
 
 
+def test_real_case_semantics_distinguish_service_execution_from_checkout():
+    assert model.REAL_CASE_ID == "T04"
+    assert model.REAL_PARENT_CONTROL == "T03"
+    assert model.REAL_VERIFICATION_SCHEMA_VERSION == 5
+    assert model.REAL_RUN_RECORD_SCHEMA_VERSION == 5
+    assert model.REAL_CASE_EXPECTED_REAL_CHECKOUT == {
+        "T01": True,
+        "T02": True,
+        "T03": False,
+        "T04": False,
+    }
+    assert model.REAL_CASE_PARENT_CONTROL == {
+        "T01": None,
+        "T02": "T01",
+        "T03": "T02",
+        "T04": "T03",
+    }
+
+
 def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeypatch):
     state = _fake_docker(tmp_path, monkeypatch, "valid")
     results = tmp_path / "results"
@@ -1336,7 +1554,8 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
     record = json.loads((run_dir / "run.json").read_text())
     assert record["status"] == "PASS"
     assert record["evidence_class"] == "real"
-    assert record["real_checkout"] is True
+    assert record["real_services_executed"] is True
+    assert record["real_checkout"] is False
     assert record["verification_valid"] is True
     assert record["cleanup_ok"] is True
     assert record["container"]["created"] is True
@@ -1344,11 +1563,13 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
     assert record["container"]["started"] is True
     assert record["container"]["removed"] is True
     assert record["container"]["validation"]["cap_add"] == ["CAP_NET_ADMIN"]
-    assert record["verification"]["schema_version"] == 4
-    assert record["verification"]["case"] == "T03"
-    assert record["verification"]["comparison_control"] == "T02"
+    assert record["verification"]["schema_version"] == 5
+    assert record["verification"]["case"] == "T04"
+    assert record["verification"]["comparison_control"] == "T03"
+    assert record["verification"]["real_services_executed"] is True
+    assert record["verification"]["real_checkout"] is False
     assert record["verification"]["components"]["funding"]["currency"] == "TESTKUDOS"
-    assert record["verification"]["components"]["restriction"]["ok"] is True
+    assert record["verification"]["components"]["merchant_exchange_denied"]["ok"] is True
     assert (run_dir / "verification.json").exists()
     calls = _docker_calls(state)
     assert any(call[:2] == ["image", "inspect"] for call in calls)
@@ -1365,107 +1586,190 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
     [
         ("missing_report", "missing verification.json"),
         ("invalid_report", "tls flag untrusted_rejected is not true"),
-        ("schema1_report", "schema_version must be integer 4"),
-        ("schema2_report", "schema_version must be integer 4"),
-        ("schema3_report", "schema_version must be integer 4"),
-        ("missing_merchant_unreachable", "missing component merchant_unreachable"),
+        ("schema1_report", "schema_version must be integer 5"),
+        ("schema2_report", "schema_version must be integer 5"),
+        ("schema3_report", "schema_version must be integer 5"),
+        ("schema4_report", "schema_version must be integer 5"),
+        (
+            "missing_merchant_exchange_denied",
+            "missing component merchant_exchange_denied",
+        ),
         (
             "unexpected_purchase_component",
-            "T03 must not include a completed T02 purchase component",
+            "T04 must not include a completed T02 purchase component",
         ),
         (
-            "scenario_a_merchant_paid",
-            "T03 scenario_a merchant private order shows a completed payment or exposure",
+            "legacy_restriction_component",
+            "T04 must not include legacy T03 component restriction",
+        ),
+        ("wrong_case", "case must be T04"),
+        ("wrong_control", "comparison_control must be T03"),
+        ("negative_real_checkout_true", "real_checkout must be false for case T04"),
+        (
+            "real_services_executed_false",
+            "real_services_executed must be boolean true",
         ),
         (
-            "scenario_a_wallet_balance_changed",
-            "T03 wallet balance snapshot after_scenario_a_abort is not unchanged TESTKUDOS:3",
+            "missing_real_services_executed",
+            "real_services_executed must be boolean true",
         ),
         (
-            "scenario_a_tls_control_failed",
-            "T03 scenario_a pre-denial real TLS success control did not pass",
+            "missing_t04_flag",
+            "merchant_exchange_denied flag scenario_1_wallet_pending_task_error_observed is not true",
         ),
         (
-            "scenario_a_retry_not_bounded",
-            "T03 scenario_a wallet retry observation is not bounded",
+            "pending_task_missing",
+            "T04 scenario_1 wallet pending payment task is not present",
         ),
         (
-            "scenario_a_retry_not_proven",
-            "T03 scenario_a wallet retry counter did not reach the bounded target",
+            "confirm_error_wrong_code",
+            "T04 scenario_1 confirmPay pending/error result does not prove the exchange-timeout 504 state",
         ),
         (
-            "scenario_a_nginx_claim_observed",
-            "T03 scenario_a buyer no-network claim reached nginx",
+            "task_error_wrong_http",
+            "T04 scenario_1 wallet task error is not the expected 7005/504/2011 state",
         ),
         (
-            "scenario_a_sig_present",
-            "T03 scenario_a pre-abort wallet DB does not prove an unpaid pending claim",
+            "premature_merchant_paid",
+            "T04 scenario_1 merchant private order shows a completed payment or exposure",
         ),
         (
-            "scenario_b_not_502",
-            "T03 scenario_b did not observe a valid-TLS HTTP 502 merchant-backend-unavailable probe",
+            "premature_authorization_sig",
+            "T04 scenario_1 wallet DB does not prove PendingPaying without payment signature, timestamp or authorization",
         ),
         (
-            "scenario_b_wrong_error",
-            "T03 scenario_b wallet claim error code is not the expected network/timeout/502 class",
+            "merchant_pay_200",
+            "T04 scenario_1 merchant /pay log does not prove an exchange-timeout 504",
         ),
         (
-            "scenario_b_not_restored",
-            "T03 scenario_b recovery real TLS success control did not pass",
+            "wrong_wallet_db_status",
+            "T04 scenario_1 wallet DB does not prove PendingPaying without payment signature, timestamp or authorization",
+        ),
+        (
+            "buyer_not_online_s1",
+            "T04 scenario_1 online buyer buyer_exchange_https_ipv4 real TLS success control did not pass",
+        ),
+        (
+            "seller_not_denied_s1",
+            "T04 scenario_1 seller seller_exchange_https_ipv4 forbidden probe was not blocked at the network layer",
+        ),
+        (
+            "seller_nft_missing",
+            "T04 scenario_1 nft rules are missing 'skuid 2002'",
+        ),
+        (
+            "s1_unexpected_buyer_restricted",
+            "T04 scenario_1 rules unexpectedly restrict the online buyer",
+        ),
+        (
+            "seller_probe_reached_nginx",
+            "T04 scenario_1 seller denied probe denied probe reached nginx",
+        ),
+        (
+            "seller_counter_not_incremented",
+            "seller drop counter seller_exchange_drop_ipv4 did not increase",
+        ),
+        (
+            "buyer_not_restricted_s2",
+            "T04 scenario_2 buyer exchange_https_ipv4 forbidden probe was not blocked at the network layer",
+        ),
+        (
+            "buyer_merchant_not_allowed_s2",
+            "T04 scenario_2 buyer merchant TLS probe real TLS success control did not pass",
+        ),
+        (
+            "buyer_probe_nginx_exchange_increased",
+            "T04 scenario_2 buyer probes did not show merchant reachability with exchange/bank silence",
+        ),
+        (
+            "s2_buyer_drop_not_incremented",
+            "T04 scenario_2 buyer probe buyer drop-all counter did not increase",
+        ),
+        (
+            "buyer_proxy_bypass_reached_exchange",
+            "T04 scenario_2 buyer proxy bypass through merchant did not fail closed",
+        ),
+        (
+            "cli_timeout_without_bound",
+            "T04 scenario_2 confirmPay neither returned a pending/error result nor recorded a bounded CLI timeout",
+        ),
+        (
+            "wallet_tx_done",
+            "T04 final wallet transactions must contain the prefunding withdrawal and two pending unpaid payments only",
+        ),
+        (
+            "wallet_db_done",
+            "T04 final wallet DB must show exactly two PendingPaying purchases",
+        ),
+        (
+            "pending_task_not_left",
+            "T04 final scenario_1 pending task was not left active for T05",
+        ),
+        (
+            "restriction_table_missing_for_t05",
+            "T04 final restriction table was not retained for T05 restoration",
         ),
         (
             "merchant_transfer_present",
-            "T03 merchant wire transfers show a completed payment",
+            "T04 merchant wire transfers show a completed payment",
         ),
         (
             "bank_credit_present",
-            "T03 exchange bank credits show a completed payment",
-        ),
-        (
-            "timeline_unordered",
-            "T03 attempt timeline is not time-ordered",
+            "T04 exchange bank credits show a completed payment",
         ),
         (
             "merchant_order_claimed",
-            "T03 merchant private order list shows paid/claimed orders",
+            "T04 merchant private order list does not show two claimed unpaid orders",
         ),
         (
             "merchant_order_list_paid_flag",
-            "T03 merchant private order list shows paid/claimed orders",
+            "T04 merchant private order list does not show two claimed unpaid orders",
         ),
         (
-            "pending_retry_not_cleared",
-            "T03 scenario_a post-abort wallet DB does not prove 1 aborted unpaid claim(s) with no retry row",
+            "merchant_component_wrong",
+            "merchant component does not summarize two claimed unpaid T04 orders",
         ),
+        ("timeline_unordered", "T04 attempt timeline is not time-ordered"),
         (
-            "wallet_payment_not_cleared",
-            "T03 final materialized wallet transactions must contain only the prefunding withdrawal and no payment progress",
-        ),
-        (
-            "aborted_purchase_row_missing",
-            "T03 scenario_b post-abort wallet DB does not prove 2 aborted unpaid claim(s) with no retry row",
-        ),
-        ("missing_t03_flag", "merchant_unreachable flag scenario_a_pre_denial_merchant_tls_control_passed is not true"),
-        (
-            "restriction_not_restored",
-            "T03 final T02 restriction table is not intact",
+            "missing_timeline_event",
+            "T04 attempt timeline is missing event final_pending_state_confirmed_no_authorization_deposit_or_transfer",
         ),
         (
             "private_order_exposed",
-            "T03 scenario_a merchant private order shows a completed payment or exposure",
+            "T04 scenario_1 merchant private order shows a completed payment or exposure",
         ),
-        ("missing_restriction", "missing component restriction"),
-        ("disabled_restriction_flag", "restriction flag buyer_exchange_ipv6_denied is not true"),
-        ("bad_restriction_identity", "buyer probe process identity is not the unprivileged buyer UID"),
-        ("missing_firewall_cleanup", "cleanup did not prove per-actor firewall table removal"),
+        (
+            "missing_firewall_cleanup",
+            "cleanup did not prove per-actor firewall table removal",
+        ),
         ("missing_nft_version", "missing version evidence for nftables"),
         (
-            "proxy_bypass_reached_exchange",
-            "buyer forbidden probe proxy_via_merchant_exchange reached the exchange",
+            "bad_buyer_identity",
+            "T04 buyer probe process identity is not the expected unprivileged UID-scoped actor",
         ),
         (
             "bad_seller_identity",
-            "seller probe process identity is not the unprivileged seller UID",
+            "T04 seller probe process identity is not the expected unprivileged UID-scoped actor",
+        ),
+        (
+            "seller_role_not_least",
+            "seller database role is not least-privilege owner of the merchant database",
+        ),
+        (
+            "merchant_tree_not_seller",
+            "merchant config/home/runtime tree is not owned by the seller UID",
+        ),
+        (
+            "merchant_process_not_seller",
+            "merchant-httpd process is not proven to run as the expected unprivileged UID",
+        ),
+        (
+            "wallet_process_not_buyer",
+            "wallet process is not proven to run as the restricted buyer UID",
+        ),
+        (
+            "report_leaks_request_url",
+            "sanitized report leaks forbidden secret marker 'requestUrl'",
         ),
     ],
 )
@@ -1479,6 +1783,7 @@ def test_real_suite_fails_closed_when_report_missing_or_invalid(
     record = json.loads((results / f"real-{mode}" / "run.json").read_text())
     assert record["status"] == "FAIL"
     assert record["evidence_class"] == "unknown"
+    assert record["real_services_executed"] is False
     assert record["real_checkout"] is False
     assert record["verification_valid"] is False
     assert expected_fragment in str(record["verification_error"])
@@ -1492,7 +1797,8 @@ def test_real_suite_replaces_readonly_report_with_sanitized_copy(tmp_path, monke
     run_dir = results / "real-ro"
     record = json.loads((run_dir / "run.json").read_text())
     assert record["status"] == "PASS"
-    assert record["real_checkout"] is True
+    assert record["real_services_executed"] is True
+    assert record["real_checkout"] is False
     assert record["evidence_class"] == "real"
     report_path = run_dir / "verification.json"
     assert report_path.stat().st_mode & 0o200
@@ -1592,6 +1898,7 @@ def test_real_suite_timeout_removes_container_and_never_sets_real_checkout(
     assert record["status"] == "TIMEOUT"
     assert record["timed_out"] is True
     assert record["evidence_class"] == "unknown"
+    assert record["real_services_executed"] is False
     assert record["real_checkout"] is False
     assert record["container"]["started"] is True
     assert record["container"]["removed"] is True
