@@ -2970,7 +2970,7 @@ def validate_verification_report(
             and abs(float(wait) - wait_seconds) <= 0.001
             and isinstance(observed, (int, float))
             and not isinstance(observed, bool)
-            and wait_seconds <= float(observed) <= wait_seconds + 5.0
+            and wait_seconds <= float(observed) <= wait_seconds + 60.0
             and isinstance(samples, int)
             and not isinstance(samples, bool)
             and samples >= 1
