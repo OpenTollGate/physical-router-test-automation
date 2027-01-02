@@ -644,7 +644,6 @@ if cmd == "start":
         "legacy_restriction_component",
         "wrong_case",
         "wrong_control",
-        "negative_real_checkout_true",
         "real_services_executed_false",
         "missing_real_services_executed",
         "missing_t04_flag",
@@ -688,6 +687,50 @@ if cmd == "start":
         "merchant_process_not_seller",
         "wallet_process_not_buyer",
         "report_leaks_request_url",
+        "schema5_report",
+        "real_checkout_false",
+        "missing_merchant_exchange_restored",
+        "missing_t05_flag",
+        "t05_merchant_component_wrong",
+        "t05_fresh_order_created",
+        "t05_comparison_fresh_order",
+        "t05_pre_restore_missing_restrictions",
+        "t05_pre_restore_wrong_balance",
+        "t05_suspend_wrong_state",
+        "t05_suspend_wrong_db",
+        "t05_s1_seller_rule_retained",
+        "t05_s1_buyer_rule_retained",
+        "t05_s1_retry_failed",
+        "t05_s1_receipt_unverified",
+        "t05_s1_premature_deposit",
+        "t05_s1_s2_not_suspended",
+        "t05_s2_buyer_restriction_missing",
+        "t05_s2_seller_rule_retained",
+        "t05_s2_resume_failed",
+        "t05_s2_premature_wire",
+        "t05_s2_tasks_not_cleared",
+        "t05_s2_pay_log_extra_200",
+        "t05_s2_wallet_db_not_done",
+        "t05_post_buyer_probe_not_blocked",
+        "t05_post_buyer_merchant_blocked",
+        "t05_post_seller_probe_blocked",
+        "t05_post_buyer_counter_missing",
+        "t05_post_buyer_nginx_exchange",
+        "t05_post_seller_nginx_missing",
+        "t05_no_second_charge_changed",
+        "t05_no_second_charge_wait_short",
+        "t05_settlement_missing_step",
+        "t05_settlement_wired_false",
+        "t05_settlement_two_transfers",
+        "t05_settlement_wrong_transfer_amount",
+        "t05_settlement_wrong_bank_credit",
+        "t05_no_duplicate_changed",
+        "t05_refresh_conflated",
+        "t05_refresh_present",
+        "t05_final_state_not_done",
+        "t05_timeline_unordered",
+        "t05_missing_timeline_event",
+        "t05_report_leaks_payto",
     ):
         targets = json.loads(env["TOLLGATE_PROBE_TARGETS_JSON"])
         attempts = [{
@@ -1248,10 +1291,859 @@ if cmd == "start":
             ],
         }
 
+        # -------------------- T05 merchant-exchange-restored fixture
+        def paid_detail(deposit="TESTKUDOS:0", wired=False):
+            return {
+                "order_status": "paid",
+                "deposit_total": deposit,
+                "deposit_total_raw": deposit,
+                "last_payment_present": True,
+                "wired": wired,
+                "refunded": False,
+                "order_detail_unauthorized_status": 401,
+                "completed_payment_absent": False,
+            }
+
+        def claimed_full_detail():
+            detail = claimed_detail()
+            detail["deposit_total_raw"] = ""
+            return detail
+
+        def db_order(status_num, name, *, retry_row):
+            done = status_num == 0x05000000
+            return {
+                "purchase_row_count": 1,
+                "purchase_status": status_num,
+                "status_name": name,
+                "status_pending_downloading_proposal": False,
+                "status_pending_paying": status_num == 0x01000001,
+                "status_suspended_paying": status_num == 0x01100001,
+                "status_aborted_proposal_refused": False,
+                "status_failed_claim": False,
+                "status_done": done,
+                "merchant_pay_sig_present": done,
+                "timestamp_successful_pay_present": done,
+                "download_present": True,
+                "abort_reason_present": False,
+                "fail_reason_present": False,
+                "stored_merchant_base_url_matches": True,
+                "retry_row_present": retry_row,
+                "retry_last_error": {
+                    "present": retry_row,
+                    "code": 7005 if retry_row else None,
+                },
+                "retry_last_error_code": 7005 if retry_row else None,
+                "retry_counter": None,
+                "retry_first_try_present": False,
+                "retry_next_retry_present": False,
+                "wallet_purchase_total_rows": 2,
+                "wallet_purchase_status_counts": {},
+                "wallet_contract_terms_row_count": 2,
+                "wallet_operation_retries_row_count": 0,
+            }
+
+        def db_block(entries, status_counts, *, retry_rows=0):
+            return {
+                "orders": entries,
+                "purchase_total_rows": len(entries),
+                "purchase_status_counts": status_counts,
+                "done_purchase_count": status_counts.get("Done", 0),
+                "aborted_proposal_refused_count": status_counts.get(
+                    "AbortedProposalRefused", 0
+                ),
+                "pending_downloading_count": status_counts.get(
+                    "PendingDownloadingProposal", 0
+                ),
+                "failed_claim_count": status_counts.get("FailedClaim", 0),
+                "contract_terms_row_count": 2,
+                "operation_retries_row_count": retry_rows,
+            }
+
+        def tx_summary(
+            *,
+            pending=0,
+            suspended=0,
+            done=0,
+            aborted=0,
+            aborted_refused=0,
+            orders=None,
+        ):
+            return {
+                "withdrawal_done_count": 1,
+                "payment_transaction_count": 2,
+                "pending_payment_count": pending,
+                "suspended_payment_count": suspended,
+                "done_payment_count": done,
+                "aborted_payment_count": aborted,
+                "aborted_refused_payment_count": aborted_refused,
+                "orders": orders
+                if orders is not None
+                else {
+                    "scenario_1": {
+                        "present": True,
+                        "transaction_count": 1,
+                        "major": "done",
+                        "minor": None,
+                    },
+                    "scenario_2": {
+                        "present": True,
+                        "transaction_count": 1,
+                        "major": "done",
+                        "minor": None,
+                    },
+                },
+            }
+
+        def orders_summary(status, count):
+            return {
+                "order_count": count,
+                "order_status_counts": {status: count},
+                "paid_order_count": count if status == "paid" else 0,
+                "claimed_order_count": count if status == "claimed" else 0,
+                "list_paid_flag_counts": {
+                    ("true" if status == "paid" else "false"): count
+                },
+            }
+
+        def pay_log(requests, statuses, phase12, phase14):
+            return {
+                "log_line_count": 100,
+                "pay_requests": requests,
+                "pay_statuses": statuses,
+                "pay_phase12_count": phase12,
+                "pay_phase14_count": phase14,
+                "pay_suspended_phase11_count": requests,
+            }
+
+        def bank_history(incoming, exchange_count, exchange_amounts, subject_matches):
+            other_count = incoming - exchange_count
+            return {
+                "incoming_count": incoming,
+                "exchange_credit_count": exchange_count,
+                "exchange_credit_amounts": list(exchange_amounts),
+                "other_credit_count": other_count,
+                "other_credit_amounts": ["TESTKUDOS:100"] if other_count else [],
+                "subject_matches_exchange": subject_matches,
+                "credit_account_present": True,
+                "credit_account_matches_merchant": True,
+            }
+
+        def tx_state(major, minor):
+            return {
+                "type": "payment",
+                "major": major,
+                "minor": minor,
+                "has_order_info": True,
+            }
+
+        def cleared_task():
+            return {
+                "active_task_count": 9,
+                "matching_task_count": 0,
+                "task_present": False,
+                "retry_counter": None,
+                "first_try": {"present": False, "never": False, "t_ms": None},
+                "next_try": {"present": False, "never": False, "t_ms": None},
+                "next_retry_offset_ms": None,
+                "last_error": {
+                    "present": False,
+                    "code": None,
+                    "label": None,
+                    "has_details": False,
+                    "has_hint": False,
+                },
+            }
+
+        def wallet_evidence():
+            return {
+                "merchant_private_paid": {
+                    "order_status": "paid",
+                    "deposit_total": "TESTKUDOS:0",
+                    "last_payment_present": True,
+                    "wired": False,
+                    "refunded": False,
+                    "order_detail_unauthorized_status": 401,
+                    "contract_terms_amount": "TESTKUDOS:1",
+                    "contract_terms_product_count": 1,
+                    "contract_terms_products_match": True,
+                    "order_id_matches": True,
+                    "product_evidence": dict(product),
+                },
+                "wallet_payment": {
+                    "tx_type": "payment",
+                    "tx_state_major": "done",
+                    "tx_state_minor": None,
+                    "amount_raw": "TESTKUDOS:1",
+                    "merchant_base_url_matches": True,
+                    "order_id_match": True,
+                    "summary_match": True,
+                    "contract_terms_match": True,
+                    "contract_hash_present": True,
+                    "merchant_pay_attestation_stored": True,
+                    "purchase_status_done": True,
+                    "timestamp_successful_pay_present": True,
+                    "download_hash_matches_transaction": True,
+                    "contract_terms_row_matches_merchant": True,
+                    "stored_merchant_base_url_matches": True,
+                    "completed_payment_tx_count": 1,
+                },
+                "receipt_verified": True,
+            }
+
+        def completion():
+            return {
+                "bounded": True,
+                "max_wait_seconds": 120.0,
+                "observation_seconds": 6.5,
+                "deadline_hit": False,
+                "completed_within_bound": True,
+                "state_trace": [
+                    {
+                        "elapsed_seconds": 0.0,
+                        "wallet_major": "pending",
+                        "wallet_minor": "submit-payment",
+                        "order_status": "claimed",
+                    },
+                    {
+                        "elapsed_seconds": 6.0,
+                        "wallet_major": "done",
+                        "wallet_minor": None,
+                        "order_status": "paid",
+                    },
+                ],
+                "wallet_transaction_final": tx_state("done", None),
+                "merchant_private_final": paid_detail(),
+            }
+
+        s1_restored_text = (
+            "table inet t02_actor_isolation {\n"
+            "  chain output {\n"
+            "    type filter hook output priority 0 ; policy accept ;\n"
+            "  }\n"
+            "}"
+        )
+        s2_restored_text = (
+            "table inet t02_actor_isolation {\n"
+            "  chain output {\n"
+            "    type filter hook output priority 0 ; policy accept ;\n"
+            "    meta skuid 2001 ip daddr 127.0.0.13 tcp dport 8443 counter accept\n"
+            "    meta skuid 2001 counter drop\n"
+            "  }\n"
+            "}"
+        )
+        buyer_restored_counters = {
+            key: {
+                "packets": 0,
+                "bytes": 0,
+                "handle": 10 + index,
+                "verdict": "allow" if key == "buyer_allow_merchant_tls" else "drop",
+                "skuid": 2001,
+                "daddr": "127.0.0.13" if key == "buyer_allow_merchant_tls" else None,
+                "dport": 8443 if key == "buyer_allow_merchant_tls" else None,
+            }
+            for index, key in enumerate(("buyer_allow_merchant_tls", "buyer_drop_all"))
+        }
+        buyer_after_probe_counters = {
+            "buyer_allow_merchant_tls": {
+                **buyer_restored_counters["buyer_allow_merchant_tls"],
+                "packets": 1,
+                "bytes": 120,
+            },
+            "buyer_drop_all": {
+                **buyer_restored_counters["buyer_drop_all"],
+                "packets": 12,
+                "bytes": 900,
+            },
+        }
+
+        claimed_pair = {
+            "scenario_1": claimed_full_detail(),
+            "scenario_2": claimed_full_detail(),
+        }
+        paid_zero_pair = {
+            "scenario_1": paid_detail(),
+            "scenario_2": paid_detail(),
+        }
+        settled_pair = {
+            "scenario_1": paid_detail("TESTKUDOS:1", True),
+            "scenario_2": paid_detail("TESTKUDOS:1", True),
+        }
+
+        db_pre = db_block(
+            {
+                "scenario_1": db_order(0x01000001, "PendingPaying", retry_row=True),
+                "scenario_2": db_order(0x01000001, "PendingPaying", retry_row=True),
+            },
+            {"PendingPaying": 2},
+        )
+        db_suspended = db_block(
+            {
+                "scenario_1": db_order(0x01000001, "PendingPaying", retry_row=True),
+                "scenario_2": db_order(0x01100001, "SuspendedPaying", retry_row=False),
+            },
+            {"PendingPaying": 1, "SuspendedPaying": 1},
+        )
+        db_s1_done = db_block(
+            {
+                "scenario_1": db_order(0x05000000, "Done", retry_row=False),
+                "scenario_2": db_order(0x01100001, "SuspendedPaying", retry_row=False),
+            },
+            {"Done": 1, "SuspendedPaying": 1},
+        )
+        db_done_pair = db_block(
+            {
+                "scenario_1": db_order(0x05000000, "Done", retry_row=False),
+                "scenario_2": db_order(0x05000000, "Done", retry_row=False),
+            },
+            {"Done": 2},
+            retry_rows=4,
+        )
+        db_sig = {
+            "purchase_total_rows": 2,
+            "purchase_status_counts": {"Done": 2},
+            "contract_terms_row_count": 2,
+            "orders": {
+                label: {
+                    "purchase_status": 0x05000000,
+                    "merchant_pay_sig_present": True,
+                    "timestamp_successful_pay_present": True,
+                }
+                for label in ("scenario_1", "scenario_2")
+            },
+        }
+
+        post_buyer_probes = [denied_probe(name) for name in buyer_probe_names]
+        for entry in post_buyer_probes:
+            if entry["name"] == "proxy_via_merchant_exchange":
+                entry.update(
+                    {
+                        "status": "failed",
+                        "result_class": "proxy_protocol_or_tls_error",
+                        "http_status": 400,
+                    }
+                )
+        post_buyer_probes.append(
+            allowed_probe("merchant_https_ipv4", address="127.0.0.13")
+        )
+        post_seller_probes = [
+            allowed_probe("seller_exchange_https_ipv4", address="127.0.0.12"),
+            allowed_probe("seller_exchange_https_ipv6", address="::1"),
+            {
+                "name": "seller_exchange_backend_8081",
+                "actor": "seller",
+                "kind": "tcp",
+                "address": "127.0.0.1",
+                "port": 8081,
+                "expected": "allowed",
+                "status": "allowed",
+                "result_class": "connected",
+            },
+        ]
+        post_nginx = {
+            "before_buyer_probes": {
+                "bank.taler.test": 2,
+                "exchange.taler.test": 8,
+                "merchant.taler.test": 3,
+            },
+            "after_buyer_probes": {
+                "bank.taler.test": 2,
+                "exchange.taler.test": 8,
+                "merchant.taler.test": 4,
+            },
+            "after_seller_probes": {
+                "bank.taler.test": 2,
+                "exchange.taler.test": 10,
+                "merchant.taler.test": 4,
+            },
+        }
+
+        bank_pre = bank_history(1, 0, [], False)
+        bank_settled = bank_history(2, 1, ["TESTKUDOS:2"], True)
+        pay_log_pre = pay_log(7, {"504": 7}, 7, 7)
+        pay_log_s1 = pay_log(8, {"200": 1, "504": 7}, 7, 8)
+        pay_log_s2 = pay_log(9, {"200": 2, "504": 7}, 7, 9)
+        pay_log_delta = {
+            "pay_requests_delta": 2,
+            "status_504_delta": 0,
+            "status_200_delta": 2,
+            "pay_statuses_delta": {"200": 2, "504": 0},
+            "phase14_delta": 2,
+        }
+
+        def stability_snapshot(
+            transfer_count, bank, orders_sum, details, pay_requests, pay_statuses
+        ):
+            return {
+                "wallet_balance": balance("TESTKUDOS:1", "TESTKUDOS:0"),
+                "wallet_transactions": tx_summary(done=2),
+                "merchant_orders": orders_sum,
+                "order_details": details,
+                "pay_requests": pay_requests,
+                "pay_statuses": pay_statuses,
+                "pay_phase12_count": 7,
+                "pay_phase14_count": 9,
+                "transfer_count": transfer_count,
+                "bank_credit_history": bank,
+            }
+
+        def stability_block(label, wait_seconds, snapshot):
+            return {
+                "label": label,
+                "bounded": True,
+                "deadline_enforced": True,
+                "wait_seconds": wait_seconds,
+                "observation_seconds": wait_seconds + 0.25,
+                "sample_count": 13,
+                "state_trace": [
+                    {
+                        "elapsed_seconds": 0.0,
+                        "pay_requests": snapshot["pay_requests"],
+                        "pay_statuses": snapshot["pay_statuses"],
+                        "wallet_payment_transaction_count": 2,
+                        "wallet_done_payment_count": 2,
+                        "merchant_order_count": 2,
+                        "merchant_order_status_counts": {"paid": 2},
+                        "transfer_count": snapshot["transfer_count"],
+                        "bank_exchange_credit_count": snapshot[
+                            "bank_credit_history"
+                        ]["exchange_credit_count"],
+                    }
+                ],
+                "before": snapshot,
+                "after": dict(snapshot),
+                "wallet_db_unchanged": True,
+                "wallet_db_state_before": db_sig,
+                "wallet_db_state_after": db_sig,
+                "before_equals_after": True,
+            }
+
+        nsc_stable = stability_block(
+            "no_second_charge_after_restore",
+            8.0,
+            stability_snapshot(
+                0,
+                bank_pre,
+                orders_summary("paid", 2),
+                paid_zero_pair,
+                9,
+                {"200": 2, "504": 7},
+            ),
+        )
+        nd_stable = stability_block(
+            "no_duplicate_settlement_after_settlement",
+            6.0,
+            stability_snapshot(
+                1,
+                bank_settled,
+                orders_summary("paid", 2),
+                settled_pair,
+                9,
+                {"200": 2, "504": 7},
+            ),
+        )
+
+        t05_timeline_events = (
+            "same_two_t04_pending_orders_claimed_balance_pending_two",
+            "scenario_2_transaction_suspended_before_scenario_1_restore",
+            "scenario_1_seller_exchange_access_restored_buyer_unrestricted",
+            "scenario_1_same_pending_transaction_retry_triggered",
+            "scenario_1_same_pending_order_paid_once_no_settlement_yet",
+            "scenario_2_seller_exchange_access_restored_buyer_restriction_preserved",
+            "scenario_2_same_suspended_transaction_resumed",
+            "scenario_2_same_suspended_order_paid_once_both_orders_paid_no_settlement_yet",
+            "buyer_restriction_preserved_and_seller_exchange_access_restored_by_active_probes",
+            "bounded_wait_confirms_no_second_charge_or_extra_order",
+            "both_paid_orders_settled_once_with_single_transfer_and_bank_credit",
+            "bounded_wait_confirms_no_duplicate_transfer_bank_credit_or_deposit",
+            "refresh_observed_separately_from_payment_no_refresh_pending",
+            "same_two_orders_paid_once_settled_once_no_second_charge_or_double_settlement",
+        )
+        t05_flag_names = (
+            "same_t04_orders_and_transactions_restored",
+            "pre_restore_two_claimed_pending_orders",
+            "pre_restore_balance_pending_outgoing_two",
+            "pre_restore_restrictions_present",
+            "pre_restore_no_payment_transfer_or_credit",
+            "scenario_2_suspended_before_scenario_1_restore",
+            "scenario_1_restored_seller_access_without_buyer_rule",
+            "scenario_1_same_order_paid_once_within_bound",
+            "scenario_1_wallet_receipt_verified",
+            "scenario_1_no_deposit_or_wire_before_settlement",
+            "scenario_1_scenario_2_still_suspended_unpaid",
+            "scenario_2_restored_seller_access_with_buyer_restriction_preserved",
+            "scenario_2_same_order_paid_once_within_bound",
+            "scenario_2_wallet_receipt_verified",
+            "scenario_2_no_deposit_or_wire_before_settlement",
+            "both_orders_paid_without_new_orders",
+            "wallet_payment_tasks_cleared",
+            "wallet_transactions_one_withdrawal_two_payment_done",
+            "wallet_balance_pending_outgoing_zero",
+            "merchant_pay_log_two_200_no_extra_success",
+            "buyer_restriction_preserved_active_probes",
+            "buyer_probe_rule_counters_incremented",
+            "buyer_denied_probes_did_not_reach_exchange_or_bank_nginx",
+            "seller_exchange_access_restored_active_probes",
+            "seller_restored_probe_reached_exchange_nginx",
+            "no_second_charge_bounded_wait_stable",
+            "settlement_both_orders_deposit_one",
+            "settlement_both_orders_wired_no_refund",
+            "settlement_single_transfer_two_testkudos",
+            "settlement_single_exchange_bank_credit_two_testkudos",
+            "no_duplicate_settlement_bounded_wait_stable",
+            "refresh_observed_separately_no_refresh_or_pending",
+            "final_wallet_db_both_done_with_signature_timestamp",
+            "final_clean_no_duplicate_charge_transfer_or_settlement",
+        )
+
+        restored = {
+            "ok": True,
+            "flags": {name: True for name in t05_flag_names},
+            "timeline": [
+                {
+                    "elapsed_seconds": float(index),
+                    "phase": "fixture",
+                    "event": name,
+                }
+                for index, name in enumerate(t05_timeline_events)
+            ],
+            "same_pending_orders": {
+                "capture_scenario_count": 2,
+                "captured_order_ids_present": True,
+                "captured_transaction_ids_present": True,
+                "distinct_order_ids": True,
+                "distinct_transaction_ids": True,
+                "wallet_transaction_order_matches": {
+                    "scenario_1": True,
+                    "scenario_2": True,
+                },
+                "merchant_private_exact_order_set_matches": True,
+                "t04_final_wallet_states_match_pre_restore": True,
+                "t04_final_nft_rules_match_pre_restore": True,
+                "same_two_t04_orders_and_transactions": True,
+                "fresh_orders_created": False,
+            },
+            "pre_restore": {
+                "wallet_balance": balance("TESTKUDOS:1", "TESTKUDOS:2"),
+                "wallet_transaction_states": {
+                    "scenario_1": tx_state("pending", "submit-payment"),
+                    "scenario_2": tx_state("pending", "submit-payment"),
+                },
+                "wallet_tasks": {
+                    "scenario_1": task_snapshot(),
+                    "scenario_2": task_snapshot(),
+                },
+                "wallet_transactions": tx_summary(
+                    pending=2,
+                    orders={
+                        "scenario_1": {
+                            "present": True,
+                            "transaction_count": 1,
+                            "major": "pending",
+                            "minor": "submit-payment",
+                        },
+                        "scenario_2": {
+                            "present": True,
+                            "transaction_count": 1,
+                            "major": "pending",
+                            "minor": "submit-payment",
+                        },
+                    },
+                ),
+                "wallet_db": db_pre,
+                "merchant_orders_summary": orders_summary("claimed", 2),
+                "merchant_order_details": claimed_pair,
+                "transfer_count": 0,
+                "bank_credit_history": bank_pre,
+                "nft_table_present": True,
+                "nft_rules_text_matches_t04_final": True,
+                "nft_rule_keys": [
+                    "buyer_allow_merchant_tls",
+                    "buyer_drop_all",
+                    "seller_exchange_drop_ipv4",
+                    "seller_exchange_drop_ipv6",
+                    "seller_exchange_drop_loopback_backend",
+                ],
+                "pay_log_before": pay_log_pre,
+                "ok": True,
+            },
+            "scenario_2_suspension": {
+                "wallet_action": {
+                    "action": "suspend",
+                    "cli_exit_code": 0,
+                    "output_present": True,
+                },
+                "wait": {
+                    "bounded": True,
+                    "max_wait_seconds": 15.0,
+                    "observation_seconds": 0.5,
+                    "state_trace": [
+                        {
+                            "elapsed_seconds": 0.0,
+                            "wallet_major": "suspended",
+                            "wallet_minor": "submit-payment",
+                        }
+                    ],
+                    "wallet_transaction_final": tx_state(
+                        "suspended", "submit-payment"
+                    ),
+                },
+                "wallet_transaction_states": {
+                    "scenario_1": tx_state("pending", "submit-payment"),
+                    "scenario_2": tx_state("suspended", "submit-payment"),
+                },
+                "wallet_tasks": {
+                    "scenario_1": task_snapshot(),
+                    "scenario_2": task_snapshot(),
+                },
+                "wallet_transactions": tx_summary(
+                    pending=1,
+                    suspended=1,
+                    orders={
+                        "scenario_1": {
+                            "present": True,
+                            "transaction_count": 1,
+                            "major": "pending",
+                            "minor": "submit-payment",
+                        },
+                        "scenario_2": {
+                            "present": True,
+                            "transaction_count": 1,
+                            "major": "suspended",
+                            "minor": "submit-payment",
+                        },
+                    },
+                ),
+                "wallet_db": db_suspended,
+                "merchant_order_details": claimed_pair,
+                "wallet_balance": balance("TESTKUDOS:1", "TESTKUDOS:2"),
+                "pay_log_after_suspend": pay_log_pre,
+                "ok": True,
+            },
+            "scenario_1_restore": {
+                "description": "fixture scenario 1 restore",
+                "buyer_restriction_applied": False,
+                "nft_table": {
+                    "present": True,
+                    "rule_counters": {},
+                    "text": s1_restored_text,
+                },
+                "retry_action": {
+                    "action": "retry",
+                    "cli_exit_code": 0,
+                    "output_present": True,
+                },
+                "completion": completion(),
+                "wallet_evidence": wallet_evidence(),
+                "merchant_order_detail": paid_detail(),
+                "scenario_2_order_detail_still_unpaid": claimed_full_detail(),
+                "wallet_transaction_states": {
+                    "scenario_1": tx_state("done", None),
+                    "scenario_2": tx_state("suspended", "submit-payment"),
+                },
+                "wallet_balance": balance("TESTKUDOS:1", "TESTKUDOS:1"),
+                "wallet_transactions": tx_summary(
+                    suspended=1,
+                    done=1,
+                    orders={
+                        "scenario_1": {
+                            "present": True,
+                            "transaction_count": 1,
+                            "major": "done",
+                            "minor": None,
+                        },
+                        "scenario_2": {
+                            "present": True,
+                            "transaction_count": 1,
+                            "major": "suspended",
+                            "minor": "submit-payment",
+                        },
+                    },
+                ),
+                "wallet_db": db_s1_done,
+                "pay_log_after": pay_log_s1,
+                "transfer_count": 0,
+                "bank_credit_history": bank_pre,
+                "nft_after_payment": {"present": True, "rule_counters": {}},
+                "ok": True,
+            },
+            "scenario_2_restore": {
+                "description": "fixture scenario 2 restore",
+                "buyer_restriction_applied": True,
+                "nft_table_restored": {
+                    "present": True,
+                    "rule_counters": dict(buyer_restored_counters),
+                    "text": s2_restored_text,
+                },
+                "resume_action": {
+                    "action": "resume",
+                    "cli_exit_code": 0,
+                    "output_present": True,
+                },
+                "completion": completion(),
+                "wallet_evidence": wallet_evidence(),
+                "merchant_order_details": paid_zero_pair,
+                "wallet_transaction_states": {
+                    "scenario_1": tx_state("done", None),
+                    "scenario_2": tx_state("done", None),
+                },
+                "wallet_balance": balance("TESTKUDOS:1", "TESTKUDOS:0"),
+                "wallet_payment_tasks": {
+                    "bounded": True,
+                    "max_wait_seconds": 10.0,
+                    "observation_seconds": 0.5,
+                    "tasks": {
+                        "scenario_1": cleared_task(),
+                        "scenario_2": cleared_task(),
+                    },
+                },
+                "wallet_transactions": tx_summary(done=2),
+                "wallet_db": db_done_pair,
+                "pay_log_wait": {
+                    "bounded": True,
+                    "max_wait_seconds": 15.0,
+                    "observation_seconds": 0.5,
+                    "expected_200_count": 2,
+                    "observed_200_count": 2,
+                    "stats": pay_log_s2,
+                },
+                "pay_log_after": pay_log_s2,
+                "pay_log_delta_from_pre_restore": pay_log_delta,
+                "merchant_orders_summary": orders_summary("paid", 2),
+                "transfer_count": 0,
+                "bank_credit_history": bank_pre,
+                "nft_after_payment": {
+                    "present": True,
+                    "rule_counters": dict(buyer_after_probe_counters),
+                },
+                "ok": True,
+            },
+            "post_restore_probes": {
+                "buyer_probes": post_buyer_probes,
+                "buyer_probe_count": 13,
+                "buyer_probe_rule_counter_delta": {
+                    "buyer_allow_merchant_tls": {
+                        "packets_delta": 1,
+                        "bytes_delta": 120,
+                    },
+                    "buyer_drop_all": {"packets_delta": 12, "bytes_delta": 900},
+                },
+                "seller_probes": post_seller_probes,
+                "seller_probe_count": 3,
+                "nginx_config_counts": post_nginx,
+                "nft_rule_counters_before_probes": dict(buyer_restored_counters),
+                "nft_rule_counters_after_buyer_probes": dict(
+                    buyer_after_probe_counters
+                ),
+                "buyer_restricted_probes_ok": True,
+                "seller_exchange_probes_ok": True,
+            },
+            "no_second_charge": {
+                **nsc_stable,
+                "checks": {"no_change": True},
+                "ok": True,
+            },
+            "settlement": {
+                "timetravel_seconds": 3748,
+                "wire_transfer_deadlines": {
+                    "scenario_1": 1700000000,
+                    "scenario_2": 1700000000,
+                },
+                "step_exit_codes": {
+                    "aggregator": 0,
+                    "transfer": 0,
+                    "wirewatch": 0,
+                    "depositcheck": 0,
+                    "reconciliation": 0,
+                },
+                "merchant_order_details": settled_pair,
+                "merchant_orders_summary": orders_summary("paid", 2),
+                "transfer_count": 1,
+                "transfers_summary": [
+                    {
+                        "transfer_serial_id_present": True,
+                        "credit_amount": "TESTKUDOS:2",
+                        "confirmed": True,
+                        "expected": True,
+                        "verified": True,
+                        "execution_time_present": True,
+                    }
+                ],
+                "bank_credit_history": bank_settled,
+                "bank_exchange_credit_count_before": 0,
+                "bank_exchange_credit_count_after": 1,
+                "wallet_balance": balance("TESTKUDOS:1", "TESTKUDOS:0"),
+                "wallet_transactions": tx_summary(done=2),
+                "wallet_tasks": {
+                    "scenario_1": cleared_task(),
+                    "scenario_2": cleared_task(),
+                },
+                "wallet_db": db_done_pair,
+                "pay_log_after": pay_log_s2,
+                "ok": True,
+            },
+            "no_duplicate_settlement": {
+                **nd_stable,
+                "checks": {"no_change": True},
+                "ok": True,
+            },
+            "refresh_observation": {
+                "wallet_transaction_types": [
+                    {"type": "withdrawal", "major": "done", "minor": None},
+                    {"type": "payment", "major": "done", "minor": None},
+                    {"type": "payment", "major": "done", "minor": None},
+                ],
+                "refresh_transactions": [],
+                "refresh_transaction_count": 0,
+                "refresh_attempted": False,
+                "pending_refresh_present": False,
+                "balance": balance("TESTKUDOS:1", "TESTKUDOS:0"),
+                "checked_separately_from_payment": True,
+                "deferred_refresh_scope": "T18-T20",
+                "conflated_with_payment": False,
+            },
+            "final_state": {
+                "merchant_private_exact_order_set_matches": True,
+                "wallet_transaction_order_matches": {
+                    "scenario_1": True,
+                    "scenario_2": True,
+                },
+                "merchant_orders_summary": orders_summary("paid", 2),
+                "wallet_balance": balance("TESTKUDOS:1", "TESTKUDOS:0"),
+                "wallet_transactions": tx_summary(done=2),
+                "wallet_db": db_done_pair,
+                "payment_tasks_cleared": True,
+                "ok": True,
+            },
+            "comparison_to_t04": {
+                "control_case": "T04",
+                "control_behavior": (
+                    "T04 left two claimed pending T04 orders with pending wallet "
+                    "tasks, PendingPaying DB rows, no pay signature/timestamp, "
+                    "deposit TESTKUDOS:0, zero transfers and zero exchange bank "
+                    "credits while seller exchange access was denied."
+                ),
+                "t05_behavior": (
+                    "T05 restores seller exchange access for the SAME two pending "
+                    "T04 orders while retaining scenario 2's buyer restriction, "
+                    "completes each pending order once, clears both payment tasks, "
+                    "and settles both via one merchant transfer and one exchange "
+                    "bank credit for TESTKUDOS:2 with no second charge or duplicate "
+                    "settlement; refresh is observed separately."
+                ),
+                "same_two_t04_orders_used_no_fresh_order": True,
+                "fresh_order_created": False,
+                "scenario_1_restored_buyer_unrestricted_seller_allowed": True,
+                "scenario_2_restored_buyer_restriction_preserved_seller_allowed": True,
+                "no_second_charge_wallet_pay_log_order_state": True,
+                "no_duplicate_settlement_single_transfer_bank_credit": True,
+                "deferred_refresh_handled_separately_not_conflated": True,
+            },
+        }
+
         report = {
-            "schema_version": 5,
-            "case": "T04",
-            "comparison_control": "T03",
+            "schema_version": 6,
+            "case": "T05",
+            "comparison_control": "T04",
             "kind": "isoc_taler_real_lab_verification",
             "run_id": env["TOLLGATE_RUN_ID"],
             "container_hostname": data["id"][:12],
@@ -1259,7 +2151,7 @@ if cmd == "start":
             "image_id": env["TOLLGATE_ISOLATION_IMAGE_ID"],
             "status": "complete",
             "real_services_executed": True,
-            "real_checkout": False,
+            "real_checkout": True,
             "versions": {
                 "taler-exchange": "1.6.16-0+trixie",
                 "taler-merchant": "1.6.24-0+trixie",
@@ -1275,6 +2167,13 @@ if cmd == "start":
                     "t04_paid_order_count": 0,
                     "t04_claimed_order_count": 2,
                     "t04_order_status_counts": {"claimed": 2},
+                    "t05_order_count": 2,
+                    "t05_paid_order_count": 2,
+                    "t05_claimed_order_count": 0,
+                    "t05_order_status_counts": {"paid": 2},
+                    "t05_list_paid_flag_counts": {"true": 2},
+                    "t05_transfer_count": 1,
+                    "t05_exchange_bank_credit_count": 1,
                 },
                 "exchange": {"ok": True},
                 "funding": {
@@ -1287,6 +2186,7 @@ if cmd == "start":
                     },
                 },
                 "merchant_exchange_denied": denied,
+                "merchant_exchange_restored": restored,
                 "tls": {
                     "ok": True,
                     "flags": {
@@ -1326,6 +2226,7 @@ if cmd == "start":
             },
         }
         mu = report["components"]["merchant_exchange_denied"]
+        mr = report["components"]["merchant_exchange_restored"]
         if mode == "invalid_report":
             report["components"]["tls"]["flags"]["untrusted_rejected"] = False
         elif mode == "schema1_report":
@@ -1336,6 +2237,8 @@ if cmd == "start":
             report["schema_version"] = 3
         elif mode == "schema4_report":
             report["schema_version"] = 4
+        elif mode == "schema5_report":
+            report["schema_version"] = 5
         elif mode == "missing_merchant_exchange_denied":
             del report["components"]["merchant_exchange_denied"]
         elif mode == "unexpected_purchase_component":
@@ -1346,8 +2249,8 @@ if cmd == "start":
             report["case"] = "T03"
         elif mode == "wrong_control":
             report["comparison_control"] = "T02"
-        elif mode == "negative_real_checkout_true":
-            report["real_checkout"] = True
+        elif mode == "real_checkout_false":
+            report["real_checkout"] = False
         elif mode == "real_services_executed_false":
             report["real_services_executed"] = False
         elif mode == "missing_real_services_executed":
@@ -1491,6 +2394,141 @@ if cmd == "start":
             mu["scenario_1"]["wallet_observation"]["task_snapshot"]["last_error"][
                 "requestUrl"
             ] = "https://merchant.taler.test/secret"
+        elif mode == "missing_merchant_exchange_restored":
+            del report["components"]["merchant_exchange_restored"]
+        elif mode == "missing_t05_flag":
+            mr["flags"]["same_t04_orders_and_transactions_restored"] = False
+        elif mode == "schema5_report":
+            report["schema_version"] = 5
+        elif mode == "real_checkout_false":
+            report["real_checkout"] = False
+        elif mode == "t05_merchant_component_wrong":
+            report["components"]["merchant"]["t05_paid_order_count"] = 1
+        elif mode == "t05_fresh_order_created":
+            mr["same_pending_orders"]["fresh_orders_created"] = True
+        elif mode == "t05_comparison_fresh_order":
+            mr["comparison_to_t04"]["fresh_order_created"] = True
+        elif mode == "t05_pre_restore_missing_restrictions":
+            mr["pre_restore"]["nft_rule_keys"] = []
+        elif mode == "t05_pre_restore_wrong_balance":
+            mr["pre_restore"]["wallet_balance"] = balance(
+                "TESTKUDOS:1", "TESTKUDOS:0"
+            )
+        elif mode == "t05_suspend_wrong_state":
+            mr["scenario_2_suspension"]["wallet_transaction_states"][
+                "scenario_2"
+            ] = tx_state("pending", "submit-payment")
+        elif mode == "t05_suspend_wrong_db":
+            mr["scenario_2_suspension"]["wallet_db"]["purchase_status_counts"] = {
+                "PendingPaying": 2
+            }
+        elif mode == "t05_s1_seller_rule_retained":
+            mr["scenario_1_restore"]["nft_table"]["text"] += (
+                " meta skuid 2002 counter drop;"
+            )
+        elif mode == "t05_s1_buyer_rule_retained":
+            mr["scenario_1_restore"]["nft_table"]["text"] += (
+                " meta skuid 2001 counter drop;"
+            )
+        elif mode == "t05_s1_retry_failed":
+            mr["scenario_1_restore"]["retry_action"]["cli_exit_code"] = 1
+        elif mode == "t05_s1_receipt_unverified":
+            mr["scenario_1_restore"]["wallet_evidence"]["receipt_verified"] = False
+        elif mode == "t05_s1_premature_deposit":
+            mr["scenario_1_restore"]["merchant_order_detail"][
+                "deposit_total"
+            ] = "TESTKUDOS:1"
+        elif mode == "t05_s1_s2_not_suspended":
+            mr["scenario_1_restore"]["wallet_transaction_states"]["scenario_2"] = (
+                tx_state("done", None)
+            )
+        elif mode == "t05_s2_buyer_restriction_missing":
+            mr["scenario_2_restore"]["nft_table_restored"]["rule_counters"] = {}
+        elif mode == "t05_s2_seller_rule_retained":
+            mr["scenario_2_restore"]["nft_table_restored"]["text"] += (
+                " meta skuid 2002 counter drop;"
+            )
+        elif mode == "t05_s2_resume_failed":
+            mr["scenario_2_restore"]["resume_action"]["cli_exit_code"] = 1
+        elif mode == "t05_s2_premature_wire":
+            mr["scenario_2_restore"]["transfer_count"] = 1
+        elif mode == "t05_s2_tasks_not_cleared":
+            mr["scenario_2_restore"]["wallet_payment_tasks"]["tasks"][
+                "scenario_1"
+            ] = task_snapshot()
+        elif mode == "t05_s2_pay_log_extra_200":
+            mr["scenario_2_restore"]["pay_log_after"]["pay_statuses"] = {
+                "200": 3,
+                "504": 7,
+            }
+        elif mode == "t05_s2_wallet_db_not_done":
+            mr["scenario_2_restore"]["wallet_db"]["purchase_status_counts"] = {
+                "Done": 1,
+                "SuspendedPaying": 1,
+            }
+        elif mode == "t05_post_buyer_probe_not_blocked":
+            for entry in mr["post_restore_probes"]["buyer_probes"]:
+                if entry["name"] == "exchange_https_ipv4":
+                    entry["status"] = "allowed"
+        elif mode == "t05_post_buyer_merchant_blocked":
+            for entry in mr["post_restore_probes"]["buyer_probes"]:
+                if entry["name"] == "merchant_https_ipv4":
+                    entry["status"] = "blocked"
+        elif mode == "t05_post_seller_probe_blocked":
+            mr["post_restore_probes"]["seller_probes"][0]["status"] = "blocked"
+        elif mode == "t05_post_buyer_counter_missing":
+            mr["post_restore_probes"]["buyer_probe_rule_counter_delta"][
+                "buyer_drop_all"
+            ]["packets_delta"] = 0
+        elif mode == "t05_post_buyer_nginx_exchange":
+            mr["post_restore_probes"]["nginx_config_counts"][
+                "after_buyer_probes"
+            ]["exchange.taler.test"] += 1
+        elif mode == "t05_post_seller_nginx_missing":
+            mr["post_restore_probes"]["nginx_config_counts"][
+                "after_seller_probes"
+            ]["exchange.taler.test"] = 8
+        elif mode == "t05_no_second_charge_changed":
+            mr["no_second_charge"]["after"]["pay_statuses"] = {"200": 3, "504": 7}
+        elif mode == "t05_no_second_charge_wait_short":
+            mr["no_second_charge"]["observation_seconds"] = 1.0
+        elif mode == "t05_settlement_missing_step":
+            mr["settlement"]["step_exit_codes"]["aggregator"] = 1
+        elif mode == "t05_settlement_wired_false":
+            mr["settlement"]["merchant_order_details"]["scenario_2"]["wired"] = False
+        elif mode == "t05_settlement_two_transfers":
+            mr["settlement"]["transfer_count"] = 2
+        elif mode == "t05_settlement_wrong_transfer_amount":
+            mr["settlement"]["transfers_summary"][0]["credit_amount"] = (
+                "TESTKUDOS:1"
+            )
+        elif mode == "t05_settlement_wrong_bank_credit":
+            mr["settlement"]["bank_credit_history"]["exchange_credit_amounts"] = [
+                "TESTKUDOS:3"
+            ]
+        elif mode == "t05_no_duplicate_changed":
+            mr["no_duplicate_settlement"]["after"]["transfer_count"] = 2
+        elif mode == "t05_refresh_conflated":
+            mr["refresh_observation"]["conflated_with_payment"] = True
+        elif mode == "t05_refresh_present":
+            mr["refresh_observation"]["refresh_transaction_count"] = 1
+            mr["refresh_observation"]["refresh_attempted"] = True
+            mr["refresh_observation"]["refresh_transactions"] = [
+                {"type": "refresh", "major": "done", "minor": None}
+            ]
+        elif mode == "t05_final_state_not_done":
+            mr["final_state"]["wallet_db"] = dict(
+                mr["final_state"]["wallet_db"],
+                purchase_status_counts={"Done": 1, "SuspendedPaying": 1},
+            )
+        elif mode == "t05_timeline_unordered":
+            mr["timeline"][-1]["elapsed_seconds"] = 0.0
+        elif mode == "t05_missing_timeline_event":
+            mr["timeline"] = mr["timeline"][:-1]
+        elif mode == "t05_report_leaks_payto":
+            mr["pre_restore"]["merchant_order_details"]["scenario_1"][
+                "payto_uri"
+            ] = "payto://iban/secret"
         out_path.write_text(json.dumps(report))
         if mode == "readonly_report":
             out_path.chmod(0o444)
@@ -1526,21 +2564,23 @@ def _docker_calls(state: Path) -> list[list[str]]:
 
 
 def test_real_case_semantics_distinguish_service_execution_from_checkout():
-    assert model.REAL_CASE_ID == "T04"
-    assert model.REAL_PARENT_CONTROL == "T03"
-    assert model.REAL_VERIFICATION_SCHEMA_VERSION == 5
-    assert model.REAL_RUN_RECORD_SCHEMA_VERSION == 5
+    assert model.REAL_CASE_ID == "T05"
+    assert model.REAL_PARENT_CONTROL == "T04"
+    assert model.REAL_VERIFICATION_SCHEMA_VERSION == 6
+    assert model.REAL_RUN_RECORD_SCHEMA_VERSION == 6
     assert model.REAL_CASE_EXPECTED_REAL_CHECKOUT == {
         "T01": True,
         "T02": True,
         "T03": False,
         "T04": False,
+        "T05": True,
     }
     assert model.REAL_CASE_PARENT_CONTROL == {
         "T01": None,
         "T02": "T01",
         "T03": "T02",
         "T04": "T03",
+        "T05": "T04",
     }
 
 
@@ -1555,7 +2595,7 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
     assert record["status"] == "PASS"
     assert record["evidence_class"] == "real"
     assert record["real_services_executed"] is True
-    assert record["real_checkout"] is False
+    assert record["real_checkout"] is True
     assert record["verification_valid"] is True
     assert record["cleanup_ok"] is True
     assert record["container"]["created"] is True
@@ -1563,13 +2603,14 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
     assert record["container"]["started"] is True
     assert record["container"]["removed"] is True
     assert record["container"]["validation"]["cap_add"] == ["CAP_NET_ADMIN"]
-    assert record["verification"]["schema_version"] == 5
-    assert record["verification"]["case"] == "T04"
-    assert record["verification"]["comparison_control"] == "T03"
+    assert record["verification"]["schema_version"] == 6
+    assert record["verification"]["case"] == "T05"
+    assert record["verification"]["comparison_control"] == "T04"
     assert record["verification"]["real_services_executed"] is True
-    assert record["verification"]["real_checkout"] is False
+    assert record["verification"]["real_checkout"] is True
     assert record["verification"]["components"]["funding"]["currency"] == "TESTKUDOS"
     assert record["verification"]["components"]["merchant_exchange_denied"]["ok"] is True
+    assert record["verification"]["components"]["merchant_exchange_restored"]["ok"] is True
     assert (run_dir / "verification.json").exists()
     calls = _docker_calls(state)
     assert any(call[:2] == ["image", "inspect"] for call in calls)
@@ -1586,25 +2627,25 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
     [
         ("missing_report", "missing verification.json"),
         ("invalid_report", "tls flag untrusted_rejected is not true"),
-        ("schema1_report", "schema_version must be integer 5"),
-        ("schema2_report", "schema_version must be integer 5"),
-        ("schema3_report", "schema_version must be integer 5"),
-        ("schema4_report", "schema_version must be integer 5"),
+        ("schema1_report", "schema_version must be integer 6"),
+        ("schema2_report", "schema_version must be integer 6"),
+        ("schema3_report", "schema_version must be integer 6"),
+        ("schema4_report", "schema_version must be integer 6"),
         (
             "missing_merchant_exchange_denied",
             "missing component merchant_exchange_denied",
         ),
         (
             "unexpected_purchase_component",
-            "T04 must not include a completed T02 purchase component",
+            "T05 must not include a completed T02 purchase component",
         ),
         (
             "legacy_restriction_component",
-            "T04 must not include legacy T03 component restriction",
+            "T05 must not include legacy T03 component restriction",
         ),
-        ("wrong_case", "case must be T04"),
-        ("wrong_control", "comparison_control must be T03"),
-        ("negative_real_checkout_true", "real_checkout must be false for case T04"),
+        ("wrong_case", "case must be T05"),
+        ("wrong_control", "comparison_control must be T04"),
+        ("real_checkout_false", "real_checkout must be true for case T05"),
         (
             "real_services_executed_false",
             "real_services_executed must be boolean true",
@@ -1771,6 +2812,162 @@ def test_real_suite_requires_verified_report_for_real_checkout(tmp_path, monkeyp
             "report_leaks_request_url",
             "sanitized report leaks forbidden secret marker 'requestUrl'",
         ),
+        ("missing_merchant_exchange_restored", "missing component merchant_exchange_restored"),
+        (
+            "missing_t05_flag",
+            "merchant_exchange_restored flag same_t04_orders_and_transactions_restored is not true",
+        ),
+        (
+            "t05_merchant_component_wrong",
+            "merchant component does not summarize two paid T05 orders",
+        ),
+        (
+            "t05_fresh_order_created",
+            "T05 same-pending-order identity evidence does not prove reuse of the same two T04 orders",
+        ),
+        (
+            "t05_comparison_fresh_order",
+            "T05 comparison_to_t04 does not document the T04 control and restored same-order behavior",
+        ),
+        (
+            "t05_pre_restore_missing_restrictions",
+            "T05 pre-restore state does not prove the same two T04 claimed pending orders",
+        ),
+        (
+            "t05_pre_restore_wrong_balance",
+            "T05 pre-restore wallet balance is not TESTKUDOS:1 with pending outgoing TESTKUDOS:2 and incoming TESTKUDOS:0",
+        ),
+        (
+            "t05_suspend_wrong_state",
+            "T05 scenario 2 suspension does not put only scenario 2 into suspended/submit-payment",
+        ),
+        (
+            "t05_suspend_wrong_db",
+            "T05 scenario 2 suspension wallet DB is not one PendingPaying plus one SuspendedPaying without signature/timestamp",
+        ),
+        (
+            "t05_s1_seller_rule_retained",
+            "T05 scenario 1 restored nft rules still contain seller restrictions or counters",
+        ),
+        (
+            "t05_s1_buyer_rule_retained",
+            "T05 scenario 1 restored nft rules still contain seller restrictions or counters",
+        ),
+        (
+            "t05_s1_retry_failed",
+            "T05 scenario 1 did not trigger retry on the same pending T04 transaction",
+        ),
+        ("t05_s1_receipt_unverified", "T05 scenario 1 wallet receipt is not verified"),
+        (
+            "t05_s1_premature_deposit",
+            "T05 scenario 1 restore merchant order detail is not paid with deposit TESTKUDOS:0, not wired, and auth-protected",
+        ),
+        (
+            "t05_s1_s2_not_suspended",
+            "T05 scenario 1 restore transaction states are not scenario 1 done and scenario 2 suspended",
+        ),
+        (
+            "t05_s2_buyer_restriction_missing",
+            "T05 scenario 2 restored nft rules do not preserve buyer restrictions",
+        ),
+        (
+            "t05_s2_seller_rule_retained",
+            "T05 scenario 2 restored nft rules still contain seller restrictions or are missing",
+        ),
+        (
+            "t05_s2_resume_failed",
+            "T05 scenario 2 did not resume the same suspended T04 transaction",
+        ),
+        ("t05_s2_premature_wire", "T05 scenario 2 shows premature transfer or bank credit"),
+        (
+            "t05_s2_tasks_not_cleared",
+            "T05 scenario 2 payment tasks were not cleared",
+        ),
+        (
+            "t05_s2_pay_log_extra_200",
+            "T05 scenario 2 merchant /pay log does not prove exactly two successful payments without extra requests",
+        ),
+        (
+            "t05_s2_wallet_db_not_done",
+            "T05 scenario 2 wallet DB does not show both purchases Done with signature/timestamp, no retry row, and two contract terms rows",
+        ),
+        (
+            "t05_post_buyer_probe_not_blocked",
+            "T05 post-restore buyer probe exchange_https_ipv4 forbidden probe was not blocked at the network layer",
+        ),
+        (
+            "t05_post_buyer_merchant_blocked",
+            "T05 post-restore buyer merchant TLS probe real TLS success control did not pass",
+        ),
+        (
+            "t05_post_seller_probe_blocked",
+            "T05 post-restore seller probe seller_exchange_https_ipv4 real TLS success control did not pass",
+        ),
+        (
+            "t05_post_buyer_counter_missing",
+            "T05 buyer probe rule counters did not increment",
+        ),
+        (
+            "t05_post_buyer_nginx_exchange",
+            "T05 buyer denied probes reached exchange or bank nginx",
+        ),
+        (
+            "t05_post_seller_nginx_missing",
+            "T05 seller restored probes did not reach exchange nginx",
+        ),
+        (
+            "t05_no_second_charge_changed",
+            "T05 bounded no-second-charge stability failed",
+        ),
+        (
+            "t05_no_second_charge_wait_short",
+            "T05 bounded no-second-charge stability failed",
+        ),
+        (
+            "t05_settlement_missing_step",
+            "T05 settlement steps or time travel are incomplete",
+        ),
+        (
+            "t05_settlement_wired_false",
+            "T05 settlement orders do not show both paid, deposit TESTKUDOS:1, wired, no refund",
+        ),
+        (
+            "t05_settlement_two_transfers",
+            "T05 settlement does not show exactly one merchant transfer for TESTKUDOS:2",
+        ),
+        (
+            "t05_settlement_wrong_transfer_amount",
+            "T05 settlement does not show exactly one merchant transfer for TESTKUDOS:2",
+        ),
+        (
+            "t05_settlement_wrong_bank_credit",
+            "T05 settlement bank credit is not exactly one exchange credit of TESTKUDOS:2",
+        ),
+        (
+            "t05_no_duplicate_changed",
+            "T05 bounded no-duplicate-settlement stability failed",
+        ),
+        (
+            "t05_refresh_conflated",
+            "T05 refresh was not observed separately with zero refresh transactions or pending",
+        ),
+        (
+            "t05_refresh_present",
+            "T05 refresh was not observed separately with zero refresh transactions or pending",
+        ),
+        (
+            "t05_final_state_not_done",
+            "T05 final state is not two paid settled orders with Done purchases, no pending tasks and zero pending balance",
+        ),
+        ("t05_timeline_unordered", "T05 restoration timeline is not time-ordered"),
+        (
+            "t05_missing_timeline_event",
+            "T05 restoration timeline is missing event same_two_orders_paid_once_settled_once_no_second_charge_or_double_settlement",
+        ),
+        (
+            "t05_report_leaks_payto",
+            "sanitized report leaks forbidden secret marker 'payto://'",
+        ),
     ],
 )
 def test_real_suite_fails_closed_when_report_missing_or_invalid(
@@ -1798,7 +2995,7 @@ def test_real_suite_replaces_readonly_report_with_sanitized_copy(tmp_path, monke
     record = json.loads((run_dir / "run.json").read_text())
     assert record["status"] == "PASS"
     assert record["real_services_executed"] is True
-    assert record["real_checkout"] is False
+    assert record["real_checkout"] is True
     assert record["evidence_class"] == "real"
     report_path = run_dir / "verification.json"
     assert report_path.stat().st_mode & 0o200
