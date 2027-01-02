@@ -58,7 +58,7 @@ def _assert_probe_batch(batch: dict[str, object], baseline_text: str) -> None:
         probe = by_name[name]
         assert probe["expected"] == "denied"
         assert probe["status"] in {"blocked", "failed", "refused"}
-        assert probe["http_status"] != 200
+        assert probe.get("http_status") != 200
         assert probe["exchange_config_reached"] is False
         assert probe.get("tls_verified") is not True
         assert isinstance(probe["result_class"], str) and probe["result_class"]
